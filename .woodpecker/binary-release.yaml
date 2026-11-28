@@ -3,7 +3,7 @@
 # GitHub Releases, the rapid-root APT repo, Cloudflare R2 (brew CDN) and the Homebrew tap.
 #
 # The 7 GitHub jobs (which passed files via upload/download-artifact) are collapsed
-# into ONE workflow whose steps share the workspace. Mac Mini build agent (local
+# into ONE workflow whose steps share the workspace. local build agent (local
 # backend): one shell per step, only exported env carries over, and Woodpecker
 # pre-substitutes braced variables — so each step is ONE block and shell vars use
 # $VAR (no braces); brace-expansion is escaped as $$. Avoid brace-vars in comments.
