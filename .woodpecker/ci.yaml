@@ -269,9 +269,14 @@ steps:
         export GOTMPDIR="$PWD/.gotmp"
         mkdir -p "$GOTMPDIR"
         # Go trims only entries unused for five days; this cache grew to 12G in
-        # two days on the shared build host. Cap it on exit, pass or fail: one
-        # quality run touches about 215 MiB, and 2 GiB holds about an hour of runs.
-        trap 'sh scripts/trim-go-cache.sh "$GOCACHE" 2048' EXIT
+        # two days on the shared build host. Cap it on entry and on exit, pass or
+        # fail: one quality run touches about 215 MiB, and 2 GiB holds about an
+        # hour of runs. Pipelines on this host share the cache, so a trim runs only
+        # when no other pipeline is registered as using it; deleting entries under
+        # a running build gave "no such file" failures (pipeline 1262). The pid is
+        # this shell's: $$$$ is how a Woodpecker command writes the shell's $$.
+        sh scripts/trim-go-cache.sh --enter "$GOCACHE" 2048 "$CI_PIPELINE_NUMBER" $$$$
+        trap 'sh scripts/trim-go-cache.sh --leave "$GOCACHE" 2048 "$CI_PIPELINE_NUMBER"' EXIT
         sh scripts/heal-go-modcache.sh
         # The gates' own tests run first: a gate that has stopped failing must
         # be reported before the gates it protects are trusted.

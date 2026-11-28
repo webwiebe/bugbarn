@@ -58,11 +58,69 @@ rc=0; sh "$SCRIPT" "$cache" 4 >/dev/null 2>"$WORK/err" || rc=$?
 check "a file that cannot be removed warns and exits 0" "$s"
 chmod u+w "$cache/b1"
 
-# The quality step trims its GOCACHE on exit, pass or fail.
-grep -q "trap 'sh scripts/trim-go-cache.sh \"\$GOCACHE\" " "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
-check "the quality step trims GOCACHE on exit" "$s"
+# --enter and --leave: a trim runs only when no other live pipeline uses the
+# cache. $$ is this test's own pid, which is alive; 999999 is not.
+over() { # dir: six 1 MiB entries, over a 4 MiB cap
+  for i in 1 2 3 4 5 6; do entry "$1" "c${i}0-d" 1 "20261101000$i"; done
+}
+count() { find "$1" -type f -name '*-d' | wc -l | tr -d ' '; }
+
+cache="$WORK/alone"; over "$cache"
+rc=0; sh "$SCRIPT" --enter "$cache" 4 11 $$ >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && [ "$(cat "$cache.users/11")" = "$$" ]; } && s=0 || s=1
+check "--enter trims an unshared cache and registers the pid" "$s"
+
+cache="$WORK/shared"; over "$cache"; mkdir -p "$cache.users"; echo $$ >"$cache.users/10"
+rc=0; sh "$SCRIPT" --enter "$cache" 4 11 $$ >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "trim skipped, 1 other" "$WORK/out" && [ -f "$cache.users/11" ]; } && s=0 || s=1
+check "--enter leaves the cache alone while another pipeline uses it, and registers" "$s"
+
+rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && [ ! -f "$cache.users/11" ] && grep -q "trim skipped, 1 other" "$WORK/out"; } && s=0 || s=1
+check "--leave unregisters and does not trim while another pipeline uses the cache" "$s"
+
+rm -f "$cache.users/10"
+rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ]; } && s=0 || s=1
+check "--leave by the last pipeline trims" "$s"
+
+cache="$WORK/stale"; over "$cache"; mkdir -p "$cache.users"
+echo 999999 >"$cache.users/7"; : >"$cache.users/8"
+rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && [ ! -f "$cache.users/7" ] && [ ! -f "$cache.users/8" ]; } && s=0 || s=1
+check "markers of dead pids and empty markers are ignored and removed" "$s"
+
+cache="$WORK/old"; over "$cache"; mkdir -p "$cache.users"; echo $$ >"$cache.users/9"
+touch -t 202601010000 "$cache.users/9"
+rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ]; } && s=0 || s=1
+check "a marker older than three hours is stale" "$s"
+
+cache="$WORK/deadlock"; over "$cache"; mkdir "$cache.lock"; touch -t 202601010000 "$cache.lock"
+rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && [ ! -d "$cache.lock" ]; } && s=0 || s=1
+check "a lock left by a dead process is cleared" "$s"
+
+cache="$WORK/held"; over "$cache"; mkdir "$cache.lock"
+rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 & lp=$!
+sleep 1; rmdir "$cache.lock"; wait "$lp" || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ]; } && s=0 || s=1
+check "a held lock is waited for, then the trim runs" "$s"
+
+rc=0; sh "$SCRIPT" --enter "$WORK/x" 4 11 >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] && s=0 || s=1
+check "--enter without a pid is a usage error" "$s"
+rc=0; sh "$SCRIPT" --leave "$WORK/x" 4 >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] && s=0 || s=1
+check "--leave without an id is a usage error" "$s"
+
+# The quality step registers its GOCACHE use on entry and trims on exit, pass or fail.
+grep -q 'trim-go-cache.sh --enter "\$GOCACHE" ' "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
+check "the quality step registers as a cache user" "$s"
+grep -q "trap 'sh scripts/trim-go-cache.sh --leave \"\$GOCACHE\" " "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
+check "the quality step leaves the cache on exit" "$s"
 grep -q "bash scripts/trim-go-cache_test.sh" "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
 check "the quality step runs these tests" "$s"
 
-echo "$(( 8 - failures )) passed, $failures failed"
+echo "$(( 19 - failures )) passed, $failures failed"
 [ "$failures" -eq 0 ]
