@@ -1,5 +1,5 @@
 # Build + deploy to testing on every push to main.
-# Ported from .github/workflows/build-and-test.yml. Mac Mini build agent (local
+# Ported from .github/workflows/build-and-test.yml. local build agent (local
 # backend): cross-builds amd64 via binfmt, SSHes to k3s1 with the host's keys.
 # NB: local backend runs each `commands` entry in its own shell (only exported
 # env carries over), so each step keeps its logic in ONE block.

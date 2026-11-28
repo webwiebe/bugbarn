@@ -6,11 +6,9 @@ escapes GitHub's per-job runner metering entirely.
 
 ## What runs where
 
-All pipelines are pinned to the **Mac Mini build agent** (`labels: type: build`,
-Woodpecker *local* backend) — the same host that ran the GitHub self-hosted
-runner, so host `docker`/`buildx`, the persistent `bugbarn-ci` builder, native
-node/python/php, the SSH deploy keys (`root@k3s1`, `deployer@layer7`) and the
-keychain-free `DOCKER_CONFIG` trick all work unchanged.
+All pipelines are pinned to the **local build agent** (`labels: type: build`, a `woodpecker-agent` with the
+Woodpecker *local* backend; at the moment that is a MacBook, not the Mac Mini). It gives the pipelines host `docker`/`buildx`, the persistent `bugbarn-ci` builder, native
+node/python/php and the SSH deploy keys (`root@k3s1`, `deployer@layer7`) from the host.
 
 | Pipeline | Trigger | Replaces |
 |---|---|---|
@@ -61,7 +59,7 @@ pipelines can't read them.
 | `e2e_testing_password` | Password of the `e2e-bugbarn-smoke@e2e.wiebe.xyz` login on testing, `cron` event only | e2e-nightly |
 | `gitea_read_token` | Gitea token with read access to this repo, `manual`, `pull_request`, `push`, `tag` and `cron` events | quality step and `clone-fallback` in every workflow |
 
-SSH keys are **not** secrets — they're already on the Mac Mini host (`~/.ssh`),
+SSH keys are **not** secrets — they're already on the build agent host (`~/.ssh`),
 reused by the local backend. `BUGBARN_ENDPOINT` is hardcoded (`https://bugbarn.wiebe.xyz`).
 
 ## Production deploy (automatic)

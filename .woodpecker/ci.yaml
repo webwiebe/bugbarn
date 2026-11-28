@@ -1,5 +1,5 @@
 # CI — lint/build/test gates on every push to main and every PR.
-# Ported from .github/workflows/ci.yml. Runs on the Mac Mini build agent
+# Ported from .github/workflows/ci.yml. Runs on the local build agent
 # (local backend): host docker/buildx, node, python, php and the persistent
 # bugbarn-ci buildx builder all work as on the GitHub self-hosted runner.
 #
