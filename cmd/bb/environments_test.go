@@ -175,3 +175,30 @@ func TestProjectsMergeDryRunChangesNothing(t *testing.T) {
 		t.Errorf("a dry run must keep the source project: %v", err)
 	}
 }
+
+func TestProjectsArchivedFailures(t *testing.T) {
+	inEmptyDir(t)
+	if _, err := runCmd(t, cmdProjects, "--archived", "--bogus"); err == nil {
+		t.Error("an unknown flag must fail")
+	}
+	cases := []struct{ name, body string }{
+		{"not json", "this is not json"},
+		{"bad project", `{"projects":[42]}`},
+	}
+	for _, tc := range cases {
+		srv := newScripted(t, 200, tc.body)
+		useConfig(t, apiKeyConfig(srv.URL))
+		if _, err := runCmd(t, cmdProjects, "--archived"); err == nil {
+			t.Errorf("%s: must fail", tc.name)
+		}
+	}
+	srv := newScripted(t, 500, "boom")
+	useConfig(t, apiKeyConfig(srv.URL))
+	if _, err := runCmd(t, cmdProjects, "--archived"); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("a server error must surface, got %v", err)
+	}
+	useConfig(t, apiKeyConfig(deadURL(t)))
+	if _, err := runCmd(t, cmdProjects, "--archived"); err == nil {
+		t.Error("an unreachable server must fail")
+	}
+}
