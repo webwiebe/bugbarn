@@ -2,6 +2,7 @@ package ingestproc
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -64,20 +65,13 @@ func waitDrained(t *testing.T, q *queue.RedisQueue, store *storage.Store, want i
 	t.Helper()
 	ctx := context.Background()
 	key := queue.ProcessingKey(queue.DefaultWriter)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitUntil(t, "drain after restart", func() (bool, string) {
 		queued, _ := q.Len(ctx)
 		held, _ := q.ProcessingLen(ctx, key)
 		count, rows := storedEvents(t, store)
-		if queued == 0 && held == 0 && count == want && rows == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after restart: queued=%d processing=%d event_count=%d rows=%d, want 0/0/%d/%d",
-				queued, held, count, rows, want, want)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return queued == 0 && held == 0 && count == want && rows == want,
+			fmt.Sprintf("queued=%d processing=%d event_count=%d rows=%d, want 0/0/%d/%d", queued, held, count, rows, want, want)
+	})
 }
 
 // A writer that took an entry off the write queue and was killed before it

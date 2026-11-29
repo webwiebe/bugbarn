@@ -141,23 +141,15 @@ func TestConsumerDrainsEventQueue(t *testing.T) {
 
 	runConsumer(t, c)
 
-	// Wait until the queue drains and the event is persisted.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitUntil(t, "event drain", func() (bool, string) {
 		n, _ := q.Len(ctx)
 		var issueCount int
 		if proj, err := store.ProjectBySlug(ctx, "test-svc"); err == nil {
 			issues, _ := store.ListIssues(domain.WithProjectID(ctx, proj.ID))
 			issueCount = len(issues)
 		}
-		if n == 0 && issueCount == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("consumer did not drain: queue_len=%d issues=%d", n, issueCount)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return n == 0 && issueCount == 1, fmt.Sprintf("queue_len=%d issues=%d", n, issueCount)
+	})
 }
 
 func TestConsumerDrainsLogQueue(t *testing.T) {
@@ -189,22 +181,15 @@ func TestConsumerDrainsLogQueue(t *testing.T) {
 
 	runConsumer(t, c)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitUntil(t, "log drain", func() (bool, string) {
 		n, _ := q.Len(ctx)
 		var logCount int
 		if proj, err := store.ProjectBySlug(ctx, "test-svc"); err == nil {
 			entries, _ := store.ListLogEntries(ctx, proj.ID, 0, "", 50, 0)
 			logCount = len(entries)
 		}
-		if n == 0 && logCount == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("log consumer did not drain: queue_len=%d logs=%d", n, logCount)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return n == 0 && logCount == 1, fmt.Sprintf("queue_len=%d logs=%d", n, logCount)
+	})
 }
 
 // Items are BRPOPped off the Redis list before they are persisted, so a
