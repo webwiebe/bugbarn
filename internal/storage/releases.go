@@ -128,6 +128,7 @@ func (s *ReleaseStore) CreateRelease(ctx context.Context, release domain.Release
 		release.ObservedAt = time.Now().UTC()
 	}
 	release.Notes = capReleaseNotes(release.Notes)
+	createdAt := time.Now().UTC()
 
 	projectID, ok := domain.ProjectIDFromContext(ctx)
 	if !ok || projectID <= 0 {
@@ -144,8 +145,9 @@ INSERT INTO releases (
 	commit_sha,
 	url,
 	notes,
-	created_by
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	created_by,
+	created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		projectID,
 		release.Name,
 		release.Environment,
@@ -155,6 +157,7 @@ INSERT INTO releases (
 		release.URL,
 		release.Notes,
 		release.CreatedBy,
+		formatTime(createdAt),
 	)
 	if err != nil {
 		return domain.Release{}, err
@@ -164,7 +167,7 @@ INSERT INTO releases (
 		return domain.Release{}, err
 	}
 	release.ID = formatID(releaseIDPrefix, id)
-	release.CreatedAt = time.Now().UTC()
+	release.CreatedAt = createdAt
 	return release, nil
 }
 
