@@ -189,7 +189,7 @@ func TestIssueStatusCountsUseCoveringIndex(t *testing.T) {
 	}
 	defer store.Close()
 
-	const query = `SELECT i.status, i.regression_count > 0, COUNT(*) FROM issues i WHERE i.project_id = 1 GROUP BY i.status, i.regression_count > 0`
+	query := issueStatusCountsSQL([]string{"i.project_id = 1"})
 	plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+query)
 	if !strings.Contains(plan, "COVERING INDEX") {
 		t.Fatalf("the status count reads the issues table instead of an index.\nquery: %s\nplan:  %s", query, plan)

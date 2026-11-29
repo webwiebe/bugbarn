@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/trace"
-
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 // DefaultWriter names the processing list of the one writer. The name must
@@ -42,17 +40,18 @@ type Delivery struct {
 // list, where RecoverProcessing finds it; with BRPOP that entry was gone.
 // Like Consume, it does not log a failure; the caller logs it once.
 func (q *RedisQueue) Reserve(ctx context.Context, processingKey string) (*Delivery, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "queue.Reserve",
-		trace.WithAttributes(attribute.String("queue.name", WriteQueueKey)),
-	)
-	defer span.End()
-
+	// The span starts after the blocking call returns. An idle wait runs to
+	// brpopTimeout (5 s) and a span around it made the service p90 measure how
+	// long the worker waits for work. The consumeCounter idle-timeout outcome
+	// counts the idle waits; the wait that preceded a delivery is an attribute.
+	began := time.Now()
 	payload, err := q.client.BLMove(ctx, WriteQueueKey, processingKey, "RIGHT", "LEFT", brpopTimeout).Result()
 	if errors.Is(err, redis.Nil) {
-		span.SetAttributes(attribute.Int("queue.item_count", 0))
 		consumeCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "idle-timeout")))
 		return nil, nil
 	}
+	ctx, span := startDeliverySpan(ctx, "queue.Reserve", time.Since(began))
+	defer span.End()
 	if err != nil {
 		err = fmt.Errorf("queue: blmove: %w", err)
 		span.SetStatus(codes.Error, err.Error())

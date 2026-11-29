@@ -43,6 +43,9 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	// fromArgs holds bindings for subquery ?-placeholders in the FROM clause.
 	// They must come before whereArgs in the final args slice.
 	fromClause, fromArgs := buildIssueFromClause(facetFilters, projectID)
+	if useOpenOrderIndex(filter, allProjects, hasGroupFilter, len(facetFilters)) && s.hasOpenOrderIndex(ctx) {
+		fromClause = strings.Replace(fromClause, "issues i", "issues i INDEXED BY "+openOrderIndexName, 1)
+	}
 
 	// Combine: subquery bindings first (appear in FROM clause), then WHERE bindings.
 	args := append(fromArgs, whereArgs...)
@@ -63,12 +66,44 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	return issues, nil
 }
 
+const openOrderIndexName = "idx_issues_open_order"
+
+// useOpenOrderIndex reports whether the list is the all-projects open list in
+// the default order, the one shape idx_issues_open_order serves. The planner
+// does not pick that index on its own without table statistics, so the query
+// names it.
+func useOpenOrderIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int) bool {
+	if filter.Status != "open" || !allProjects || hasGroupFilter || facetFilters > 0 {
+		return false
+	}
+	return filter.Sort != "first_seen" && filter.Sort != "event_count"
+}
+
+// hasOpenOrderIndex reports whether the schema has idx_issues_open_order.
+// Naming a missing index is a query error, and a reader can run newer code than
+// the schema the writer has migrated to, so the answer is checked until it is
+// yes.
+func (s *core) hasOpenOrderIndex(ctx context.Context) bool {
+	if s.openOrderIndex.Load() {
+		return true
+	}
+	var n int
+	err := s.readDB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, openOrderIndexName).Scan(&n)
+	if err != nil || n == 0 {
+		return false
+	}
+	s.openOrderIndex.Store(true)
+	return true
+}
+
 // annotateSampleRates fills in each issue's SampleRate, so the UI can say "1 in
 // 100" without knowing anything about the ladder or which projects opted out.
 //
 // The threshold lookup is cached per project, and an issue list is almost always
 // one project, so this is a map hit per row rather than a query per row.
 func (s *core) annotateSampleRates(ctx context.Context, issues []domain.Issue) {
+	s.preloadLimits(ctx, issues)
 	thresholds := make(map[int64]int64)
 	for i := range issues {
 		projectID := issues[i].ProjectID

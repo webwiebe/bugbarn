@@ -172,6 +172,7 @@ A single `*sync.Mutex` (or a small `writelock` type) passed to: the Redis consum
 ### Non-Functional Requirements
 
 - **NFR-701**: The consumer hop is at-least-once. A writer killed after its commit and before its ack stores that entry a second time, and the issue's `event_count` over-counts by one per event in it. Issues: bugbarn#257. Tests: `internal/ingestproc/consumer_replay_test.go::TestWriterKilledBeforeAckStoresTheEntryTwice`.
+- **NFR-702**: `queue.Reserve` and `queue.Consume` MUST NOT record an idle wait as a span. The span starts after the blocking read returned an entry or an error and carries `queue.wait_ms`; an idle timeout only counts in `bugbarn.queue.consume` with `outcome=idle-timeout`. An idle span lasted the 5 s block timeout and made up most of the slowest bugbarn traces, so the service p90 measured how long the writer waited for work. Tests: `internal/queue/processing_test.go::TestReserveSpansOnlyDeliveries`, `::TestConsumeSpansOnlyDeliveries`.
 
 ---
 
