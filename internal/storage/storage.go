@@ -202,6 +202,12 @@ func (s *core) startFingerprintMigration() {
 		default:
 			slog.Error("fingerprint migration failed", "err", err)
 		}
+		switch err := s.backfillIssueSeverity(ctx); {
+		case err == nil:
+		case ctx.Err() != nil:
+		default:
+			slog.Error("issue severity backfill failed", "err", err)
+		}
 	}()
 }
 

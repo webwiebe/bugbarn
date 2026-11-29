@@ -124,6 +124,7 @@ func buildIssueFilter(q url.Values) (domain.IssueFilter, int) {
 		Sort:   q.Get("sort"),
 		Status: q.Get("status"),
 		Query:  q.Get("q"),
+		Lean:   true,
 	}
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {

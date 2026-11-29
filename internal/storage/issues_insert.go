@@ -77,8 +77,9 @@ INSERT INTO issues (
 	event_count,
 	representative_event_json,
 	issue_number,
-	first_release
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	first_release,
+	severity
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.projectID,
 		p.fingerprintValue,
 		p.material,
@@ -93,6 +94,7 @@ INSERT INTO issues (
 		p.representative,
 		issueNumber,
 		releaseOf(p.evt),
+		p.evt.Severity,
 	)
 	if err != nil {
 		return 0, err

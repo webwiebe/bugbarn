@@ -50,6 +50,11 @@ type IssueFilter struct {
 	Limit  int
 	Offset int
 
+	// Lean leaves out what a list row does not show: the fingerprint material and
+	// explanation come back empty and the representative event carries only its
+	// severity. The detail view loads the full issue.
+	Lean bool
+
 	// FirstSeenFrom and FirstSeenBefore bound issues.first_seen to the half-open
 	// range [FirstSeenFrom, FirstSeenBefore). A zero value leaves that side open.
 	FirstSeenFrom   time.Time

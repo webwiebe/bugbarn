@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -52,18 +53,37 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 
 	sqlQuery := buildIssueListQuery(fromClause, conditions, orderBy, filter)
 
+	began := time.Now()
 	rows, err := s.readDB().QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, wrapErr(err, "list issues")
 	}
 	defer rows.Close()
 
-	issues, err := scanIssueRows(rows)
+	issues, bytesRead, err := scanIssueRows(rows)
 	if err != nil {
 		return nil, err
 	}
+	span.SetAttributes(
+		attribute.Int("db.rows", len(issues)),
+		attribute.Int("db.bytes_read", bytesRead),
+		attribute.Int64("db.query_scan_ms", time.Since(began).Milliseconds()),
+		attribute.Bool("db.lean", filter.Lean),
+		attribute.String("db.query_shape", queryShape(fromClause, filter)),
+	)
 	s.annotateSampleRates(ctx, issues)
 	return issues, nil
+}
+
+// queryShape names the plan-relevant shape of a list query for its span: whether
+// the order index is named, and which sort and status filter apply. The span
+// shows which variant production ran without its text.
+func queryShape(fromClause string, filter domain.IssueFilter) string {
+	shape := "default"
+	if strings.Contains(fromClause, "INDEXED BY "+openOrderIndexName) {
+		shape = "open_order_index"
+	}
+	return shape + "|status=" + filter.Status + "|sort=" + filter.Sort
 }
 
 const openOrderIndexName = "idx_issues_open_order"
@@ -120,12 +140,16 @@ func (s *core) annotateSampleRates(ctx context.Context, issues []domain.Issue) {
 // issue list query from the already-built FROM clause, WHERE conditions, and
 // ORDER BY expression.
 func buildIssueListQuery(fromClause string, conditions []string, orderBy string, filter domain.IssueFilter) string {
+	material, explanation, representative := "i.fingerprint_material", "i.fingerprint_explanation_json", "i.representative_event_json"
+	if filter.Lean {
+		material, explanation, representative = leanIssueColumns()
+	}
 	sqlQuery := `
 SELECT
 	i.id,
 	i.fingerprint,
-	i.fingerprint_material,
-	i.fingerprint_explanation_json,
+	` + material + `,
+	` + explanation + `,
 	i.title,
 	i.normalized_title,
 	i.exception_type,
@@ -138,7 +162,7 @@ SELECT
 	i.first_seen,
 	i.last_seen,
 	i.event_count,
-	i.representative_event_json,
+	` + representative + `,
 	COALESCE(p.slug, '') AS project_slug,
 	i.issue_number,
 	COALESCE(p.issue_prefix, '') AS issue_prefix,
@@ -162,19 +186,32 @@ ORDER BY ` + orderBy
 }
 
 // scanIssueRows materializes all rows from an issue list query into a slice.
-func scanIssueRows(rows *sql.Rows) ([]domain.Issue, error) {
+// It also returns the bytes of the wide columns it read, for the list span.
+func scanIssueRows(rows *sql.Rows) ([]domain.Issue, int, error) {
 	issues := []domain.Issue{}
+	var bytesRead int
 	for rows.Next() {
-		issue, err := scanIssue(rows)
+		issue, n, err := scanIssueSized(rows)
 		if err != nil {
-			return nil, wrapErr(err, "scan issue")
+			return nil, 0, wrapErr(err, "scan issue")
 		}
+		bytesRead += n
 		issues = append(issues, issue)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, wrapErr(err, "list issues")
+		return nil, 0, wrapErr(err, "list issues")
 	}
-	return issues, nil
+	return issues, bytesRead, nil
+}
+
+// leanIssueColumns are the three wide columns of the list query in their lean
+// form. The representative event is a full event, many kilobytes on overflow
+// pages, and the list reads one word from it, so the stored severity stands in.
+// COALESCE evaluates its arguments in order and stops at the first value, so
+// the event is only read for a row whose severity the backfill has not set.
+func leanIssueColumns() (material, explanation, representative string) {
+	return "''", "'[]'",
+		"json_object('severity', COALESCE(i.severity, json_extract(i.representative_event_json, '$.severity'), ''))"
 }
 
 // facetFilter is a single non-empty facet key/value constraint.
@@ -363,6 +400,15 @@ func parseIssueTimes(issue *domain.Issue, firstSeen, lastSeen, resolvedAt, reope
 func scanIssue(scanner interface {
 	Scan(dest ...any) error
 }) (domain.Issue, error) {
+	issue, _, err := scanIssueSized(scanner)
+	return issue, err
+}
+
+// scanIssueSized is scanIssue that also reports the bytes of the wide columns
+// (fingerprint material, explanation and representative event) it read.
+func scanIssueSized(scanner interface {
+	Scan(dest ...any) error
+}) (domain.Issue, int, error) {
 	var (
 		id                int64
 		issue             domain.Issue
@@ -400,18 +446,18 @@ func scanIssue(scanner interface {
 		&issue.ProjectID,
 		&issue.FirstRelease,
 	); err != nil {
-		return domain.Issue{}, err
+		return domain.Issue{}, 0, err
 	}
 	if err := unmarshalStringSlice(explanationRaw, &issue.FingerprintExplanation); err != nil {
-		return domain.Issue{}, err
+		return domain.Issue{}, 0, err
 	}
 	if err := json.Unmarshal(representativeRaw, &issue.RepresentativeEvent); err != nil {
-		return domain.Issue{}, err
+		return domain.Issue{}, 0, err
 	}
 	if err := parseIssueTimes(&issue, firstSeen, lastSeen, resolvedAt, reopenedAt, lastRegressedAt); err != nil {
-		return domain.Issue{}, err
+		return domain.Issue{}, 0, err
 	}
 	issue.IssueNumber = issueNumber
 	issue.ID = displayIssueID(issuePrefix, issueNumber, id)
-	return issue, nil
+	return issue, len(representativeRaw) + len(explanationRaw) + len(issue.FingerprintMaterial), nil
 }
