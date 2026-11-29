@@ -3,6 +3,10 @@ package queue
 import (
 	"context"
 	"testing"
+
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestReserveHoldsTheEntryUntilAck(t *testing.T) {
@@ -106,4 +110,86 @@ func TestReserveDropsAnUndecodableEntry(t *testing.T) {
 	if n, _ := q.ProcessingLen(ctx, key); n != 0 {
 		t.Fatalf("processing len = %d, want 0", n)
 	}
+}
+
+// An idle wait runs to brpopTimeout and would show as a 5 s root trace, so the
+// span exists only once the read returned an entry. The wait goes on the span
+// as an attribute. Not parallel: it swaps the global tracer provider.
+func TestReserveSpansOnlyDeliveries(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	q, _ := newTestQueue(t)
+	ctx := context.Background()
+	key := ProcessingKey(DefaultWriter)
+
+	if d, err := q.Reserve(ctx, key); err != nil || d != nil {
+		t.Fatalf("idle Reserve = %v, %v; want nil, nil", d, err)
+	}
+	if n := len(spansNamed(exporter, "queue.Reserve")); n != 0 {
+		t.Fatalf("idle Reserve exported %d spans; want 0", n)
+	}
+
+	if err := q.Publish(ctx, []Item{{Kind: KindEvent, BodyBase64: "a"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if d, err := q.Reserve(ctx, key); err != nil || d == nil {
+		t.Fatalf("Reserve: %v, %v", d, err)
+	}
+	spans := spansNamed(exporter, "queue.Reserve")
+	if len(spans) != 1 {
+		t.Fatalf("queue.Reserve spans after a delivery = %d; want 1", len(spans))
+	}
+	var items, waited bool
+	for _, a := range spans[0].Attributes {
+		switch a.Key {
+		case "queue.item_count":
+			items = a.Value.AsInt64() == 1
+		case "queue.wait_ms":
+			waited = true
+		}
+	}
+	if !items || !waited {
+		t.Fatalf("attributes = %v; want queue.item_count=1 and queue.wait_ms", spans[0].Attributes)
+	}
+}
+
+func TestConsumeSpansOnlyDeliveries(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	q, _ := newTestQueue(t)
+	ctx := context.Background()
+
+	if items, err := q.Consume(ctx); err != nil || items != nil {
+		t.Fatalf("idle Consume = %v, %v; want nil, nil", items, err)
+	}
+	if n := len(spansNamed(exporter, "queue.Consume")); n != 0 {
+		t.Fatalf("idle Consume exported %d spans; want 0", n)
+	}
+	if err := q.Publish(ctx, []Item{{Kind: KindEvent, BodyBase64: "a"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if items, err := q.Consume(ctx); err != nil || len(items) != 1 {
+		t.Fatalf("Consume = %v, %v", items, err)
+	}
+	if n := len(spansNamed(exporter, "queue.Consume")); n != 1 {
+		t.Fatalf("queue.Consume spans after a delivery = %d; want 1", n)
+	}
+}
+
+func spansNamed(e *tracetest.InMemoryExporter, name string) tracetest.SpanStubs {
+	var out tracetest.SpanStubs
+	for _, s := range e.GetSpans() {
+		if s.Name == name {
+			out = append(out, s)
+		}
+	}
+	return out
 }

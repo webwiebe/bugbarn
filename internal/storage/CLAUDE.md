@@ -125,6 +125,17 @@ Several indexes exist only so a query can be answered index-only (`00011`, `0001
 on `EXPLAIN QUERY PLAN` output (`COVERING INDEX`); follow that pattern rather than
 asserting a duration.
 
+The all-projects open issue list (`GET /api/v1/issues` without a project) reads
+`idx_issues_open_order` (00028), a partial expression index in the list's own order: regressed
+first, then `last_seen DESC, id DESC`. The query names the index (`INDEXED BY`), because without
+table statistics the planner prefers `idx_issues_status_regression`, and then sorts every open
+issue. `useOpenOrderIndex` limits the hint to the one query shape the index serves, and
+`hasOpenOrderIndex` leaves it out while the schema lacks the index (a reader can run newer code
+than the writer's migrations). The index expression and `issueOrderBy` must stay identical;
+`TestOpenIssueListUsesOrderIndex` fails when they drift. On 150k synthetic issues the list went
+from 390 ms to 4 ms and the all-projects status count from 106 ms to 13 ms. The status count
+groups on the raw `regression_count` so rows come out of the index already grouped.
+
 ## Tests
 
 Use a real database in `t.TempDir()`; there are no storage mocks. Tests that write

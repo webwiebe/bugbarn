@@ -194,18 +194,16 @@ func (q *RedisQueue) Publish(ctx context.Context, items []Item) error {
 // It does not log a failure: the caller logs it once (ingestproc.Consumer.Run),
 // since every ERROR record files an issue through selflog (bugbarn#255).
 func (q *RedisQueue) Consume(ctx context.Context) ([]Item, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "queue.Consume",
-		trace.WithAttributes(attribute.String("queue.name", WriteQueueKey)),
-	)
-	defer span.End()
-
+	// The span starts after the blocking call returns, as in Reserve.
+	began := time.Now()
 	result, err := q.client.BRPop(ctx, brpopTimeout, WriteQueueKey).Result()
 	if err == redis.Nil {
 		// Timeout with no items is the expected idle case, not a failure.
-		span.SetAttributes(attribute.Int("queue.item_count", 0))
 		consumeCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "idle-timeout")))
 		return nil, nil
 	}
+	ctx, span := startDeliverySpan(ctx, "queue.Consume", time.Since(began))
+	defer span.End()
 	if err != nil {
 		err = fmt.Errorf("queue: brpop: %w", err)
 		span.SetStatus(codes.Error, err.Error())
@@ -223,6 +221,15 @@ func (q *RedisQueue) Consume(ctx context.Context) ([]Item, error) {
 	span.SetAttributes(attribute.Int("queue.item_count", len(items)))
 	consumeCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "success")))
 	return items, nil
+}
+
+// startDeliverySpan starts the span for a queue read that returned an entry or
+// an error. waited is how long the blocking call took.
+func startDeliverySpan(ctx context.Context, name string, waited time.Duration) (context.Context, trace.Span) {
+	return tracing.Tracer().Start(ctx, name, trace.WithAttributes(
+		attribute.String("queue.name", WriteQueueKey),
+		attribute.Int64("queue.wait_ms", waited.Milliseconds()),
+	))
 }
 
 // Len returns the current depth of the write queue (number of list entries, not

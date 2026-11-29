@@ -38,6 +38,10 @@ type core struct {
 	// otherwise query it once per event.
 	limits *limitsCache
 
+	// openOrderIndex is set once idx_issues_open_order is seen in the schema.
+	// A reader can start before the writer has run the migration that adds it.
+	openOrderIndex atomic.Bool
+
 	// logInsertCount counts log-entry insert batches so the retention trim can
 	// be amortized (run roughly once per logTrimInterval batches) instead of on
 	// every insert — the single writer is shared with event ingestion, so we

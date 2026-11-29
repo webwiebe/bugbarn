@@ -9,8 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/mutqueue"
+	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 const mutateTimeout = 5 * time.Second
@@ -83,7 +87,12 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"issues": issues, "hasMore": hasMore}
 	s.addIssueTotals(r.Context(), resp, filter, len(issues))
+	// Each issue carries its representative event, so the response is large and
+	// encoding it is a share of the request that needs its own span.
+	_, span := tracing.Tracer().Start(r.Context(), "api.issues.encode",
+		trace.WithAttributes(attribute.Int("count", len(issues))))
 	writeJSON(w, resp)
+	span.End()
 }
 
 // addIssueTotals adds the cached per-status counts for the request's scope, and
