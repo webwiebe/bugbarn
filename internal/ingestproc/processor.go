@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
@@ -219,7 +220,9 @@ func (p *Processor) ResolveProject(ctx context.Context, slug string) (domain.Pro
 		proj, err = p.store.EnsureProjectPending(ctx, slug)
 	}
 	if err != nil {
-		p.logger.Error("ensure project", "project_slug", slug, "error", err)
+		// A canceled or expired context is a shutdown or a client that left, and the
+		// record is retried: LogFailure stays silent for it, so selflog files no bug (#284).
+		apperr.LogFailure(ctx, p.logger, "ensure project", err, "project_slug", slug)
 		return domain.Project{}, err
 	}
 	return proj, nil
