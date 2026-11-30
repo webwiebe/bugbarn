@@ -38,7 +38,7 @@ type core struct {
 	// otherwise query it once per event.
 	limits *limitsCache
 
-	// openOrderIndex is set once idx_issues_open_order is seen in the schema.
+	// openOrderIndex is set once idx_issues_open_list is seen in the schema.
 	// A reader can start before the writer has run the migration that adds it.
 	openOrderIndex atomic.Bool
 

@@ -32,8 +32,8 @@ func TestOpenIssueListUsesOrderIndex(t *testing.T) {
 		[]string{"i.status IN ('unresolved', 'regressed')"},
 		issueOrderBy(filter), filter)
 	plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+sql)
-	if !strings.Contains(plan, "idx_issues_open_order") {
-		t.Fatalf("the open list does not use idx_issues_open_order.\nplan: %s", plan)
+	if !strings.Contains(plan, openOrderIndexName) {
+		t.Fatalf("the open list does not use "+openOrderIndexName+".\nplan: %s", plan)
 	}
 	if strings.Contains(plan, "TEMP B-TREE") {
 		t.Errorf("the open list still sorts in a temporary b-tree.\nplan: %s", plan)
@@ -142,13 +142,22 @@ func TestAllProjectsOpenListOrder(t *testing.T) {
 
 	check("with the index")
 	if !store.openOrderIndex.Load() {
-		t.Fatal("the list never found idx_issues_open_order")
+		t.Fatal("the list never found " + openOrderIndexName)
 	}
 
-	if _, err := store.db.Exec("DROP INDEX idx_issues_open_order"); err != nil {
+	// The schema of a writer that has not run 00030 yet still has the legacy index.
+	if _, err := store.db.Exec("DROP INDEX " + openOrderIndexName); err != nil {
 		t.Fatal(err)
 	}
 	store.openOrderIndex.Store(false)
+	if got := store.openOrderIndexInUse(everything); got != legacyOpenOrderIndexName {
+		t.Fatalf("index in use = %q, want the legacy %q", got, legacyOpenOrderIndexName)
+	}
+	check("with the legacy index")
+
+	if _, err := store.db.Exec("DROP INDEX " + legacyOpenOrderIndexName); err != nil {
+		t.Fatal(err)
+	}
 	check("without the index")
 	if store.openOrderIndex.Load() {
 		t.Fatal("a missing index was reported as present")

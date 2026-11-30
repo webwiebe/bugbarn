@@ -29,7 +29,6 @@ func parseTime(value string) (time.Time, error) {
 // stores a time itself.
 const sqliteTimestampLayout = "2006-01-02 15:04:05"
 
-
 func boolToInt(value bool) int {
 	if value {
 		return 1

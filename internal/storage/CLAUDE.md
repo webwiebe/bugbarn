@@ -126,12 +126,18 @@ on `EXPLAIN QUERY PLAN` output (`COVERING INDEX`); follow that pattern rather th
 asserting a duration.
 
 The all-projects open issue list (`GET /api/v1/issues` without a project) reads
-`idx_issues_open_order` (00028), a partial expression index in the list's own order: regressed
+`idx_issues_open_list` (00030; `idx_issues_open_order` from 00028 is the legacy copy without the
+trailing columns, kept until every pod runs 00030 code and dropped by a later migration), a partial
+expression index in the list's own order: regressed
 first, then `last_seen DESC, id DESC`. The query names the index (`INDEXED BY`), because without
 table statistics the planner prefers `idx_issues_status_regression`, and then sorts every open
 issue. `useOpenOrderIndex` limits the hint to the one query shape the index serves, and
 `hasOpenOrderIndex` leaves it out while the schema lacks the index (a reader can run newer code
-than the writer's migrations). The index expression and `issueOrderBy` must stay identical;
+than the writer's migrations). The index carries `first_release` and `severity` as trailing columns on purpose: both sit after the
+spilled `representative_event_json` in the row, and reading a column past a spilled one walks the
+whole overflow chain (1,020 page reads against 111 for 101 rows in a test; 400 to 470 ms on a cold
+production cache). A column the list reads that `ALTER TABLE` added lands behind the blob and belongs
+in this index too. The index expression and `issueOrderBy` must stay identical;
 `TestOpenIssueListUsesOrderIndex` fails when they drift. On 150k synthetic issues the list went
 from 390 ms to 4 ms and the all-projects status count from 106 ms to 13 ms. The status count
 groups on the raw `regression_count` so rows come out of the index already grouped.
