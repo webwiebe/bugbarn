@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -87,12 +89,23 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"issues": issues, "hasMore": hasMore}
 	s.addIssueTotals(r.Context(), resp, filter, len(issues))
-	// Each issue carries its representative event, so the response is large and
-	// encoding it is a share of the request that needs its own span.
+	// The encode span covers the JSON encoding alone (about 0.2 ms for a page of
+	// 101 lean rows). Encoding straight into the ResponseWriter made the span
+	// include the socket write, so a slow client read as 60 to 128 ms of encoding.
 	_, span := tracing.Tracer().Start(r.Context(), "api.issues.encode",
 		trace.WithAttributes(attribute.Int("count", len(issues))))
-	writeJSON(w, resp)
+	var body bytes.Buffer
+	err = json.NewEncoder(&body).Encode(resp)
+	span.SetAttributes(attribute.Int("bytes", body.Len()))
 	span.End()
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(body.Len()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body.Bytes())
 }
 
 // addIssueTotals adds the cached per-status counts for the request's scope, and

@@ -44,8 +44,10 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	// fromArgs holds bindings for subquery ?-placeholders in the FROM clause.
 	// They must come before whereArgs in the final args slice.
 	fromClause, fromArgs := buildIssueFromClause(facetFilters, projectID)
-	if useOpenOrderIndex(filter, allProjects, hasGroupFilter, len(facetFilters)) && s.hasOpenOrderIndex(ctx) {
-		fromClause = strings.Replace(fromClause, "issues i", "issues i INDEXED BY "+openOrderIndexName, 1)
+	if useOpenOrderIndex(filter, allProjects, hasGroupFilter, len(facetFilters)) {
+		if name := s.openOrderIndexInUse(ctx); name != "" {
+			fromClause = strings.Replace(fromClause, "issues i", "issues i INDEXED BY "+name, 1)
+		}
 	}
 
 	// Combine: subquery bindings first (appear in FROM clause), then WHERE bindings.
@@ -80,13 +82,22 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 // shows which variant production ran without its text.
 func queryShape(fromClause string, filter domain.IssueFilter) string {
 	shape := "default"
-	if strings.Contains(fromClause, "INDEXED BY "+openOrderIndexName) {
+	if strings.Contains(fromClause, "INDEXED BY idx_issues_open_") {
 		shape = "open_order_index"
 	}
 	return shape + "|status=" + filter.Status + "|sort=" + filter.Sort
 }
 
-const openOrderIndexName = "idx_issues_open_order"
+// openOrderIndexName is the open list's order index (00030). It carries
+// first_release and severity as trailing columns: both sit after the large
+// representative_event_json column in the table row, and reading a column past a
+// blob that spills to overflow pages walks the whole overflow chain. On a cold
+// cache that was 400 to 470 ms for 101 rows. legacyOpenOrderIndexName is the
+// same order without those columns (00028), which an older writer still has.
+const (
+	openOrderIndexName       = "idx_issues_open_list"
+	legacyOpenOrderIndexName = "idx_issues_open_order"
+)
 
 // useOpenOrderIndex reports whether the list is the all-projects open list in
 // the default order, the one shape idx_issues_open_order serves. The planner
@@ -99,22 +110,31 @@ func useOpenOrderIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bo
 	return filter.Sort != "first_seen" && filter.Sort != "event_count"
 }
 
-// hasOpenOrderIndex reports whether the schema has idx_issues_open_order.
+// openOrderIndexInUse names the order index the schema has: the current one, or
+// the legacy one until the writer has migrated, or "" when neither exists.
 // Naming a missing index is a query error, and a reader can run newer code than
-// the schema the writer has migrated to, so the answer is checked until it is
-// yes.
-func (s *core) hasOpenOrderIndex(ctx context.Context) bool {
+// the schema the writer has migrated to, so the answer is checked until the
+// current index is seen.
+func (s *core) openOrderIndexInUse(ctx context.Context) string {
 	if s.openOrderIndex.Load() {
-		return true
+		return openOrderIndexName
 	}
-	var n int
+	var current, legacy int
 	err := s.readDB().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, openOrderIndexName).Scan(&n)
-	if err != nil || n == 0 {
-		return false
+		`SELECT COALESCE(SUM(name = ?), 0), COALESCE(SUM(name = ?), 0)
+		   FROM sqlite_master WHERE type = 'index' AND name IN (?, ?)`,
+		openOrderIndexName, legacyOpenOrderIndexName,
+		openOrderIndexName, legacyOpenOrderIndexName).Scan(&current, &legacy)
+	switch {
+	case err != nil:
+		return ""
+	case current > 0:
+		s.openOrderIndex.Store(true)
+		return openOrderIndexName
+	case legacy > 0:
+		return legacyOpenOrderIndexName
 	}
-	s.openOrderIndex.Store(true)
-	return true
+	return ""
 }
 
 // annotateSampleRates fills in each issue's SampleRate, so the UI can say "1 in
