@@ -128,9 +128,8 @@ asserting a duration.
 The all-projects open issue list (`GET /api/v1/issues` without a project) reads
 `idx_issues_open_cover` (00031), a partial expression index in the list's own order: regressed
 first, then `last_seen DESC, id DESC`, followed by every column the list reads. The older
-`idx_issues_open_list` (00030, only `first_release` and `severity` behind the order) and
-`idx_issues_open_order` (00028, order only) stay until no pod of the previous release names them,
-and a later migration drops them; `openOrderIndexInUse` picks the best one the schema has. The query
+`idx_issues_open_list` (00030) and `idx_issues_open_order` (00028) were dropped by 00033;
+`openOrderIndexInUse` still picks the best one the schema has, for a reader that runs before the writer's migrations. The query
 names the index (`INDEXED BY`), because without table statistics the planner prefers
 `idx_issues_status_regression`, and then sorts every open issue. `useOpenOrderIndex` limits the hint
 to the one query shape the index serves, and a missing index leaves the hint out (a reader can run
@@ -140,8 +139,9 @@ The list without a status filter (`status` empty or `all`, no project, group or 
 `idx_issues_last_seen_cover` (00032): `last_seen DESC, id DESC` and the same list columns, over every status. Without
 it the planner scans the `(project_id, fingerprint)` unique index, reads every issue's table row and sorts them in a
 temporary b-tree (1.1 to 4.1 s in production after v0.236.406). `listIndexHint` (`issues_list_index.go`) picks the
-index per query shape and leaves the hint out when the schema lacks it. Other shapes (`resolved`, `muted`,
-`regressed`, a project, a group, `first_seen` or `event_count` order) still use the status or project indexes and a
+index per query shape and leaves the hint out when the schema lacks it. The open list of one project reads
+`idx_issues_project_open_cover` (00033: `project_id`, the open order, the list columns). Other shapes (`resolved`, `muted`,
+`regressed`, a group, `first_seen` or `event_count` order) still use the status or project indexes and a
 temporary b-tree; give one its own covering index when production traces show it slow. Each covering index is
 rewritten on every event of an issue, so add one per measured shape, not per possible shape.
 
