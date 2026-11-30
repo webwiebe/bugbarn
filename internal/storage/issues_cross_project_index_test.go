@@ -145,11 +145,19 @@ func TestAllProjectsOpenListOrder(t *testing.T) {
 		t.Fatal("the list never found " + openOrderIndexName)
 	}
 
-	// The schema of a writer that has not run 00030 yet still has the legacy index.
+	// A writer that has not run 00031 yet has the 00030 index, one that has not
+	// run 00030 has the legacy one.
 	if _, err := store.db.Exec("DROP INDEX " + openOrderIndexName); err != nil {
 		t.Fatal(err)
 	}
 	store.openOrderIndex.Store(false)
+	if got := store.openOrderIndexInUse(everything); got != listOpenOrderIndexName {
+		t.Fatalf("index in use = %q, want %q", got, listOpenOrderIndexName)
+	}
+	check("with the 00030 index")
+	if _, err := store.db.Exec("DROP INDEX " + listOpenOrderIndexName); err != nil {
+		t.Fatal(err)
+	}
 	if got := store.openOrderIndexInUse(everything); got != legacyOpenOrderIndexName {
 		t.Fatalf("index in use = %q, want the legacy %q", got, legacyOpenOrderIndexName)
 	}
@@ -200,5 +208,32 @@ func TestListIssuesPreloadsProjectLimits(t *testing.T) {
 	}
 	if got, _ := store.limits.get(ids[1]); got.Sampling != SamplingOff {
 		t.Errorf("project %d sampling = %q, want off", ids[1], got.Sampling)
+	}
+}
+
+// The open list reads these columns of an issue. When one is missing from the
+// index, every row of the page reads the table row as well (3 page reads for 101
+// rows against 1,020 in a test with 40 KB event blobs).
+func TestOpenListIndexCoversTheListColumns(t *testing.T) {
+	t.Parallel()
+
+	store, err := Open(filepath.Join(t.TempDir(), "bugbarn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var def string
+	if err := store.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`, openOrderIndexName).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{
+		"last_seen", "id", "project_id", "fingerprint", "title", "normalized_title", "exception_type",
+		"status", "mute_mode", "resolved_at", "reopened_at", "last_regressed_at", "regression_count",
+		"first_seen", "event_count", "issue_number", "first_release", "severity",
+	} {
+		if !strings.Contains(def, column) {
+			t.Errorf("%s does not hold %q, so the list reads the table row", openOrderIndexName, column)
+		}
 	}
 }

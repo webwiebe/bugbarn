@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -56,7 +55,7 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	sqlQuery := buildIssueListQuery(fromClause, conditions, orderBy, filter)
 
 	began := time.Now()
-	rows, err := s.readDB().QueryContext(ctx, sqlQuery, args...)
+	rows, err := s.queryTimed(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, wrapErr(err, "list issues")
 	}
@@ -72,7 +71,9 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 		attribute.Int64("db.query_scan_ms", time.Since(began).Milliseconds()),
 		attribute.Bool("db.lean", filter.Lean),
 		attribute.String("db.query_shape", queryShape(fromClause, filter)),
+		attribute.String("db.plan", s.queryPlanText(ctx, sqlQuery, args...)),
 	)
+	rows.annotate(span, s.readDB())
 	s.annotateSampleRates(ctx, issues)
 	return issues, nil
 }
@@ -88,14 +89,15 @@ func queryShape(fromClause string, filter domain.IssueFilter) string {
 	return shape + "|status=" + filter.Status + "|sort=" + filter.Sort
 }
 
-// openOrderIndexName is the open list's order index (00030). It carries
-// first_release and severity as trailing columns: both sit after the large
-// representative_event_json column in the table row, and reading a column past a
-// blob that spills to overflow pages walks the whole overflow chain. On a cold
-// cache that was 400 to 470 ms for 101 rows. legacyOpenOrderIndexName is the
-// same order without those columns (00028), which an older writer still has.
+// The open list's order index, newest first. idx_issues_open_cover (00031)
+// holds every column the list reads, so 101 rows come from consecutive index
+// pages. idx_issues_open_list (00030) holds only first_release and severity, and
+// idx_issues_open_order (00028) neither; both stay until no pod of the previous
+// release names them in INDEXED BY. A reader can run newer code than the schema
+// the writer has migrated to, so the list uses the best one that exists.
 const (
-	openOrderIndexName       = "idx_issues_open_list"
+	openOrderIndexName       = "idx_issues_open_cover"
+	listOpenOrderIndexName   = "idx_issues_open_list"
 	legacyOpenOrderIndexName = "idx_issues_open_order"
 )
 
@@ -110,29 +112,34 @@ func useOpenOrderIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bo
 	return filter.Sort != "first_seen" && filter.Sort != "event_count"
 }
 
-// openOrderIndexInUse names the order index the schema has: the current one, or
-// the legacy one until the writer has migrated, or "" when neither exists.
-// Naming a missing index is a query error, and a reader can run newer code than
-// the schema the writer has migrated to, so the answer is checked until the
-// current index is seen.
+// openOrderIndexInUse names the best order index the schema has, or "" when
+// none exists. Naming a missing index is a query error, so the answer is
+// checked until the current index is seen.
 func (s *core) openOrderIndexInUse(ctx context.Context) string {
 	if s.openOrderIndex.Load() {
 		return openOrderIndexName
 	}
-	var current, legacy int
-	err := s.readDB().QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(name = ?), 0), COALESCE(SUM(name = ?), 0)
-		   FROM sqlite_master WHERE type = 'index' AND name IN (?, ?)`,
-		openOrderIndexName, legacyOpenOrderIndexName,
-		openOrderIndexName, legacyOpenOrderIndexName).Scan(&current, &legacy)
-	switch {
-	case err != nil:
+	rows, err := s.readDB().QueryContext(ctx,
+		`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (?, ?, ?)`,
+		openOrderIndexName, listOpenOrderIndexName, legacyOpenOrderIndexName)
+	if err != nil {
 		return ""
-	case current > 0:
-		s.openOrderIndex.Store(true)
-		return openOrderIndexName
-	case legacy > 0:
-		return legacyOpenOrderIndexName
+	}
+	defer rows.Close()
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil {
+			have[name] = true
+		}
+	}
+	for _, name := range []string{openOrderIndexName, listOpenOrderIndexName, legacyOpenOrderIndexName} {
+		if have[name] {
+			if name == openOrderIndexName {
+				s.openOrderIndex.Store(true)
+			}
+			return name
+		}
 	}
 	return ""
 }
@@ -207,7 +214,11 @@ ORDER BY ` + orderBy
 
 // scanIssueRows materializes all rows from an issue list query into a slice.
 // It also returns the bytes of the wide columns it read, for the list span.
-func scanIssueRows(rows *sql.Rows) ([]domain.Issue, int, error) {
+func scanIssueRows(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}) ([]domain.Issue, int, error) {
 	issues := []domain.Issue{}
 	var bytesRead int
 	for rows.Next() {

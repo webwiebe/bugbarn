@@ -36,9 +36,26 @@ type countsEntry struct {
 	fetched time.Time
 }
 
+// countsWarmEvery is how often a recently asked scope is refreshed in the
+// background, and countsWarmFor how long after its last request it keeps being
+// refreshed. The page is opened a couple of times an hour per pod, so a one
+// minute cache expired before every request and each one waited for the
+// full-table count (100 to 140 ms in the production traces). Refreshing a
+// scope every 45 seconds for half an hour after its last request keeps the
+// answer one memory read for the visit that follows; an idle scope stops costing
+// anything.
+const (
+	countsWarmEvery = 3 * countsTTL / 4
+	countsWarmFor   = 30 * time.Minute
+)
+
 type countsCache struct {
 	mu      sync.Mutex
 	entries map[string]countsEntry
+	asked   map[string]time.Time // last request per scope
+	warming map[string]bool      // scopes with a refresh timer pending
+	// warmEvery and warmFor override the defaults in tests.
+	warmEvery, warmFor time.Duration
 	// generation counts invalidations. A refresh that began before one holds a
 	// value the status change made stale, so it is served to its callers and not
 	// cached.
@@ -74,8 +91,13 @@ func (s *Service) Counts(ctx context.Context) (domain.IssueCounts, error) {
 	c.mu.Lock()
 	e, cached := c.entries[key]
 	generation := c.generation
+	if c.asked == nil {
+		c.asked = make(map[string]time.Time)
+	}
+	c.asked[key] = time.Now()
 	c.mu.Unlock()
 	if cached && time.Since(e.fetched) < countsTTL {
+		s.warmCounts(ctx, key)
 		span.SetAttributes(attribute.Bool("cache_hit", true))
 		return e.counts, nil
 	}
@@ -89,6 +111,7 @@ func (s *Service) Counts(ctx context.Context) (domain.IssueCounts, error) {
 		defer cancel()
 		return s.repo.IssueStatusCounts(refreshCtx)
 	})
+	defer s.warmCounts(ctx, key)
 	if err != nil {
 		if cached {
 			s.logger.WarnContext(ctx, "serving stale issue counts: refresh failed", "scope", key, "error", err)
@@ -117,4 +140,60 @@ func (s *Service) invalidateCounts() {
 	s.counts.entries = nil
 	s.counts.generation++
 	s.counts.mu.Unlock()
+}
+
+// warmCounts starts the background refresh of a scope, unless one is pending.
+// The timer chain ends on its own once the scope has not been asked for in
+// countsWarmFor.
+func (s *Service) warmCounts(ctx context.Context, key string) {
+	c := &s.counts
+	c.mu.Lock()
+	if c.warming[key] {
+		c.mu.Unlock()
+		return
+	}
+	if c.warming == nil {
+		c.warming = make(map[string]bool)
+	}
+	c.warming[key] = true
+	every := c.warmEvery
+	c.mu.Unlock()
+	if every <= 0 {
+		every = countsWarmEvery
+	}
+	scope := context.WithoutCancel(ctx)
+	time.AfterFunc(every, func() { s.warmCountsTick(scope, key, every) })
+}
+
+func (s *Service) warmCountsTick(ctx context.Context, key string, every time.Duration) {
+	c := &s.counts
+	c.mu.Lock()
+	keep := c.warmFor
+	if keep <= 0 {
+		keep = countsWarmFor
+	}
+	if time.Since(c.asked[key]) > keep {
+		delete(c.warming, key)
+		c.mu.Unlock()
+		return
+	}
+	generation := c.generation
+	c.mu.Unlock()
+
+	v, err, _ := c.flight.Do(key, func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(ctx, countsRefreshTimeout)
+		defer cancel()
+		return s.repo.IssueStatusCounts(refreshCtx)
+	})
+	if err == nil {
+		c.mu.Lock()
+		if c.generation == generation {
+			if c.entries == nil || len(c.entries) >= countsMaxScopes {
+				c.entries = make(map[string]countsEntry)
+			}
+			c.entries[key] = countsEntry{counts: v.(domain.IssueCounts), fetched: time.Now()}
+		}
+		c.mu.Unlock()
+	}
+	time.AfterFunc(every, func() { s.warmCountsTick(ctx, key, every) })
 }

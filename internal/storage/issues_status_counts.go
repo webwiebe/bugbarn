@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
@@ -42,7 +43,8 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 	groupIDs, hasGroup := domain.ProjectIDsFromContext(ctx)
 	conditions, args := issueWhereConditions(domain.IssueFilter{}, projectID, projectID == 0, groupIDs, hasGroup)
 
-	rows, err := s.readDB().QueryContext(ctx, issueStatusCountsSQL(conditions), args...)
+	query := issueStatusCountsSQL(conditions)
+	rows, err := s.queryTimed(ctx, query, args...)
 	if err != nil {
 		return domain.IssueCounts{}, wrapErr(err, "count issues by status")
 	}
@@ -68,5 +70,7 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 			counts.Muted += n
 		}
 	}
+	span.SetAttributes(attribute.String("db.plan", s.queryPlanText(ctx, query, args...)))
+	rows.annotate(span, s.readDB())
 	return counts, wrapErr(rows.Err(), "count issues by status")
 }
