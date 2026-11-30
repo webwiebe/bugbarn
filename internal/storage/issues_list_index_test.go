@@ -159,3 +159,90 @@ func TestLastSeenCoverIndexHoldsTheListColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestUseProjectOpenIndexOnlyForTheOpenListOfOneProject(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		filter       domain.IssueFilter
+		allProjects  bool
+		group        bool
+		facetFilters int
+		want         bool
+	}{
+		{"one project, open", domain.IssueFilter{Status: "open"}, false, false, 0, true},
+		{"all projects, open", domain.IssueFilter{Status: "open"}, true, false, 0, false},
+		{"one project, all", domain.IssueFilter{Status: "all"}, false, false, 0, false},
+		{"one project, resolved", domain.IssueFilter{Status: "resolved"}, false, false, 0, false},
+		{"group", domain.IssueFilter{Status: "open"}, false, true, 0, false},
+		{"facets", domain.IssueFilter{Status: "open"}, false, false, 1, false},
+		{"first_seen sort", domain.IssueFilter{Status: "open", Sort: "first_seen"}, false, false, 0, false},
+	}
+	for _, tc := range cases {
+		if got := useProjectOpenIndex(tc.filter, tc.allProjects, tc.group, tc.facetFilters); got != tc.want {
+			t.Errorf("%s: useProjectOpenIndex = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The open list of one project sorted every open issue of the project in a
+// temporary b-tree (547 ms for the query in a production trace on 11-30).
+func TestProjectOpenIssueListUsesItsIndex(t *testing.T) {
+	t.Parallel()
+
+	store, err := Open(filepath.Join(t.TempDir(), "bugbarn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	base := context.Background()
+	alpha, err := store.CreateProject(base, "alpha", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta, err := store.CreateProject(base, "beta", "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inAlpha := domain.WithProjectID(base, alpha.ID)
+	at := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
+	older := persistIssue(t, store, inAlpha, "older", at)
+	persistIssue(t, store, inAlpha, "newer", at.Add(time.Hour))
+	persistIssue(t, store, domain.WithProjectID(base, beta.ID), "elsewhere", at.Add(2*time.Hour))
+	if _, err := store.db.Exec(`UPDATE issues SET status = 'regressed', regression_count = 1 WHERE fingerprint = ?`, older.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+
+	filter := domain.IssueFilter{Status: "open", Limit: 101, Lean: true}
+	from := store.listIndexHint(inAlpha, "issues i LEFT JOIN projects p ON p.id = i.project_id", filter, false, false, 0)
+	if !strings.Contains(from, "INDEXED BY "+projectOpenIndexName) {
+		t.Fatalf("from clause %q does not name %s", from, projectOpenIndexName)
+	}
+	conds := []string{"i.project_id = ?", "i.status IN ('unresolved', 'regressed')"}
+	plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+buildIssueListQuery(from, conds, issueOrderBy(filter), filter), alpha.ID)
+	if !strings.Contains(plan, projectOpenIndexName) || strings.Contains(plan, "TEMP B-TREE") {
+		t.Fatalf("the project open list does not read %s in order.\nplan: %s", projectOpenIndexName, plan)
+	}
+
+	issues, err := store.ListIssuesFiltered(inAlpha, domain.IssueFilter{Status: "open", Limit: 101})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, i := range issues {
+		titles = append(titles, i.Title)
+	}
+	if got := strings.Join(titles, "|"); got != "CountError: older|CountError: newer" {
+		t.Fatalf("open list = %s, want the regressed issue first, then the newer one", got)
+	}
+
+	// A reader before the writer's migration has no index and leaves the hint out.
+	if _, err := store.db.Exec("DROP INDEX " + projectOpenIndexName); err != nil {
+		t.Fatal(err)
+	}
+	store.projectOpenIndex.Store(false)
+	if _, err := store.ListIssuesFiltered(inAlpha, domain.IssueFilter{Status: "open", Limit: 101}); err != nil {
+		t.Fatalf("list without the index: %v", err)
+	}
+}

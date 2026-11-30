@@ -146,7 +146,17 @@ func TestAllProjectsOpenListOrder(t *testing.T) {
 	}
 
 	// A writer that has not run 00031 yet has the 00030 index, one that has not
-	// run 00030 has the legacy one.
+	// run 00030 has the legacy one. 00033 dropped both, so the test recreates them.
+	for _, ddl := range []string{
+		`CREATE INDEX ` + listOpenOrderIndexName + ` ON issues ((CASE WHEN status = 'regressed' THEN 0 ELSE 1 END),
+			last_seen DESC, id DESC, first_release, severity) WHERE status IN ('unresolved', 'regressed')`,
+		`CREATE INDEX ` + legacyOpenOrderIndexName + ` ON issues ((CASE WHEN status = 'regressed' THEN 0 ELSE 1 END),
+			last_seen DESC, id DESC) WHERE status IN ('unresolved', 'regressed')`,
+	} {
+		if _, err := store.db.Exec(ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := store.db.Exec("DROP INDEX " + openOrderIndexName); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
@@ -26,21 +27,34 @@ func useAllListIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bool
 	return filter.Sort != "first_seen" && filter.Sort != "event_count"
 }
 
-// allListIndexInUse reports whether the schema has the index. A reader can run
+// indexInUse reports whether the schema has the named index. A reader can run
 // newer code than the migrations the writer has applied, and naming a missing
 // index is a query error, so the answer is checked until the index is seen.
-func (s *core) allListIndexInUse(ctx context.Context) bool {
-	if s.allListIndex.Load() {
+func (s *core) indexInUse(ctx context.Context, name string, seen *atomic.Bool) bool {
+	if seen.Load() {
 		return true
 	}
-	var name string
+	var found string
 	err := s.readDB().QueryRowContext(ctx,
-		`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, allListIndexName).Scan(&name)
-	if err != nil || name != allListIndexName {
+		`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&found)
+	if err != nil || found != name {
 		return false
 	}
-	s.allListIndex.Store(true)
+	seen.Store(true)
 	return true
+}
+
+// projectOpenIndexName is the covering index (00033) behind the open list of
+// one project: project_id, then the open list's order, then the list columns.
+const projectOpenIndexName = "idx_issues_project_open_cover"
+
+// useProjectOpenIndex reports whether the list is the open list of one project
+// in the default order.
+func useProjectOpenIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int) bool {
+	if filter.Status != "open" || allProjects || hasGroupFilter || facetFilters > 0 {
+		return false
+	}
+	return filter.Sort != "first_seen" && filter.Sort != "event_count"
 }
 
 // listIndexHint adds INDEXED BY to the list's FROM clause for the shapes that
@@ -52,8 +66,12 @@ func (s *core) listIndexHint(
 	switch {
 	case useOpenOrderIndex(filter, allProjects, hasGroupFilter, facetFilters):
 		name = s.openOrderIndexInUse(ctx)
-	case useAllListIndex(filter, allProjects, hasGroupFilter, facetFilters) && s.allListIndexInUse(ctx):
+	case useAllListIndex(filter, allProjects, hasGroupFilter, facetFilters) &&
+		s.indexInUse(ctx, allListIndexName, &s.allListIndex):
 		name = allListIndexName
+	case useProjectOpenIndex(filter, allProjects, hasGroupFilter, facetFilters) &&
+		s.indexInUse(ctx, projectOpenIndexName, &s.projectOpenIndex):
+		name = projectOpenIndexName
 	}
 	if name == "" {
 		return fromClause
