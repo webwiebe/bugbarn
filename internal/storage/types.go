@@ -42,6 +42,9 @@ type core struct {
 	// A reader can start before the writer has run the migration that adds it.
 	openOrderIndex atomic.Bool
 
+	// allListIndex is set once idx_issues_last_seen_cover (00032) is seen.
+	allListIndex atomic.Bool
+
 	// logInsertCount counts log-entry insert batches so the retention trim can
 	// be amortized (run roughly once per logTrimInterval batches) instead of on
 	// every insert — the single writer is shared with event ingestion, so we
