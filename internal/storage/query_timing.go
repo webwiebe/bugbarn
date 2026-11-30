@@ -53,13 +53,11 @@ func (t *timedRows) Next() bool {
 	return ok
 }
 
-// Close closes the rows and gives the connection back.
-func (t *timedRows) Close() error {
-	err := t.Rows.Close()
-	if cerr := t.conn.Close(); err == nil {
-		err = cerr
-	}
-	return err
+// Close closes the rows and gives the connection back. Like sql.Rows.Close its
+// error says nothing a caller can act on after the scan, so it returns none.
+func (t *timedRows) Close() {
+	_ = t.Rows.Close()
+	_ = t.conn.Close()
 }
 
 // annotate puts the timings and the pool's state on span. wait_ms and

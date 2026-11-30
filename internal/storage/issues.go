@@ -62,6 +62,10 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	defer rows.Close()
 
 	issues, bytesRead, err := scanIssueRows(rows)
+	// Give the connection back before the queries below (the plan, the project
+	// limits): a request that holds one while it waits for a second deadlocks the
+	// pool when as many requests as connections do the same.
+	rows.Close()
 	if err != nil {
 		return nil, err
 	}

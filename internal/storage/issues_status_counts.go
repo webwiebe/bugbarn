@@ -70,7 +70,9 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 			counts.Muted += n
 		}
 	}
+	scanErr := rows.Err()
+	rows.Close() // before the plan query: see ListIssuesFiltered
 	span.SetAttributes(attribute.String("db.plan", s.queryPlanText(ctx, query, args...)))
 	rows.annotate(span, s.readDB())
-	return counts, wrapErr(rows.Err(), "count issues by status")
+	return counts, wrapErr(scanErr, "count issues by status")
 }
