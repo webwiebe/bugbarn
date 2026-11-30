@@ -1,0 +1,88 @@
+# Build the testing images on every push to main, on an ssd2 agent.
+# Split out of build-and-test.yaml (#293) so the image build runs on the ssd2
+# pool and no longer queues behind the laptop agent. The agent needs docker with
+# buildx and the `ghcr_token` secret; it builds linux/amd64 natively.
+# NB: each `commands` entry runs in its own shell (only exported env carries
+# over), so each step keeps its logic in ONE block.
+#
+# `depends_on: ci` is load-bearing, not tidiness: on a push to main ci and the
+# release workflows are siblings of ONE pipeline and would otherwise start at
+# once, so a commit that failed the tests would still get images, a testing
+# deploy and a release tag. build-and-test (deploy-testing) and version-and-tag
+# wait for this workflow through their own depends_on.
+when:
+  - event: push
+    branch: main
+  - event: manual
+
+depends_on:
+  - ci
+
+labels:
+  type: ssd2
+
+# Clone with git tracing (#202). The clone step intermittently fails with
+# "could not read Username ... Device not configured". GIT_TRACE shows which git
+# binary runs, GIT_TRACE_CURL shows whether the fetch sent an Authorization
+# header after the 401. GIT_TRACE_REDACT stays at its default (on), so
+# credentials are redacted; request and response bodies are not traced.
+# The clone token is the one Woodpecker bakes into the pipeline when it is
+# created, and Gitea gives it a one hour life. Woodpecker refreshes it only when
+# a pipeline is created after it expired, so a pipeline created in the last
+# seconds of its life carries a token that dies before a later workflow clones
+# (#202: tag pipeline 704 created 15:08:58, token expired ~15:09:25, release
+# cloned at 15:08:59, tag-check and deploy-production at 15:09:50 and got a 401).
+# The default clone may therefore fail; `clone-fallback` then clones with the
+# long-lived read token, as the quality step does. A clone that fails for any
+# other reason fails the fallback too, so the workflow still goes red.
+clone:
+  git:
+    image: woodpeckerci/plugin-git
+    failure: ignore
+    environment:
+      GIT_TRACE: "1"
+      GIT_TRACE_CURL: "1"
+      GIT_TRACE_CURL_NO_DATA: "1"
+
+steps:
+  - name: clone-fallback
+    image: bash
+    environment:
+      GITEA_READ_TOKEN:
+        from_secret: gitea_read_token
+    commands:
+      - |
+        set -eu
+        if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+          exit 0
+        fi
+        echo "default clone left no checkout; cloning with the read token"
+        URL=https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git
+        git remote remove origin 2>/dev/null || true
+        git remote add origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        if [ "$CI_PIPELINE_EVENT" = pull_request ]; then
+          git fetch --no-tags origin "+$CI_COMMIT_REF"
+        else
+          git fetch --tags origin "+$CI_COMMIT_SHA"
+        fi
+        git checkout -qf "$CI_COMMIT_SHA"
+        git remote set-url origin "$URL"
+        git log --oneline -1
+
+
+  - name: build-images
+    image: bash
+    environment:
+      GHCR_USER: webwiebe
+      GHCR_TOKEN:
+        from_secret: ghcr_token
+      SERVICE_IMAGE: ghcr.io/webwiebe/bugbarn/service
+      WEB_IMAGE: ghcr.io/webwiebe/bugbarn/web
+    commands:
+      - |
+        set -euo pipefail
+        DOCKER_CONFIG_DIR="$(mktemp -d)"
+        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
+        export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
+        docker buildx build --platform linux/amd64 --push --build-arg COMMIT="$CI_COMMIT_SHA" --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" -f deploy/docker/service.Dockerfile -t "$SERVICE_IMAGE:$CI_COMMIT_SHA" .
+        docker buildx build --platform linux/amd64 --push -f deploy/docker/web.Dockerfile -t "$WEB_IMAGE:$CI_COMMIT_SHA" .

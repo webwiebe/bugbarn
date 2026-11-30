@@ -13,14 +13,16 @@ node/python/php and the SSH deploy keys (`root@k3s1`, `deployer@layer7`) from th
 | Pipeline | Trigger | Replaces |
 |---|---|---|
 | `ci.yaml` | push main, PR, manual | `ci.yml` (spec/go/node/python/php/quality) |
-| `build-and-test.yaml` | push main, manual | `build-and-test.yml` (build + deploy testing) |
+| `build-images.yaml` | push main, manual | `build-and-test.yml` (image build; `type: ssd2`) |
+| `build-and-test.yaml` | push main, manual | `build-and-test.yml` (deploy testing; waits for `build-images`) |
+| `version-and-tag.yaml` | push main, manual | `binary-release.yml` (version bump and tag; `type: ssd2`) |
 | `release.yaml` | tag `v*` | `release.yml` (retag + deploy staging) |
 | `deploy-production.yaml` | manual | `deploy-production.yml` |
 | `tag-check.yaml` | tag | `tag-check.yml` |
 | `ghcr-prune.yaml` | cron `ghcr-prune` (daily) | new: deletes GHCR versions older than 7 days |
 | `e2e-nightly.yaml` | cron `e2e-nightly` (daily 01:00 UTC) | new: runs the `web/e2e` specs against testing |
 | `secret-scan-nightly.yaml` | cron `secret-scan-nightly` (daily) | new: gitleaks over all history; a push to main scans only the commits it added |
-| `binary-release.yaml` | push main, manual | `binary-release.yml` (GitHub Releases + Homebrew tap + rapid-root APT dispatch) |
+| `binary-release.yaml` | push main, manual | `binary-release.yml` (GitHub Releases + Homebrew tap + rapid-root APT dispatch; waits for `version-and-tag`) |
 
 ### Still on GitHub Actions (intentionally)
 
@@ -49,8 +51,8 @@ pipelines can't read them.
 | `sops_age_key_staging` | age private key (staging) | release deploy |
 | `sops_age_key_production` | age private key (production) | production deploy |
 | `bugbarn_api_key` | BugBarn release-marker API key | all deploys |
-| `github_token` | GitHub PAT (`release_tag_pat`) — GitHub releases/tap/dispatch/tag | binary-release |
-| `gitea_token` | Push the bump tag to Gitea, triggering `release.yaml` | binary-release |
+| `github_token` | GitHub PAT (`release_tag_pat`) — GitHub releases/tap/dispatch/tag | version-and-tag, binary-release |
+| `gitea_token` | Push the bump tag to Gitea, triggering `release.yaml` | version-and-tag |
 | `r2_access_key` | Cloudflare R2 S3 access key | binary-release (brew CDN) |
 | `r2_secret_key` | Cloudflare R2 S3 secret key | binary-release (brew CDN) |
 | `r2_endpoint` | R2 account S3 endpoint | binary-release (brew CDN) |
@@ -69,7 +71,7 @@ pipeline as `release`. `deploy-production` declares `depends_on: [release]`, so
 it only runs after the staging rollout succeeds; if staging fails, prod is
 skipped. It reads the version from `CI_COMMIT_TAG`, preflights that the semver
 images exist in GHCR, deploys by immutable digest, and rolls back on failure —
-no manual variables or trigger. End-to-end: push to `main` → `binary-release`
+no manual variables or trigger. End-to-end: push to `main` → `version-and-tag`
 auto-bumps a patch tag → `release` deploys staging → `deploy-production` deploys
 prod.
 
