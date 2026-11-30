@@ -43,11 +43,7 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	// fromArgs holds bindings for subquery ?-placeholders in the FROM clause.
 	// They must come before whereArgs in the final args slice.
 	fromClause, fromArgs := buildIssueFromClause(facetFilters, projectID)
-	if useOpenOrderIndex(filter, allProjects, hasGroupFilter, len(facetFilters)) {
-		if name := s.openOrderIndexInUse(ctx); name != "" {
-			fromClause = strings.Replace(fromClause, "issues i", "issues i INDEXED BY "+name, 1)
-		}
-	}
+	fromClause = s.listIndexHint(ctx, fromClause, filter, allProjects, hasGroupFilter, len(facetFilters))
 
 	// Combine: subquery bindings first (appear in FROM clause), then WHERE bindings.
 	args := append(fromArgs, whereArgs...)
@@ -87,8 +83,8 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 // shows which variant production ran without its text.
 func queryShape(fromClause string, filter domain.IssueFilter) string {
 	shape := "default"
-	if strings.Contains(fromClause, "INDEXED BY idx_issues_open_") {
-		shape = "open_order_index"
+	if strings.Contains(fromClause, "INDEXED BY idx_issues_") {
+		shape = "order_index"
 	}
 	return shape + "|status=" + filter.Status + "|sort=" + filter.Sort
 }
