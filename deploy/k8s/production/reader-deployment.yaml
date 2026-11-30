@@ -181,7 +181,10 @@ spec:
                   optional: true
           resources:
             requests:
-              cpu: 50m
+              # The HPA targets 60% of this request. At 50m that is 30m, so a
+              # short spike sent the readers to maxReplicas (6/6) while each pod
+              # used 11 to 21m (11-30).
+              cpu: 100m
               memory: 64Mi
             limits:
               cpu: 250m
