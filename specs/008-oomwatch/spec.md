@@ -4,7 +4,7 @@
 **Created**: 2026-11-07
 **Spec**: 008-oomwatch
 **Status**: Partial
-**Last verified against the tree**: 2026-11-07
+**Last verified against the tree**: 2026-11-30
 **Issues**: bugbarn#266
 **Principles touched**: I
 **Input**: Containers killed for exceeding their memory limit leave no event in BugBarn. The kubelet records the kill in pod status only.
@@ -30,6 +30,17 @@ A small in-cluster watcher lists pods through the Kubernetes API and reports eve
 ## Drift
 
 None.
+
+## Proof contract
+
+- [ ] A container with reason `OOMKilled` in its state or last state yields one kill, and other reasons yield none: `internal/oomwatch/oomwatch_test.go::TestKillsReadsStateAndLastStateAndIgnoresOtherReasons`.
+- [ ] A termination is reported once, one older than the start-up lookback is skipped, and a failed report is retried on the next scan: `internal/oomwatch/oomwatch_test.go::TestTrackerReportsOnceSkipsHistoryAndRetriesFailures`, `::TestScanRetriesAReportThatFailed`.
+- [ ] Each kill reaches the project of its namespace (or the default project) and repeats share one fingerprint: `internal/oomwatch/oomwatch_test.go::TestScanReportsEachKillToTheNamespaceProjectAndGroupsRepeats`.
+- [ ] The event names the memory limit, or says it is missing: `internal/oomwatch/oomwatch_run_test.go::TestPayloadNamesAMissingMemoryLimit`.
+- [ ] Pod listing follows `continue` and surfaces API errors, and a list failure does not stop the watcher: `internal/oomwatch/oomwatch_test.go::TestListPodsFollowsContinueAndSurfacesAPIErrors`, `internal/oomwatch/oomwatch_run_test.go::TestScanLogsAListFailureAndKeepsGoing`.
+- [ ] The configuration comes from the `OOMWATCH_*` variables and a bad one stops the watcher: `internal/oomwatch/oomwatch_test.go::TestLoadConfig`, `internal/oomwatch/oomwatch_run_test.go::TestRunRejectsABadConfigAndStopsOnCancel`.
+- [ ] A ClusterRole with a write verb fails the pipeline: the render step of `.woodpecker/oomwatch.yaml` (`grep` for `create|update|patch|delete|deletecollection|watch` over `kubectl kustomize deploy/oomwatch/k8s/<overlay>`).
+- [ ] An OOMKilled container on testing appears as an issue in the `cluster` project. Not run yet (open item above).
 
 ## Sources
 
