@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	htmltemplate "html/template"
 	"text/template"
 	"time"
 
@@ -35,7 +36,11 @@ All projects: {{.TotalEvents}} events   {{.NewIssues}} new issues   {{.ResolvedI
 View all issues: {{.PublicURL}}
 {{- end}}`))
 
-var htmlTmpl = template.Must(template.New("html").Parse(`<!DOCTYPE html>
+// htmlTmpl is an html/template: issue titles and project names come from the
+// reporting apps' error text, so they are escaped for the HTML text and the
+// href they land in. The plain part stays a text/template, where HTML escaping
+// would show as entities.
+var htmlTmpl = htmltemplate.Must(htmltemplate.New("html").Parse(`<!DOCTYPE html>
 <html>
 <body style="font-family:sans-serif;max-width:640px;margin:0 auto;padding:24px">
 <h2 style="color:#1a1a1a">BugBarn weekly digest</h2>

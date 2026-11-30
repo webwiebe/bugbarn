@@ -225,3 +225,46 @@ func TestConfigEnabled(t *testing.T) {
 		t.Error("mail config is enabled")
 	}
 }
+
+// Issue titles and project names are the reporting app's error text. The HTML
+// part must show them as text, and the plain part must keep them as written.
+func TestRenderMailEscapesReportedText(t *testing.T) {
+	const title = `<script>alert("x")</script> & "quoted"`
+	const project = `<img src=x onerror=alert(1)>`
+	report := Report{
+		PeriodStart: "2026-11-08T09:00:00Z",
+		PeriodEnd:   "2026-11-15T09:00:00Z",
+		PublicURL:   "https://bugbarn.example",
+		Projects: []ProjectSection{{
+			Project: project,
+			Stats:   StatsBlock{TotalEvents: 1, NewIssues: 1},
+			TopIssues: []IssueBlock{
+				{ID: "A-1", Title: title, EventCount: 1, Status: "open", URL: "https://bugbarn.example/app/#/issues/A-1"},
+				{ID: "A-2", Title: title, EventCount: 1, Status: "open", URL: `javascript:alert(1)`},
+			},
+		}},
+	}
+	_, plain, html, err := renderMail(report)
+	if err != nil {
+		t.Fatalf("renderMail: %v", err)
+	}
+	for _, raw := range []string{"<script>", "</script>", "<img src=x"} {
+		if strings.Contains(html, raw) {
+			t.Errorf("html body holds raw %q:\n%s", raw, html)
+		}
+	}
+	for _, want := range []string{
+		"&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt; &amp; &#34;quoted&#34;",
+		"&lt;img src=x onerror=alert(1)&gt;",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html body missing the escaped text %q:\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, `href="javascript:`) {
+		t.Errorf("html body links a javascript: URL:\n%s", html)
+	}
+	if !strings.Contains(plain, "· "+title+"  (1 events, open)") {
+		t.Errorf("plain body does not keep the title as written:\n%s", plain)
+	}
+}
