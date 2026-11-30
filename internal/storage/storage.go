@@ -118,6 +118,10 @@ func openReadOnlyDSN(dsn string) (*Store, error) {
 		return nil, wrapErr(err, "openReadOnlyDSN")
 	}
 	roDB.SetMaxOpenConns(4)
+	// Keep every connection: database/sql keeps 2 idle by default and closes the
+	// rest, so a page that fires 3 or 4 requests at once reopened a connection with
+	// a cold page cache each time.
+	roDB.SetMaxIdleConns(4)
 	registerDBStats(roDB, "read")
 
 	// Verify the database is reachable.
@@ -166,6 +170,10 @@ func open(path string, autoMigrate bool) (*Store, error) {
 		return nil, wrapErr(err, "open")
 	}
 	roDB.SetMaxOpenConns(4)
+	// Keep every connection: database/sql keeps 2 idle by default and closes the
+	// rest, so a page that fires 3 or 4 requests at once reopened a connection with
+	// a cold page cache each time.
+	roDB.SetMaxIdleConns(4)
 	registerDBStats(roDB, "read")
 
 	c := &core{

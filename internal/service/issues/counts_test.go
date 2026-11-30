@@ -193,3 +193,42 @@ func TestCountsInvalidatedDuringRefreshIsNotCached(t *testing.T) {
 		t.Fatalf("a refresh that started before the invalidation was cached (%d entries)", n)
 	}
 }
+
+// atomicCountsRepo counts IssueStatusCounts calls from the background refresh.
+type atomicCountsRepo struct {
+	*fakeRepo
+	calls atomic.Int32
+}
+
+func (r *atomicCountsRepo) IssueStatusCounts(context.Context) (domain.IssueCounts, error) {
+	r.calls.Add(1)
+	return domain.IssueCounts{Open: 2, All: 2}, nil
+}
+
+// A scope that was asked for keeps being refreshed, so the next visit is a
+// cache hit; once it has been quiet for warmFor the refreshes stop.
+func TestCountsWarmedWhileAskedFor(t *testing.T) {
+	repo := &atomicCountsRepo{fakeRepo: &fakeRepo{}}
+	svc := New(repo, slog.New(slog.DiscardHandler))
+	svc.counts.warmEvery = 10 * time.Millisecond
+	svc.counts.warmFor = 150 * time.Millisecond
+
+	if _, err := svc.Counts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for repo.calls.Load() < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("background refresh ran %d times, want at least 3", repo.calls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Quiet for longer than warmFor: the chain ends.
+	time.Sleep(400 * time.Millisecond)
+	settled := repo.calls.Load()
+	time.Sleep(100 * time.Millisecond)
+	if got := repo.calls.Load(); got != settled {
+		t.Fatalf("refreshes continued after the scope went quiet: %d then %d", settled, got)
+	}
+}

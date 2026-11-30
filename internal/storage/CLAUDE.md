@@ -126,18 +126,32 @@ on `EXPLAIN QUERY PLAN` output (`COVERING INDEX`); follow that pattern rather th
 asserting a duration.
 
 The all-projects open issue list (`GET /api/v1/issues` without a project) reads
-`idx_issues_open_list` (00030; `idx_issues_open_order` from 00028 is the legacy copy without the
-trailing columns, kept until every pod runs 00030 code and dropped by a later migration), a partial
-expression index in the list's own order: regressed
-first, then `last_seen DESC, id DESC`. The query names the index (`INDEXED BY`), because without
-table statistics the planner prefers `idx_issues_status_regression`, and then sorts every open
-issue. `useOpenOrderIndex` limits the hint to the one query shape the index serves, and
-`hasOpenOrderIndex` leaves it out while the schema lacks the index (a reader can run newer code
-than the writer's migrations). The index carries `first_release` and `severity` as trailing columns on purpose: both sit after the
-spilled `representative_event_json` in the row, and reading a column past a spilled one walks the
-whole overflow chain (1,020 page reads against 111 for 101 rows in a test; 400 to 470 ms on a cold
-production cache). A column the list reads that `ALTER TABLE` added lands behind the blob and belongs
-in this index too. The index expression and `issueOrderBy` must stay identical;
+`idx_issues_open_cover` (00031), a partial expression index in the list's own order: regressed
+first, then `last_seen DESC, id DESC`, followed by every column the list reads. The older
+`idx_issues_open_list` (00030, only `first_release` and `severity` behind the order) and
+`idx_issues_open_order` (00028, order only) stay until no pod of the previous release names them,
+and a later migration drops them; `openOrderIndexInUse` picks the best one the schema has. The query
+names the index (`INDEXED BY`), because without table statistics the planner prefers
+`idx_issues_status_regression`, and then sorts every open issue. `useOpenOrderIndex` limits the hint
+to the one query shape the index serves, and a missing index leaves the hint out (a reader can run
+newer code than the writer's migrations).
+
+The list columns live in the index on purpose. `representative_event_json` spills to overflow
+pages, and a column behind it in the row (`first_release`, `severity`, anything `ALTER TABLE`
+added) is read by walking the whole overflow chain; the table row itself is one random page per
+row. In a test with 40 KB event blobs, 101 rows cost 1,020 page reads from the table, 111 with
+`first_release` and `severity` indexed, and 3 with every list column indexed; on a cold production
+cache that was 330 to 560 ms. A column the list starts to read belongs in this index, and
+`TestOpenListIndexCoversTheListColumns` lists them. The one column left out is the event blob, read
+only for a row whose `severity` the backfill has not set (`COALESCE` stops at the first value).
+Keep the covering columns narrow: the index entry is rewritten on every event of an issue, since
+`last_seen` moves.
+
+List and count spans carry `db.acquire_ms`, `db.prepare_ms`, `db.first_row_ms` and the pool state
+(`queryTimed`, `query_timing.go`): the driver's own span ends before SQLite runs the statement, so
+the step cost shows only in `first_row_ms`. `db.plan` holds the statement's query plan.
+
+The index expression and `issueOrderBy` must stay identical;
 `TestOpenIssueListUsesOrderIndex` fails when they drift. On 150k synthetic issues the list went
 from 390 ms to 4 ms and the all-projects status count from 106 ms to 13 ms. The status count
 groups on the raw `regression_count` so rows come out of the index already grouped.
