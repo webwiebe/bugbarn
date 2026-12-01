@@ -250,10 +250,25 @@ export async function loadEnvironments(): Promise<void> {
     const payload = await fetchJson("/api/v1/facets/attributes.environment", true);
     const raw = payload as Record<string, unknown>;
     const envs = Array.isArray(raw?.["values"]) ? (raw["values"] as string[]) : [];
+    const defaulted = defaultToProduction(envs);
     renderEnvSwitcher(envs);
+    if (defaulted) void refreshAll();
   } catch {
     renderEnvSwitcher([]);
   }
+}
+
+// The project whose first view already got the production default. Choosing
+// "All environments" afterwards sticks for that project until the page reloads.
+let productionDefaultFor = "";
+
+/** Scopes a project's first view to production when it has that environment and nothing else was chosen. */
+function defaultToProduction(envs: string[]): boolean {
+  if (state.currentEnv || !envs.includes("production") || productionDefaultFor === state.currentProject) return false;
+  productionDefaultFor = state.currentProject;
+  state.currentEnv = "production";
+  localStorage.setItem(envKey, "production");
+  return true;
 }
 
 export function renderEnvSwitcher(envs: string[]): void {
