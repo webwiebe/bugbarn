@@ -90,7 +90,7 @@
     "enabled": true,
     "severity": "ERROR",
     "track": "metrics",
-    "match": [{"field": "host", "op": "ne", "value": "MacBookPro.localdomain"}],
+    "match": [{"field": "host", "op": "not_in", "value": ["MacBookPro.localdomain", "MacBook-Pro-2.local", "macbook-pro-2.ison-bass.ts.net", "mini.localdomain", "mini.local", "e2e-check"]}],
     "metric": "fs.*.used_pct",
     "exclude_metric": [
       "fs./Volumes/Recovery.used_pct",
@@ -109,7 +109,7 @@
     "enabled": true,
     "severity": "ERROR",
     "track": "metrics",
-    "match": [{"field": "host", "op": "eq", "value": "MacBookPro.localdomain"}],
+    "match": [{"field": "host", "op": "in", "value": ["MacBookPro.localdomain", "MacBook-Pro-2.local", "macbook-pro-2.ison-bass.ts.net", "mini.localdomain", "mini.local"]}],
     "metric": "fs./System/Volumes/Data.used_pct",
     "op": "gt",
     "threshold": 97.5,
@@ -122,7 +122,7 @@
     "enabled": true,
     "severity": "WARNING",
     "track": "metrics",
-    "match": [{"field": "host", "op": "ne", "value": "MacBookPro.localdomain"}],
+    "match": [{"field": "host", "op": "not_in", "value": ["MacBookPro.localdomain", "MacBook-Pro-2.local", "macbook-pro-2.ison-bass.ts.net", "mini.localdomain", "mini.local", "e2e-check"]}],
     "metric": "load5",
     "op": "gt",
     "per_core": true,
@@ -161,6 +161,7 @@
     "enabled": true,
     "severity": "ERROR",
     "track": "heartbeat",
+    "match": [{"field": "host", "op": "not_in", "value": ["MacBookPro.localdomain", "MacBook-Pro-2.local", "macbook-pro-2.ison-bass.ts.net", "mini.localdomain", "mini.local", "e2e-check"]}],
     "window": "5m"
   }
 ]

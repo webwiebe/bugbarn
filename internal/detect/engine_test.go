@@ -361,10 +361,10 @@ func TestMergeWithoutStoredRowsYieldsNewDefaults(t *testing.T) {
 	}
 	for _, id := range []string{"disk-full", "load-high"} {
 		r := byID[id]
-		if len(r.Match) != 1 || r.Match[0].Field != "host" || r.Match[0].Op != "ne" || r.Match[0].Value != "MacBookPro.localdomain" {
-			t.Errorf("%s match = %+v, want host ne MacBookPro.localdomain", id, r.Match)
+		if len(r.Match) != 1 || r.Match[0].Field != "host" || r.Match[0].Op != "not_in" {
+			t.Errorf("%s match = %+v, want host not_in the workstation list", id, r.Match)
 		}
-		if r.matchesHost("MacBookPro.localdomain") || !r.matchesHost("k3s1") {
+		if r.matchesHost("MacBookPro.localdomain") || r.matchesHost("mini.localdomain") || !r.matchesHost("k3s1") {
 			t.Errorf("%s host matching is wrong", id)
 		}
 	}
@@ -458,22 +458,22 @@ func TestHeartbeatDoesNotRealertLongSilentHostAfterRestart(t *testing.T) {
 	e := testEngine(t, []Rule{rule(t, "host-silent")}, now)
 	e.started = now.Add(-2 * time.Minute)
 	e.SeedHosts([]hostmetrics.HostInfo{
-		{Host: "mini.local", LastSeen: t0.Add(-18 * time.Hour)},
+		{Host: "ssd-wiebe", LastSeen: t0.Add(-18 * time.Hour)},
 		{Host: "k3s2", LastSeen: t0.Add(-time.Hour)},
 	})
 	e.now = func() time.Time { return t0.Add(10 * time.Minute) }
 	e.CheckHeartbeats(ctx)
 	got := drain(e)
 	if len(got) != 1 || got[0].GroupKey() != "host=k3s2" {
-		t.Fatalf("detections = %+v, want only k3s2: mini.local was silent 18h before the restart", got)
+		t.Fatalf("detections = %+v, want only k3s2: ssd-wiebe was silent 18h before the restart", got)
 	}
 
 	// Back, then silent again: the long-silent host alerts like any other.
-	e.ObserveMetrics(ctx, nil, []hostmetrics.HostInfo{{Host: "mini.local", LastSeen: t0.Add(10 * time.Minute)}})
+	e.ObserveMetrics(ctx, nil, []hostmetrics.HostInfo{{Host: "ssd-wiebe", LastSeen: t0.Add(10 * time.Minute)}})
 	e.now = func() time.Time { return t0.Add(20 * time.Minute) }
 	e.CheckHeartbeats(ctx)
-	if got := drain(e); len(got) != 1 || got[0].GroupKey() != "host=mini.local" {
-		t.Fatalf("detections after it returned and went quiet = %+v, want mini.local", got)
+	if got := drain(e); len(got) != 1 || got[0].GroupKey() != "host=ssd-wiebe" {
+		t.Fatalf("detections after it returned and went quiet = %+v, want ssd-wiebe", got)
 	}
 }
 
