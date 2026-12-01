@@ -33,6 +33,7 @@ var commands = map[string]func(args []string) error{
 	"groups":       cmdGroups,
 	"apikeys":      cmdAPIKeys,
 	"key-request":  cmdKeyRequest,
+	"key-requests": cmdKeyRequests,
 }
 
 func main() {
@@ -99,8 +100,9 @@ Commands:
   environments List the environments of a project with issue counts and last activity
   projects    List or create projects
   groups      List or create project groups
-  apikeys     List API keys
+  apikeys     List API keys, or revoke one (apikeys revoke <id>)
   key-request Ask an admin for an ingest key for an existing project
+  key-requests List open key requests, approve or deny one (needs bb login --username)
   version     Print version
 
 Authentication:
