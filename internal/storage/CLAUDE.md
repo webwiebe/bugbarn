@@ -138,7 +138,7 @@ newer code than the writer's migrations).
 The list without a status filter (`status` empty or `all`, no project, group or facet, default order) reads
 `idx_issues_last_seen_cover` (00032): `last_seen DESC, id DESC` and the same list columns, over every status. Without
 it the planner scans the `(project_id, fingerprint)` unique index, reads every issue's table row and sorts them in a
-temporary b-tree (1.1 to 4.1 s in production after v0.236.406). `listIndexHint` (`issues_list_index.go`) picks the
+temporary b-tree (1.1 to 4.1 s in production after v0.236.406). `listIndexHint` (`issues_list_index.go`, which holds every list-index name and rule, including `queryShape`) picks the
 index per query shape and leaves the hint out when the schema lacks it. The open list of one project reads
 `idx_issues_project_open_cover` (00033: `project_id`, the open order, the list columns). Other shapes (`resolved`, `muted`,
 `regressed`, a group, `first_seen` or `event_count` order) still use the status or project indexes and a
