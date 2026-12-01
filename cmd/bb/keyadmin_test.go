@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -70,5 +71,33 @@ func TestAPIKeysRevoke(t *testing.T) {
 	out, err := runCmd(t, cmdAPIKeys, "revoke", strconv.FormatInt(id, 10))
 	if err != nil || !strings.Contains(out, "revoked api key") {
 		t.Fatalf("revoke: %v\n%s", err, out)
+	}
+}
+
+func TestKeyAdminCommandErrors(t *testing.T) {
+	inEmptyDir(t)
+	srv := newScripted(t, http.StatusInternalServerError, `{}`)
+	useConfig(t, apiKeyConfig(srv.URL))
+	for name, run := range map[string]func() error{
+		"list":   func() error { _, err := runCmd(t, cmdKeyRequests); return err },
+		"decide": func() error { _, err := runCmd(t, cmdKeyRequests, "deny", "x"); return err },
+		"revoke": func() error { _, err := runCmd(t, cmdAPIKeys, "revoke", "1"); return err },
+		"flag":   func() error { _, err := runCmd(t, cmdKeyRequests, "--bogus"); return err },
+	} {
+		if err := run(); err == nil {
+			t.Errorf("%s: a failing server or bad flag must fail the command", name)
+		}
+	}
+
+	bad := t.TempDir() + "/cli.json"
+	if err := os.WriteFile(bad, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BB_CONFIG", bad)
+	if _, err := runCmd(t, cmdKeyRequests); err == nil {
+		t.Error("list with an unreadable config must fail")
+	}
+	if _, err := runCmd(t, cmdAPIKeys, "revoke", "1"); err == nil {
+		t.Error("revoke with an unreadable config must fail")
 	}
 }
