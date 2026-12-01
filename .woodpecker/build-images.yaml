@@ -1,4 +1,4 @@
-# Build the testing images on every push to main, on an ssd2 agent.
+# Build the testing images on every push to main.
 # Split out of build-and-test.yaml (#293) so the image build runs on the ssd2
 # pool and no longer queues behind the laptop agent. The agent needs docker with
 # buildx and the `ghcr_token` secret; it builds linux/amd64 natively.
@@ -18,8 +18,11 @@ when:
 depends_on:
   - ci
 
+# Back on type: build until the ssd2 buildkit builder can build the image: pipeline
+# 1316 failed here with "failed to chown ... operation not permitted" in the
+# rootless overlayfs snapshotter (#293). Switch to type: ssd2 once k3s-infra fixes it.
 labels:
-  type: ssd2
+  type: build
 
 # Clone with git tracing (#202). The clone step intermittently fails with
 # "could not read Username ... Device not configured". GIT_TRACE shows which git
