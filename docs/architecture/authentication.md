@@ -29,17 +29,7 @@ A successful login sets two cookies:
 
 #### `bugbarn_session`
 
-The session token is a two-part string: `<payload>.<signature>`, where both parts are base64url-encoded (no padding).
-
-- **Payload**: base64url-encoded JSON:
-  ```json
-  {"u": "admin", "e": 1745826000, "n": "<random-nonce>"}
-  ```
-  - `u` — username
-  - `e` — Unix timestamp of expiry
-  - `n` — 32-byte random nonce (prevents signature re-use)
-
-- **Signature**: base64url-encoded HMAC-SHA256 over the raw payload bytes, keyed with `BUGBARN_SESSION_SECRET`
+The cookie value is an opaque random handle. It carries no claims: the server keeps the session in the `web_sessions` table, keyed by the SHA-256 of the handle, so a database leak exposes no usable cookie. The cookie is checked on every request against that row (user, expiry, and for OIDC logins the refresh token).
 
 Cookie attributes:
 - `HttpOnly: true` — not accessible from JavaScript
@@ -62,7 +52,7 @@ Cookie attributes:
 
 The default session lifetime is **12 hours**. This can be changed by setting `BUGBARN_SESSION_TTL_SECONDS` to a positive integer number of seconds.
 
-Sessions are **stateless**: there is no server-side session store. Validity is determined entirely by the HMAC signature and the expiry timestamp embedded in the cookie. If `BUGBARN_SESSION_SECRET` is not set, a random secret is generated at startup and sessions will not survive a process restart.
+Sessions are **server-side**. The reader replicas read `web_sessions` from their own mount of the database and send every create, refresh and delete to the writer (`internal/sessionstore`). A session ends at its expiry, at an absolute lifetime cap, when the user logs out, or when the identity provider rejects the refresh token. `BUGBARN_SESSION_SECRET` is no longer part of the cookie format.
 
 ### Password Storage
 
