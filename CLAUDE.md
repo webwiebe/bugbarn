@@ -142,6 +142,9 @@ bb logs -f                             # live-tail structured logs
 bb logs --project backend --level warn # filter by project and level
 bb projects                            # list projects
 bb projects --create "My App"          # create a project
+bb key-requests                        # list open key requests (admin API key)
+bb key-requests approve <id>           # approve one (needs bb login --username, a session; an API key gets 403)
+bb apikeys revoke <id>                 # revoke a key by its id from bb apikeys
 ```
 
 Config lives at `~/.config/bugbarn/cli.json`. Authenticated against https://bugbarn.wiebe.xyz.
