@@ -746,7 +746,7 @@ Rule fields:
 
 Durations are strings like `"5m"` or a number of seconds.
 
-**Host roles.** The shipped rules cannot know your host names, so scope them per deployment with a stored override whose `match` holds a `host` condition:
+**Host roles.** The shipped rules skip this barn's laptops and CI minis (`MacBookPro.localdomain`, `MacBook-Pro-2.local`, `macbook-pro-2.ison-bass.ts.net`, `mini.localdomain`, `mini.local`, `e2e-check`) in `host-silent`, `load-high` and `disk-full`; the workstation data volume has `disk-full-ci-host` at 97.5%. For other host names, scope the rules per deployment with a stored override whose `match` holds a `host` condition:
 
 | Role | Examples | `host-silent` | `load-high` | `disk-full`, `memory-low` |
 |---|---|---|---|---|
