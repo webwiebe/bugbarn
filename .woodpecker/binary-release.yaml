@@ -8,35 +8,24 @@
 # pre-substitutes braced variables — so each step is ONE block and shell vars use
 # $VAR (no braces); brace-expansion is escaped as $$. Avoid brace-vars in comments.
 #
-# Secrets: github_token (release_tag_pat — GitHub releases/tap/dispatch/tag),
-# gitea_token (push the bump tag to Gitea -> triggers release.yaml staging deploy),
+# Secrets: github_token (release_tag_pat — GitHub releases/tap/dispatch),
+# gitea_read_token (read the release tag back from Gitea),
 # r2_access_key/r2_secret_key/r2_endpoint/r2_bucket.
 # Release on every push to main that PASSES ci (validated on Woodpecker; the
 # GitHub binary-release workflow is disabled). Also runnable manually.
 #
-# `depends_on: ci` is load-bearing, not tidiness. On a push to main, ci,
-# build-and-test and binary-release are sibling workflows of ONE pipeline and
-# would otherwise all start at once. version-and-tag is this workflow's FIRST
-# step, so the vX.Y.Z tag used to be pushed minutes before ci finished — and
-# that tag push is what fires release.yaml (staging) and then
-# deploy-production.yaml. A commit that failed the test suite still shipped to
-# production. Waiting on ci is what gives that gate any authority.
-#
-# `depends_on: build-and-test` keeps the tag from outliving its images. The tag
-# push fires release.yaml, whose retag-images step waits for the SHA-tagged
-# images that build-and-test pushes. A newer push cancels the older pipeline
-# (the repo cancels previous push pipelines), and when that happened after this
-# workflow had already cut the tag, the tag existed with no images (v0.236.219,
-# pipeline 413, 2026-10-12). Tagging only after build-and-test succeeds means a
-# cancelled pipeline leaves no tag behind.
+# `depends_on: version-and-tag` is load-bearing, not tidiness. The tag is cut by
+# version-and-tag.yaml on an ssd2 agent (#293), which itself waits for ci and
+# build-and-test, so this workflow starts only for a commit that passed ci and
+# has its images and its tag. The first step here reads that tag back from Gitea
+# into .relver, because the workspace is not shared between workflows.
 when:
   - event: push
     branch: main
   - event: manual
 
 depends_on:
-  - ci
-  - build-and-test
+  - version-and-tag
 
 labels:
   type: build
@@ -89,25 +78,25 @@ steps:
         git remote set-url origin "$URL"
         git log --oneline -1
 
-  - name: version-and-tag
+  # version-and-tag.yaml (ssd2, #293) cut the tag. The workspace is not shared
+  # between workflows, so recover .relver from the tag Gitea holds for this
+  # commit. Tags are lightweight, so ls-remote lists the commit sha directly.
+  - name: read-version
     image: bash
     environment:
-      GITHUB_TOKEN:
-        from_secret: github_token
-      GITEA_TOKEN:
-        from_secret: gitea_token
+      GITEA_READ_TOKEN:
+        from_secret: gitea_read_token
     commands:
       - |
         set -euo pipefail
-        # Full history + tags (clone is shallow; authenticate via token URL).
-        git remote set-url origin "https://wiebe:$GITEA_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
-        git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-        git fetch --tags --unshallow origin 2>/dev/null || git fetch --tags --depth=2000 origin || true
-        git config user.name woodpecker
-        git config user.email ci@wiebe.xyz
-        # Reuses a tag already on HEAD, so a restart after a failed GitHub push
-        # does not tag the same commit twice (pipeline 853).
-        bash scripts/version-and-tag.sh
+        URL="https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        VERSION=$(git ls-remote --tags "$URL" 'refs/tags/v*' | awk -v sha="$CI_COMMIT_SHA" '$1 == sha { sub("refs/tags/", "", $2); print $2 }' | sort -V | tail -n 1)
+        if [ -z "$VERSION" ]; then
+          echo "no v* tag points at $CI_COMMIT_SHA; version-and-tag should have cut one" >&2
+          exit 1
+        fi
+        printf 'VERSION=%s\nVERSION_NUM=%s\n' "$VERSION" "$${VERSION#v}" > .relver
+        cat .relver
 
   - name: build-linux-debs
     image: bash

@@ -1,0 +1,98 @@
+# Pick the release version and push the tag, on an ssd2 agent.
+# Split out of binary-release.yaml (#293): the tag needs only git and tokens, so
+# it no longer queues behind the laptop agent. binary-release depends on this
+# workflow and reads the tag back from Gitea, because the workspace is not
+# shared between workflows and scripts/version-and-tag.sh writes .relver here.
+#
+# `depends_on: ci` is load-bearing, not tidiness. The vX.Y.Z tag push is what
+# fires release.yaml (staging) and then deploy-production.yaml, so it must not
+# happen before ci passes: a commit that failed the test suite once shipped to
+# production this way.
+#
+# `depends_on: build-and-test` keeps the tag from outliving its images. The tag
+# push fires release.yaml, whose retag-images step waits for the SHA-tagged
+# images that build-images pushes. A newer push cancels the older pipeline (the
+# repo cancels previous push pipelines), and when that happened after the tag
+# was cut, the tag existed with no images (v0.236.219, pipeline 413, 2026-10-12).
+# Tagging only after build-and-test succeeds means a cancelled pipeline leaves
+# no tag behind.
+when:
+  - event: push
+    branch: main
+  - event: manual
+
+depends_on:
+  - ci
+  - build-and-test
+
+labels:
+  type: ssd2
+
+# Clone with git tracing (#202). The clone step intermittently fails with
+# "could not read Username ... Device not configured". GIT_TRACE shows which git
+# binary runs, GIT_TRACE_CURL shows whether the fetch sent an Authorization
+# header after the 401. GIT_TRACE_REDACT stays at its default (on), so
+# credentials are redacted; request and response bodies are not traced.
+# The clone token is the one Woodpecker bakes into the pipeline when it is
+# created, and Gitea gives it a one hour life. Woodpecker refreshes it only when
+# a pipeline is created after it expired, so a pipeline created in the last
+# seconds of its life carries a token that dies before a later workflow clones
+# (#202: tag pipeline 704 created 15:08:58, token expired ~15:09:25, release
+# cloned at 15:08:59, tag-check and deploy-production at 15:09:50 and got a 401).
+# The default clone may therefore fail; `clone-fallback` then clones with the
+# long-lived read token, as the quality step does. A clone that fails for any
+# other reason fails the fallback too, so the workflow still goes red.
+clone:
+  git:
+    image: woodpeckerci/plugin-git
+    failure: ignore
+    environment:
+      GIT_TRACE: "1"
+      GIT_TRACE_CURL: "1"
+      GIT_TRACE_CURL_NO_DATA: "1"
+
+steps:
+  - name: clone-fallback
+    image: bash
+    environment:
+      GITEA_READ_TOKEN:
+        from_secret: gitea_read_token
+    commands:
+      - |
+        set -eu
+        if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+          exit 0
+        fi
+        echo "default clone left no checkout; cloning with the read token"
+        URL=https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git
+        git remote remove origin 2>/dev/null || true
+        git remote add origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        if [ "$CI_PIPELINE_EVENT" = pull_request ]; then
+          git fetch --no-tags origin "+$CI_COMMIT_REF"
+        else
+          git fetch --tags origin "+$CI_COMMIT_SHA"
+        fi
+        git checkout -qf "$CI_COMMIT_SHA"
+        git remote set-url origin "$URL"
+        git log --oneline -1
+
+
+  - name: version-and-tag
+    image: bash
+    environment:
+      GITHUB_TOKEN:
+        from_secret: github_token
+      GITEA_TOKEN:
+        from_secret: gitea_token
+    commands:
+      - |
+        set -euo pipefail
+        # Full history + tags (clone is shallow; authenticate via token URL).
+        git remote set-url origin "https://wiebe:$GITEA_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+        git fetch --tags --unshallow origin 2>/dev/null || git fetch --tags --depth=2000 origin || true
+        git config user.name woodpecker
+        git config user.email ci@wiebe.xyz
+        # Reuses a tag already on HEAD, so a restart after a failed GitHub push
+        # does not tag the same commit twice (pipeline 853).
+        bash scripts/version-and-tag.sh

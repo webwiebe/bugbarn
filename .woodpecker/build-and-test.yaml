@@ -1,6 +1,7 @@
-# Build + deploy to testing on every push to main.
-# Ported from .github/workflows/build-and-test.yml. local build agent (local
-# backend): cross-builds amd64 via binfmt, SSHes to k3s1 with the host's keys.
+# Deploy to testing on every push to main, once build-images has pushed the
+# images. Ported from .github/workflows/build-and-test.yml. local build agent
+# (local backend): SSHes to k3s1 with the host's keys (ssd2 cannot reach k3s1,
+# k3s-infra#229, so this step stays on type: build).
 # NB: local backend runs each `commands` entry in its own shell (only exported
 # env carries over), so each step keeps its logic in ONE block.
 #
@@ -16,8 +17,11 @@ when:
     branch: main
   - event: manual
 
+# build-images (ssd2 agent, #293) pushes the :$CI_COMMIT_SHA images this
+# workflow rolls out, and itself waits for ci.
 depends_on:
   - ci
+  - build-images
 
 labels:
   type: build
@@ -69,23 +73,6 @@ steps:
         git checkout -qf "$CI_COMMIT_SHA"
         git remote set-url origin "$URL"
         git log --oneline -1
-
-  - name: build-images
-    image: bash
-    environment:
-      GHCR_USER: webwiebe
-      GHCR_TOKEN:
-        from_secret: ghcr_token
-      SERVICE_IMAGE: ghcr.io/webwiebe/bugbarn/service
-      WEB_IMAGE: ghcr.io/webwiebe/bugbarn/web
-    commands:
-      - |
-        set -euo pipefail
-        DOCKER_CONFIG_DIR="$(mktemp -d)"
-        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
-        export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
-        docker buildx build --platform linux/amd64 --push --build-arg COMMIT="$CI_COMMIT_SHA" --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" -f deploy/docker/service.Dockerfile -t "$SERVICE_IMAGE:$CI_COMMIT_SHA" .
-        docker buildx build --platform linux/amd64 --push -f deploy/docker/web.Dockerfile -t "$WEB_IMAGE:$CI_COMMIT_SHA" .
 
   - name: deploy-testing
     image: bash
