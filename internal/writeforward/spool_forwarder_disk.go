@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/wiebe-xyz/bugbarn/internal/spool"
 )
 
 // spooledRequestAt pairs a decoded spooledRequest with the byte offset of the
@@ -44,6 +46,7 @@ func readRecords(path string, offset int64) ([]spooledRequestAt, int64, error) {
 	pos := offset
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	scanner.Split(spool.ScanCompleteLines)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		pos += int64(len(line)) + 1
@@ -52,7 +55,7 @@ func readRecords(path string, offset int64) ([]spooledRequestAt, int64, error) {
 		}
 		var rec spooledRequest
 		if err := json.Unmarshal(line, &rec); err != nil {
-			// corrupt line (e.g. truncated write during pod restart) — skip it
+			// corrupt line (e.g. a write torn by a crash) — skip it
 			slog.Warn("spool: skipping corrupt record", "offset", pos, "error", err)
 			continue
 		}

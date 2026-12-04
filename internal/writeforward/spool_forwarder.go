@@ -442,6 +442,15 @@ func (s *Spool) maybeRotateLocked(currentEnd int64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Appends since the read have been answered with 202. Keep the file and
+	// rotate on a later pass, once they are forwarded.
+	info, err := s.file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > currentEnd {
+		return nil
+	}
 	if err := s.file.Close(); err != nil {
 		return err
 	}
