@@ -85,7 +85,7 @@ before the next poll, doubling up to 15 minutes.
    `build-and-test` waits for `ci` and `build-images`; `version-and-tag` waits for `ci`
    and `build-and-test`; `binary-release` waits for `version-and-tag`. A red `ci` ships
    nothing.
-2. `build-images` (`type: ssd2`) builds `:$CI_COMMIT_SHA` images; `build-and-test`
+2. `build-images` (`type: build` while k3s-infra#241 is open) builds `:$CI_COMMIT_SHA` images; `build-and-test`
    deploys **testing**. ssd2 agents cannot reach k3s1 (k3s-infra#229), so
    deploy-testing stays on `type: build`.
 3. `version-and-tag` (`type: ssd2`) bumps the patch version from `git describe` and
