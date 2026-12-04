@@ -36,7 +36,8 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
   deletes them. Redis keeps no volume and stays on layer7.
 - **Reader** (`reader-deployment.yaml`): RollingUpdate with `maxUnavailable: 0`, mounts
   the same PVC `readOnly`, forwards writes to `http://bugbarn-writer:8080`. The HPA
-  scales on 60% CPU. In production `terminationGracePeriodSeconds: 75` must stay above
+  scales on 60m average CPU per pod, an absolute value, because the cluster rewrites CPU
+  requests to 10m (k3s-infra#40). In production `terminationGracePeriodSeconds: 75` must stay above
   the reader's 45s spool drain on shutdown.
 - **Redis** (`redis-queue-deployment.yaml`): the write queue between readers and the
   writer. `noeviction` on purpose: a full Redis rejects publishes and the reader spools

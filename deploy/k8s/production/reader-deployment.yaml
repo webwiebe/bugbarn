@@ -181,9 +181,8 @@ spec:
                   optional: true
           resources:
             requests:
-              # The HPA targets 60% of this request. At 50m that is 30m, so a
-              # short spike sent the readers to maxReplicas (6/6) while each pod
-              # used 11 to 21m (11-30).
+              # Admission rewrites this to 10m (k3s-infra#40). reader-hpa.yaml
+              # scales on an absolute CPU value for that reason.
               cpu: 100m
               memory: 64Mi
             limits:
