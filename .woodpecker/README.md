@@ -13,7 +13,7 @@ node/python/php and the SSH deploy keys (`root@k3s1`, `deployer@layer7`) from th
 | Pipeline | Trigger | Replaces |
 |---|---|---|
 | `ci.yaml` | push main, PR, manual | `ci.yml` (spec/go/node/python/php/quality) |
-| `build-images.yaml` | push main, manual | `build-and-test.yml` (image build; `type: ssd2`) |
+| `build-images.yaml` | push main, manual | `build-and-test.yml` (image build; `type: build` while k3s-infra#241 is open) |
 | `build-and-test.yaml` | push main, manual | `build-and-test.yml` (deploy testing; waits for `build-images`) |
 | `version-and-tag.yaml` | push main, manual | `binary-release.yml` (version bump and tag; `type: ssd2`) |
 | `release.yaml` | tag `v*` | `release.yml` (retag + deploy staging) |
