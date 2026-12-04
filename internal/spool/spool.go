@@ -2,6 +2,7 @@ package spool
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -253,6 +254,16 @@ func seekToOffset(file *os.File, offset int64) (int64, error) {
 	return offset, nil
 }
 
+// ScanCompleteLines is a bufio.SplitFunc that returns only newline-terminated
+// lines. A spool is read while it is being appended to, so an unterminated tail
+// is a write still in progress and stays in the file for the next read.
+func ScanCompleteLines(data []byte, _ bool) (int, []byte, error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	return 0, nil, nil
+}
+
 // ReadRecordsFrom reads records from path starting at the given byte offset.
 // It returns each record paired with the file offset immediately after it so
 // callers can advance the cursor record-by-record.
@@ -275,9 +286,10 @@ func ReadRecordsFrom(path string, offset int64) ([]RecordAtOffset, error) {
 	pos := offset
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	scanner.Split(ScanCompleteLines)
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		// Account for the newline that bufio.Scanner strips.
+		// Account for the newline the split strips.
 		pos += int64(len(line)) + 1
 		if len(line) == 0 {
 			continue
@@ -285,7 +297,7 @@ func ReadRecordsFrom(path string, offset int64) ([]RecordAtOffset, error) {
 
 		var record Record
 		if err := json.Unmarshal(line, &record); err != nil {
-			// corrupt line (e.g. truncated write during pod restart) — skip it
+			// corrupt line (e.g. a write torn by a crash) — skip it
 			slog.Warn("spool: skipping corrupt record", "offset", pos, "error", err)
 			continue
 		}
