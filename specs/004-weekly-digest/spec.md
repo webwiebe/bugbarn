@@ -173,6 +173,8 @@ The scheduler goroutine wakes every minute, checks if it is the configured weekd
 - **FR-406**: `top_issues` MUST contain at most 5 entries ordered by event count descending within the period. [inferred]
 - **FR-407**: `POST /api/v1/admin/digest` MUST send the digest now. An empty body sends to the configured channels; `{"to": "<address>"}` sends one email to that address only. A body that is present but does not decode MUST get `400` and send nothing. Issues: [#258](https://github.com/webwiebe/bugbarn/issues/258). Tests: `internal/api/digest_test.go::TestDigestTriggerBody`.
 
+- **FR-408**: The weekly digest email counts against the shared daily mail budget (spec 003, FR-306), which keeps a slot for it on its weekday. The webhook is not budgeted.
+
 ### Non-Functional Requirements
 
 - **NFR-401**: Storage queries for digest data MUST NOT hold the database connection for more than 2 seconds; a context deadline of 10 seconds is applied. Issues: none found. The tree budgets 30 seconds per project and 10 minutes per run (`internal/digest/digest.go`); see Drift. Tests: `internal/digest/digest_test.go::TestSendSlowProjectDoesNotStarveTheRest`.

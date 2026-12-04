@@ -119,6 +119,20 @@ Store the result in your secrets manager and inject it as an environment variabl
 
 ---
 
+### Mail budget
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `BUGBARN_MAIL_DAILY_LIMIT` | `10` | No | Most mails the writer sends per Europe/Amsterdam day, counted across admin mails, project rule mails, the daily summary, the weekly digest and ingest-stall alarms. |
+
+One slot a day is kept for the daily summary and one for the ingest-stall alarm, and one more for the weekly digest on its day, so with the default the other mails get 8. A mail over the budget is not sent and is listed in the next daily summary.
+
+The admin address (`BUGBARN_ADMIN_ALERT_EMAIL`, falling back to `BUGBARN_DIGEST_TO`) gets a mail at once only for a production issue at level error or fatal. New issues and regressions from other environments, warnings, event-count milestones and the notice about capped new issues go into the daily summary. Projects that stopped reporting go there too, at severity info. An issue without an environment attribute counts as production.
+
+The daily summary goes out between 08:00 and 09:00 Amsterdam time, only when something was held back, and only from the production instance (`BUGBARN_ENVIRONMENT` unset or `production`). The metric `bugbarn.mail.messages` counts mails by `path` and `outcome` (`sent`, `folded`, `summary_only`).
+
+---
+
 ### SMTP
 
 These variables do not use the `BUGBARN_` prefix, matching conventions used by other services (e.g., `rapid-root`).

@@ -47,22 +47,28 @@ type Notifier interface {
 	NotifySilent(ctx context.Context, slug string, silentFor time.Duration) error
 }
 
+// State persists which projects were reported as silent.
+type State interface {
+	SilenceAlerted(ctx context.Context) (map[int64]bool, error)
+	SetSilenceAlerted(ctx context.Context, projectID int64, alerted bool) error
+}
+
 // Monitor evaluates the silence rule. It alerts once per silent episode; the
-// episode ends when the project reports again. State is in memory, so a restart
-// repeats an alert at most once per silent project.
+// episode ends when the project reports again. The episodes are stored, so a
+// restart repeats no alert.
 type Monitor struct {
 	cfg      Config
 	src      Source
 	notifier Notifier
+	state    State
 	log      *slog.Logger
 
-	mu    sync.Mutex
-	alert map[int64]bool
+	mu sync.Mutex
 }
 
 // New builds a Monitor.
-func New(cfg Config, src Source, notifier Notifier, log *slog.Logger) *Monitor {
-	return &Monitor{cfg: cfg, src: src, notifier: notifier, log: log, alert: map[int64]bool{}}
+func New(cfg Config, src Source, notifier Notifier, state State, log *slog.Logger) *Monitor {
+	return &Monitor{cfg: cfg, src: src, notifier: notifier, state: state, log: log}
 }
 
 // Check evaluates every project once.
@@ -75,20 +81,33 @@ func (m *Monitor) Check(ctx context.Context) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	alerted, err := m.state.SilenceAlerted(ctx)
+	if err != nil {
+		m.log.Error("silence check: read reported projects", "error", err)
+		return
+	}
 	for _, a := range activity {
 		if a.Recent > 0 {
-			delete(m.alert, a.ProjectID)
+			if alerted[a.ProjectID] {
+				m.remember(ctx, a.ProjectID, a.Slug, false)
+			}
 			continue
 		}
-		if a.Earlier < m.cfg.MinEarlier || m.alert[a.ProjectID] {
+		if a.Earlier < m.cfg.MinEarlier || alerted[a.ProjectID] {
 			continue
 		}
 		if err := m.notifier.NotifySilent(ctx, a.Slug, m.cfg.SilentFor); err != nil {
 			m.log.Error("silence alert delivery failed", "project", a.Slug, "error", err)
 			continue
 		}
-		m.alert[a.ProjectID] = true
+		m.remember(ctx, a.ProjectID, a.Slug, true)
 		m.log.Info("silence alert sent", "project", a.Slug, "silent_for", m.cfg.SilentFor.String())
+	}
+}
+
+func (m *Monitor) remember(ctx context.Context, projectID int64, slug string, alerted bool) {
+	if err := m.state.SetSilenceAlerted(ctx, projectID, alerted); err != nil {
+		m.log.Error("silence check: store reported project", "project", slug, "error", err)
 	}
 }
 

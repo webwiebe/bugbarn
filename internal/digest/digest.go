@@ -36,6 +36,13 @@ type Config struct {
 	GatherBudget time.Duration
 	// ProjectBudget bounds one project's gather. Zero means DefaultProjectBudget.
 	ProjectBudget time.Duration
+	// MailBudget caps mails per day; nil sends without a cap.
+	MailBudget MailBudget
+}
+
+// MailBudget caps the mails of a day.
+type MailBudget interface {
+	Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error
 }
 
 func (c Config) Enabled() bool {

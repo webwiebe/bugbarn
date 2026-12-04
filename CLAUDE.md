@@ -76,6 +76,7 @@ internal/
   Platform
     config/           Env-var configuration (BUGBARN_*)
     mail/             SMTP delivery with retries, used by digest, alert and ingesthealth
+    mailbudget/       The daily mail cap across every send path, and the daily summary of what was held back
     selflog/          ★ slog handler that reports errors to BugBarn itself
     logtest/          Test helper that records slog output and checks the service logging rule
     tracing/          OpenTelemetry setup, HTTP middleware, tail sampler

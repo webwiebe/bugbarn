@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
+	"github.com/wiebe-xyz/bugbarn/internal/mailbudget"
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
@@ -43,6 +45,33 @@ type Evaluator struct {
 	adminEmail string
 	log        *slog.Logger
 	newIssues  *newIssueLimiter
+	// summary takes the admin notices that get no mail of their own; nil mails
+	// every one.
+	summary MailBudget
+}
+
+// SetMailSummary sends only production errors to the admin right away and puts
+// every other admin notice in the daily summary. Call before use.
+func (e *Evaluator) SetMailSummary(b MailBudget) { e.summary = b }
+
+// urgent reports whether an admin notice goes out at once: a production issue at
+// level error or fatal. An issue that names no environment counts as
+// production. The summary of capped new issues has no level of its own and
+// waits.
+func urgent(issue domain.Issue, conditionType string) bool {
+	if conditionType == "new_issue_flood" {
+		return false
+	}
+	switch strings.ToLower(environmentOf(issue)) {
+	case "", "production", "prod":
+	default:
+		return false
+	}
+	switch severityFromIssue(issue) {
+	case "error", "fatal", "critical", "panic":
+		return true
+	}
+	return false
 }
 
 // NewEvaluator creates an Evaluator wired to the given repository and deliverer.
@@ -147,6 +176,11 @@ func (e *Evaluator) notifyAdmin(issue domain.Issue, conditionType string) {
 	}
 	iss := issue
 
+	if e.summary != nil && !urgent(issue, conditionType) {
+		e.summary.Queue(context.Background(), mailRecord(domain.MailAdminIssue, conditionType, iss, e.publicURL))
+		return
+	}
+
 	go func() {
 		defer func() {
 			if p := recover(); p != nil {
@@ -158,6 +192,10 @@ func (e *Evaluator) notifyAdmin(issue domain.Issue, conditionType string) {
 		defer cancel()
 
 		if err := e.deliverer.Fire(fireCtx, rule, iss, e.publicURL); err != nil {
+			if errors.Is(err, mailbudget.ErrOverBudget) {
+				e.log.Info("admin alert folded into the daily summary", "issue_id", iss.ID, "condition", conditionType)
+				return
+			}
 			e.log.Error("failed to fire admin alert", "issue_id", iss.ID, "condition", conditionType, "error", err)
 			return
 		}
@@ -220,11 +258,16 @@ func (e *Evaluator) fireRule(ctx context.Context, r Rule, iss domain.Issue) {
 	fireCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if err := e.deliverer.Fire(fireCtx, r, iss, e.publicURL); err != nil {
+	// A mail folded into the daily summary counts as fired for the cooldown.
+	switch err := e.deliverer.Fire(fireCtx, r, iss, e.publicURL); {
+	case errors.Is(err, mailbudget.ErrOverBudget):
+		e.log.Info("alert folded into the daily summary", "alert_id", r.ID, "issue_id", iss.ID)
+	case err != nil:
 		e.log.Error("failed to fire alert", "alert_id", r.ID, "issue_id", iss.ID, "error", err)
 		return
+	default:
+		e.log.Info("alert sent", "alert_id", r.ID, "issue_id", iss.ID, "project", iss.ProjectSlug, "condition", r.Condition)
 	}
-	e.log.Info("alert sent", "alert_id", r.ID, "issue_id", iss.ID, "project", iss.ProjectSlug, "condition", r.Condition)
 
 	if err := e.repo.RecordFiring(ctx, r.ID, iss.ID); err != nil {
 		e.log.Error("failed to record firing", "alert_id", r.ID, "issue_id", iss.ID, "error", err)

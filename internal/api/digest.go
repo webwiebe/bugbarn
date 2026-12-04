@@ -35,7 +35,7 @@ func (s *Server) serveDigestTrigger(w http.ResponseWriter, r *http.Request) {
 		mailCfg := cfg.Mail
 		mailCfg.To = req.To
 		mailCfg.Enabled = true
-		notifiers = []digest.Notifier{&digest.EmailNotifier{Cfg: mailCfg}}
+		notifiers = []digest.Notifier{&digest.EmailNotifier{Cfg: mailCfg, Budget: cfg.MailBudget}}
 	}
 
 	if len(notifiers) == 0 {
