@@ -146,7 +146,7 @@ func validateProject(c *Client, slug string) error {
 		} `json:"projects"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return fmt.Errorf("parse projects response: %w", err)
+		return fault(fmt.Errorf("parse projects response: %w", err))
 	}
 	for _, p := range resp.Projects {
 		if p.Slug == slug {
@@ -167,7 +167,7 @@ func validateGroup(c *Client, slug string) error {
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return fmt.Errorf("parse groups response: %w", err)
+		return fault(fmt.Errorf("parse groups response: %w", err))
 	}
 	for _, g := range resp.Groups {
 		if g.Slug == slug {

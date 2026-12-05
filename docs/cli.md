@@ -190,7 +190,7 @@ Config file: `~/.config/bugbarn/cli.json` (override with `BB_CONFIG` env var).
 
 ### Telemetry
 
-When authenticated with an API key, `bb` reports its own errors back to BugBarn (project: `bb-cli`). Disable with:
+When authenticated with an API key, `bb` reports its own faults back to BugBarn (project: `bb-cli`): a 5xx answer, a request that fails on the way, or an answer it cannot read. A mistyped command, an unknown project, a 4xx answer and a key request nobody approved are only printed. Disable reporting with:
 
 ```sh
 bb login --url ... --api-key ... --no-telemetry

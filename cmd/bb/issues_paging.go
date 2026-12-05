@@ -109,7 +109,7 @@ func collectIssuePages(client *Client, query string, pageSize, offset, maxIssues
 		}
 		var page issuesPage
 		if err := json.Unmarshal(data, &page); err != nil {
-			return nil, false, fmt.Errorf("decode issues page: %w", err)
+			return nil, false, fault(fmt.Errorf("decode issues page: %w", err))
 		}
 		all = append(all, page.Issues...)
 		if !page.HasMore || len(page.Issues) == 0 || len(all) >= maxIssues {

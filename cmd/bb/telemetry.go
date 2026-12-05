@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"net/http"
 	"time"
 
 	bb "github.com/wiebe-xyz/bugbarn-go"
@@ -33,8 +35,35 @@ func shutdownTelemetry() {
 	bb.Shutdown(2 * time.Second)
 }
 
-func reportError(err error) {
-	if err != nil {
-		bb.CaptureError(err)
+// faultError marks an error that points at a bug in BugBarn or in bb itself.
+// Only these are reported. A mistyped command, an unknown project, a 4xx answer
+// or a key request nobody approved is not marked.
+type faultError struct{ err error }
+
+func (f faultError) Error() string { return f.err.Error() }
+func (f faultError) Unwrap() error { return f.err }
+
+func fault(err error) error { return faultError{err} }
+
+// statusError marks err as a fault when the server answered 5xx.
+func statusError(status int, err error) error {
+	if status >= http.StatusInternalServerError {
+		return fault(err)
 	}
+	return err
+}
+
+// captureError is replaced in tests.
+var captureError = func(err error) { bb.CaptureError(err) }
+
+func reportError(err error) {
+	var f faultError
+	if !errors.As(err, &f) {
+		return
+	}
+	// Report the error itself, so the issue keeps the type of its cause.
+	if direct, ok := err.(faultError); ok {
+		err = direct.err
+	}
+	captureError(err)
 }

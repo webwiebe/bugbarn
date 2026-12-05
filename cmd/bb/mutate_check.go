@@ -17,16 +17,16 @@ func requireIssueStatus(data []byte, issueID, want string) error {
 		} `json:"issue"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return fmt.Errorf("%s: unreadable response: %w", issueID, err)
+		return fault(fmt.Errorf("%s: unreadable response: %w", issueID, err))
 	}
 	if resp.Queued {
 		return nil
 	}
 	if resp.Issue == nil {
-		return fmt.Errorf("%s: the response carries no issue, so the change is unconfirmed", issueID)
+		return fault(fmt.Errorf("%s: the response carries no issue, so the change is unconfirmed", issueID))
 	}
 	if resp.Issue.Status != want {
-		return fmt.Errorf("%s is %q after the request, expected %q", issueID, resp.Issue.Status, want)
+		return fault(fmt.Errorf("%s is %q after the request, expected %q", issueID, resp.Issue.Status, want))
 	}
 	return nil
 }

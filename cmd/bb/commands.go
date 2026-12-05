@@ -104,7 +104,7 @@ func loginWithPassword(ctx context.Context, baseURL, username, password string) 
 		return "", "", fmt.Errorf("login request: %w", err)
 	}
 	if resp.status != http.StatusOK {
-		return "", "", fmt.Errorf("login failed: HTTP %d", resp.status)
+		return "", "", statusError(resp.status, fmt.Errorf("login failed: HTTP %d", resp.status))
 	}
 	for _, ck := range resp.cookies {
 		switch ck.Name {
@@ -115,7 +115,7 @@ func loginWithPassword(ctx context.Context, baseURL, username, password string) 
 		}
 	}
 	if session == "" {
-		return "", "", fmt.Errorf("no session cookie in response")
+		return "", "", fault(errors.New("no session cookie in response"))
 	}
 	return session, csrf, nil
 }
