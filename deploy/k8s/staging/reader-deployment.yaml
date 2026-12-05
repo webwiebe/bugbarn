@@ -26,6 +26,9 @@ spec:
         kubernetes.io/hostname: k3s1
       imagePullSecrets:
         - name: ghcr-secret
+      # A reader that stops drains its ingest spool and its held check-ins to the
+      # writer (up to 55s after SIGTERM) before kubelet hard-kills it.
+      terminationGracePeriodSeconds: 75
       containers:
         - name: bugbarn
           image: bugbarn/service

@@ -33,8 +33,9 @@ spec:
           effect: NoSchedule
       imagePullSecrets:
         - name: ghcr-secret
-      # Give the pod time to drain its ingest spool to the writer on SIGTERM
-      # before kubelet hard-kills it. Must exceed DrainOnce's 45s deadline.
+      # Give the pod time to drain its ingest spool and held check-ins to the
+      # writer on SIGTERM before kubelet hard-kills it. Must exceed the 55s
+      # of cmd/bugbarn/reader_shutdown.go.
       terminationGracePeriodSeconds: 75
       containers:
         - name: bugbarn

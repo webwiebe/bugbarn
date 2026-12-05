@@ -20,6 +20,8 @@ const (
 	// request over either limit is answered at once, as before.
 	maxHeldRequests = 256
 	maxHeldBody     = 64 << 10
+	// detachedPoll is how often WaitDetached looks again.
+	detachedPoll = 20 * time.Millisecond
 )
 
 // send does one forward. A perAttempt above zero selects the held redial of a
@@ -73,6 +75,20 @@ func (f *Proxy) doHeld(req *http.Request, perAttempt time.Duration) (*http.Respo
 	}
 	trace.SpanFromContext(base).SetAttributes(attribute.Int("forward.redials", redials))
 	return resp, cancel, err
+}
+
+// WaitDetached blocks until no detached forward is running, or ctx ends. A
+// reader calls it after its server stopped taking requests, so the check-ins it
+// holds reach the new writer before the process exits.
+func (f *Proxy) WaitDetached(ctx context.Context) error {
+	for f.detached.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(detachedPoll):
+		}
+	}
+	return nil
 }
 
 func neverLeft(err error) bool {

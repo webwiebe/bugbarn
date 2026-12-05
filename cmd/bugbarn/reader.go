@@ -219,10 +219,12 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 
 	select {
 	case <-ctx.Done():
+		// Held check-ins outlast the HTTP shutdown, so their bound starts here.
+		heldCtx, heldCancel := context.WithTimeout(context.Background(), heldForwardsTimeout)
+		defer heldCancel()
+
 		// 1. Stop accepting new HTTP traffic.
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		shutdownErr := server.Shutdown(shutdownCtx)
+		shutdownErr := shutdownHTTP(server, 10*time.Second, logger)
 
 		// 2. Drain whatever is left in the spool before exiting, so the next
 		//    reader version doesn't take over with our backlog still on disk.
@@ -231,6 +233,11 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 			drainCancel() // stop the background loop so DrainOnce has the spool to itself
 			<-drainDone
 			ingestSpool.FlushBeforeExit(45*time.Second, 2*time.Second)
+		}
+
+		// 3. Let the check-ins still waiting for a restarting writer land.
+		if err := forwarder.WaitDetached(heldCtx); err != nil {
+			logger.Warn("exiting with check-ins still waiting for the writer")
 		}
 
 		if selfReporting {

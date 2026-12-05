@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,8 @@ type Proxy struct {
 	hold   time.Duration
 	redial time.Duration
 	held   chan struct{}
+	// detached counts the detached forwards still running, for WaitDetached.
+	detached atomic.Int64
 }
 
 // NewProxy creates a forwarder that proxies requests to the given writer URL.
@@ -90,6 +93,8 @@ func (f *Proxy) Forward(w http.ResponseWriter, r *http.Request) {
 // writer restart lands. Use it only for writes that are safe to apply late and
 // twice, such as a monitor check-in.
 func (f *Proxy) ForwardDetached(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
+	f.detached.Add(1)
+	defer f.detached.Add(-1)
 	f.forward(w, r, context.WithoutCancel(r.Context()), timeout)
 }
 

@@ -1,6 +1,8 @@
 package writeforward
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -97,4 +99,37 @@ func TestForwardDetachedAnswersAtOnceWhenTheHoldIsFull(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", rec.Code)
 	}
+}
+
+// A reader that is shutting down waits for the check-in it holds.
+func TestWaitDetachedCoversAHeldCheckIn(t *testing.T) {
+	fwd := NewProxy("http://" + closedAddr(t))
+	fwd.hold, fwd.redial = 50*time.Millisecond, 5*time.Millisecond
+
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fwd.ForwardDetached(rec, checkIn(), time.Second)
+	}()
+	for len(fwd.held) == 0 {
+		select {
+		case <-done:
+			t.Fatalf("answered %d without holding", rec.Code)
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := fwd.WaitDetached(expired); !errors.Is(err, context.Canceled) {
+		t.Errorf("wait with an ended context: %v", err)
+	}
+	if err := fwd.WaitDetached(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := fwd.detached.Load(); n != 0 {
+		t.Errorf("%d forwards still counted", n)
+	}
+	<-done
 }
