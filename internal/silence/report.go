@@ -70,7 +70,7 @@ func (r *Reporter) Fire(ctx context.Context, f Finding) error {
 		return err
 	}
 	title := fmt.Sprintf("Project silent: %s (%s)", f.Slug, f.Rule)
-	return r.emit(ctx, f.Slug, f.Rule, title, "error", findingAttrs(f))
+	return r.emit(ctx, f.Slug, f.Rule, title, "warning", findingAttrs(f))
 }
 
 // Resume records one more event on the open issue and resolves it. The event

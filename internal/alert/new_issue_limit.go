@@ -14,8 +14,7 @@ const (
 	newIssueMailWindow = 10 * time.Minute
 )
 
-// newIssueLimiter caps new-issue mails per project per window. Issues past the
-// cap are counted so one summary mail can report them when the window ends.
+// newIssueLimiter caps new-issue mails per project per window.
 type newIssueLimiter struct {
 	max    int
 	window time.Duration
@@ -35,59 +34,22 @@ func newNewIssueLimiter() *newIssueLimiter {
 	return &newIssueLimiter{max: newIssueMailMax, window: newIssueMailWindow, now: time.Now, projects: map[string]*issueWindow{}}
 }
 
-// admission is the limiter's verdict for one new issue.
-type admission struct {
-	// Send is true when the issue's own mail may go out.
-	Send bool
-	// Summarize is the number of suppressed issues of an earlier window that
-	// have not been reported yet. It is non-zero when a window rolled over.
-	Summarize int
-	// ScheduleSummary is true for the first suppression of a window: the caller
-	// arms a timer for Remaining that calls Expire with WindowStart.
-	ScheduleSummary bool
-	Remaining       time.Duration
-	WindowStart     time.Time
-}
-
-// admit records a new issue for slug and returns what to do with it.
-func (l *newIssueLimiter) admit(slug string) admission {
+// admit records a new issue for slug. send is true when the issue's own mail may
+// go out; first is true for the first issue a window holds back.
+func (l *newIssueLimiter) admit(slug string) (send, first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	now := l.now()
-	var a admission
 	w := l.projects[slug]
-	if w != nil && now.Sub(w.start) >= l.window {
-		a.Summarize = w.suppressed
-		w = nil
-	}
-	if w == nil {
+	if w == nil || now.Sub(w.start) >= l.window {
 		w = &issueWindow{start: now}
 		l.projects[slug] = w
 	}
-	a.WindowStart = w.start
-	a.Remaining = w.start.Add(l.window).Sub(now)
 	if w.sent < l.max {
 		w.sent++
-		a.Send = true
-		return a
+		return true, false
 	}
 	w.suppressed++
-	a.ScheduleSummary = w.suppressed == 1
-	return a
-}
-
-// expire ends the window that began at start, if it is still current, and
-// returns how many issues it suppressed. It returns 0 when a later admit already
-// rolled the window over and reported the count.
-func (l *newIssueLimiter) expire(slug string, start time.Time) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	w := l.projects[slug]
-	if w == nil || !w.start.Equal(start) {
-		return 0
-	}
-	delete(l.projects, slug)
-	return w.suppressed
+	return false, w.suppressed == 1
 }

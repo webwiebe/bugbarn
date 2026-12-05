@@ -54,7 +54,7 @@ internal/
     digest/           Periodic project summaries (mail, webhook)
     analytics/        Analytics types, queries and the rollup worker
     logstream/        SSE fan-out for live log tailing
-    silence/          Writer-only rules that alert when a project that reported errors goes quiet
+    silence/          Writer-only rules for projects that go quiet; mails when a project's sender stops
     monitorwatch/     Writer-only detector that turns missed or failed monitor check-ins into issues
     cronexpr/         5-field cron parsing and next-run times for monitor schedules
     tick/             Runs a function on an interval until the context ends (shared by the writer-side loops)
@@ -76,7 +76,7 @@ internal/
   Platform
     config/           Env-var configuration (BUGBARN_*)
     mail/             SMTP delivery with retries, used by digest, alert and ingesthealth
-    mailbudget/       The daily mail cap across every send path, and the daily summary of what was held back
+    mailbudget/       The daily mail cap across every send path
     selflog/          ★ slog handler that reports errors to BugBarn itself
     logtest/          Test helper that records slog output and checks the service logging rule
     tracing/          OpenTelemetry setup, HTTP middleware, tail sampler

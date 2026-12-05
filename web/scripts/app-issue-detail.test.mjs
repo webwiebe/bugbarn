@@ -1,7 +1,7 @@
 // Issue and event detail: actions, paging older events, copy buttons and error states.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boot, defaultRoutes, go, q, qa, click, pick, settleAll, text, win } from "./support/app-harness.mjs";
+import { boot, defaultRoutes, go, q, qa, click, pick, settleAll, text, win, flash } from "./support/app-harness.mjs";
 
 const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
 const ev = (n) => ({ id: `event-${n}`, issueId: "issue-1", title: `Event ${n}`, timestamp: ago(n), severityText: "error" });
@@ -14,7 +14,6 @@ const routes = defaultRoutes({
 });
 const fetchStub = await boot(routes, "#/issues/issue-1");
 const callsTo = (method, part) => fetchStub.calls.filter((c) => c.method === method && c.url.includes(part));
-const flash = () => text("body");
 
 test("the issue detail shows the title, status and the first page of events", () => {
   assert.match(text("#detail-title"), /TypeError number 1/);
@@ -66,6 +65,8 @@ test("Resolve posts to the issue, flashes the result and reloads the detail", as
   click(q("#detail-body [data-resolve-issue]"));
   await settleAll();
   assert.ok(callsTo("POST", "/api/v1/issues/issue-1/resolve").length === 1);
+  // Dismiss the banner as its own timer would, so every run covers a late read.
+  q("#flash-banner").remove();
   assert.match(flash(), /Issue issue-1 marked resolved/);
   assert.ok(tracked.some((t) => t[0] === "issue_resolved"));
 });
