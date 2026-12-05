@@ -101,7 +101,7 @@ A static env-var key is always `full`-scoped and is not bound to any project (`p
 
 ### Database Keys
 
-Keys created with `bugbarn apikey create` are stored in the `api_keys` table. They are bound to a specific project and can have either scope. The `bugbarn apikey create` CLI command generates a 32-byte random key, prints the plaintext once, and stores only the SHA-256 hash.
+Keys created with `bugbarn apikey create` are stored in the `api_keys` table. They are bound to a specific project and have one of the scopes `full`, `ingest` or `read`. The `bugbarn apikey create` CLI command generates a 32-byte random key, prints the plaintext once, and stores only the SHA-256 hash.
 
 To check whether a leaked key is live, hash the value (hex SHA-256) elsewhere and run `bugbarn apikey find --sha256-prefix=<first 6 or more hex characters>` in the writer pod. It prints the id, name, project, scope and last use of each match and never the stored hash. Revoke it with `bugbarn apikey revoke --id=<id> --sha256-prefix=<same prefix>` (the key with that id must match the prefix, so a wrong id revokes nothing) or with `DELETE /api/v1/apikeys/{id}`.
 

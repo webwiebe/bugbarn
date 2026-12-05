@@ -18,14 +18,15 @@ Pass the API key in the `X-BugBarn-Api-Key` request header:
 X-BugBarn-Api-Key: <your-api-key>
 ```
 
-API keys have one of two scopes:
+API keys have one of three scopes:
 
 | Scope | Access |
 |---|---|
 | `ingest` | May only call `POST /api/v1/events` and `POST /api/v1/logs`. |
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session. |
+| `read` | `GET` requests only, without the settings and API key endpoints. |
 
-Keys are created with `bugbarn apikey create` or via `POST /api/v1/apikeys`. The plaintext key is shown only once at creation time.
+Keys are created with `bugbarn apikey create --project <slug> --name <label> --scope full|ingest|read` on the server, or by approving a key request (`bb key-request`, `POST /api/v1/setup/{slug}/key-requests`). No API route creates a key directly. The plaintext key is shown only once.
 
 ### Session Cookie
 
@@ -1058,32 +1059,6 @@ List all API keys. The plaintext key value is never returned; only metadata is s
   ]
 }
 ```
-
----
-
-#### POST /api/v1/apikeys
-
-Create a new API key.
-
-**Request body:**
-```json
-{"name": "my-key", "scope": "ingest", "project": "my-app"}
-```
-
-**Response:**
-```json
-{
-  "apiKey": {
-    "id": 2,
-    "name": "my-key",
-    "scope": "ingest",
-    "projectId": 1,
-    "key": "a3f1..."
-  }
-}
-```
-
-> The `key` field is only present in the creation response. Store it securely — it cannot be retrieved again.
 
 ---
 
