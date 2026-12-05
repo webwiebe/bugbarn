@@ -40,6 +40,7 @@ export function renderAlertsViewMarkup(alerts: ApiAlert[], error: unknown = null
           </label>
           ${renderField("Webhook URL", "webhook_url", "url", "https://hooks.slack.com/…")}
           ${renderField("Email", "email_to", "email", "you@example.com")}
+          <p class="muted field-wide">Email is sent only for a new or regressed production issue at level error or fatal.</p>
           ${renderField("Cooldown (minutes)", "cooldown_minutes", "number", "60")}
           <label class="field field-wide checkbox-field">
             <input name="enabled" type="checkbox" checked />
