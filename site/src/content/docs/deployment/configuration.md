@@ -165,7 +165,7 @@ BugBarn can report its own unhandled errors to a BugBarn instance (including its
 
 ### Infrastructure Telemetry
 
-Security logs and host metrics live in their own SQLite files next to the main database (see `POST /api/v1/telemetry/*` in the API reference). Each file has a hard size cap: the writer evicts the oldest rows past 90% of it and refuses inserts at 100%.
+Security logs and host metrics live in their own SQLite files next to the main database (see `POST /api/v1/telemetry/*` in the API reference). Each file has a hard size cap: the writer evicts the oldest rows past 90% of it and refuses inserts at 100%. One maintenance pass has 20 seconds; a large eviction continues on the next pass and is logged with the rows it deleted and the bytes in use. It is a warning when a pass fails, deletes nothing before its time runs out, or the file is at its cap.
 
 | Variable | Default | Required | Description |
 |---|---|---|---|
