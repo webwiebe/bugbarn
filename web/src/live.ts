@@ -3,12 +3,17 @@
 import { renderLiveListMarkup } from "./components.js";
 import type { ApiEvent } from "./types.js";
 import {
+  apiUrl,
   elements,
+  httpUnauthorized,
   liveWindowMinutes,
   notifiedRegressionKey,
   setLiveStatus,
   state,
 } from "./core.js";
+
+// Counts stops, so a reconnect that was waiting for an answer can tell it was cancelled.
+let stopCount = 0;
 
 export async function loadLiveEvents(): Promise<void> {
   startLiveStream();
@@ -56,12 +61,34 @@ function startLiveStream(): void {
     state.liveReconnectDelay = Math.min(delay * 2, 30000);
     state.liveTimer = window.setTimeout(() => {
       state.liveTimer = null;
-      startLiveStream();
+      void reconnectUnlessSignedOut();
     }, delay);
   };
 }
 
+/**
+ * An EventSource error carries no status code, so ask the session first: with an
+ * expired session the stream would otherwise retry, and get a 401, for as long as
+ * the tab stays open (#237).
+ */
+async function reconnectUnlessSignedOut(): Promise<void> {
+  const stopsBefore = stopCount;
+  let status = 0;
+  try {
+    status = (await fetch(apiUrl("/api/v1/me"), { credentials: "include" })).status;
+  } catch {
+    // Offline or the server is restarting: keep retrying.
+  }
+  if (stopCount !== stopsBefore) return;
+  if (status === httpUnauthorized) {
+    setLiveStatus("Signed out", "warn");
+    return;
+  }
+  startLiveStream();
+}
+
 export function stopLiveStream(): void {
+  stopCount++;
   if (state.liveSource) {
     state.liveSource.close();
     state.liveSource = null;
