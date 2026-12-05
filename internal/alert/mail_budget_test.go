@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
+	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
 	"github.com/wiebe-xyz/bugbarn/internal/mail"
 	"github.com/wiebe-xyz/bugbarn/internal/mailbudget"
 )
@@ -23,39 +24,55 @@ func issueWith(level, env string) domain.Issue {
 func TestUrgent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		level, env, condition string
-		want                  bool
+		level, env string
+		want       bool
 	}{
-		{"error", "production", "new_issue", true},
-		{"FATAL", "Production", "regression", true},
-		{"error", "", "new_issue", true},
-		{"warning", "production", "new_issue", false},
-		{"info", "production", "event_spike", false},
-		{"error", "staging", "new_issue", false},
-		{"fatal", "testing", "regression", false},
-		{"error", "production", "new_issue_flood", false},
+		{"error", "production", true},
+		{"FATAL", "Production", true},
+		{"error", "", true},
+		{"warning", "production", false},
+		{"info", "production", false},
+		{"error", "staging", false},
+		{"fatal", "testing", false},
 	} {
-		if got := urgent(issueWith(tc.level, tc.env), tc.condition); got != tc.want {
-			t.Errorf("urgent(%q, %q, %q) = %v, want %v", tc.level, tc.env, tc.condition, got, tc.want)
+		if got := urgent(issueWith(tc.level, tc.env)); got != tc.want {
+			t.Errorf("urgent(%q, %q) = %v, want %v", tc.level, tc.env, got, tc.want)
 		}
 	}
 }
 
-func TestEvaluator_OnlyUrgentAdminNoticesAreMailedAtOnce(t *testing.T) {
+func TestEvaluator_OnlyUrgentIssuesAreMailed(t *testing.T) {
 	t.Parallel()
-	notif := &fakeNotifier{configured: true}
-	budget := &captureBudget{}
-	e := NewEvaluator(newFakeRepo(nil), notif, "http://example.com", "admin@example.com", slog.Default())
-	e.SetMailSummary(budget)
-
-	e.notifyAdmin(issueWith("warning", "production"), "new_issue")
-	e.notifyAdmin(issueWith("error", "staging"), "new_issue")
-	if len(budget.queued) != 2 || budget.queued[0].Path != domain.MailAdminIssue || budget.queued[1].Project != "demo" {
-		t.Fatalf("queued = %+v", budget.queued)
+	rules := []Rule{
+		{ID: "mail-new", Name: "Mail", Enabled: true, Condition: "new_issue", EmailTo: "owner@example.com"},
+		{ID: "mail-count", Name: "Count", Enabled: true, Condition: "event_count_exceeds", Threshold: 1, EmailTo: "o@example.com"},
+		{ID: "hook-count", Name: "Hook", Enabled: true, Condition: "event_count_exceeds", Threshold: 1, WebhookURL: "http://hook.test"},
 	}
-	e.notifyAdmin(issueWith("error", "production"), "new_issue")
-	if calls := waitForCalls(notif, 1); len(calls) != 1 {
-		t.Fatalf("mailed = %+v", calls)
+	notif := &fakeNotifier{configured: true}
+	e := NewEvaluator(newFakeRepo(rules), notif, "http://example.com", "admin@example.com", slog.Default())
+
+	quiet := issueWith("warning", "production")
+	quiet.EventCount = 100
+	e.HandleEvent(domainevents.IssueCreated{Issue: quiet, ProjectID: 1})
+	e.HandleEvent(domainevents.IssueRegressed{Issue: issueWith("error", "staging"), ProjectID: 1})
+	e.HandleEvent(domainevents.IssueEventRecorded{Issue: quiet, ProjectID: 1})
+	loud := issueWith("error", "production")
+	loud.EventCount = 100
+	e.HandleEvent(domainevents.IssueEventRecorded{Issue: loud, ProjectID: 1})
+	// Only the webhook rule fires, once for each recorded event.
+	for _, c := range waitForCalls(notif, 3) {
+		if c.ID != "hook-count" {
+			t.Fatalf("unexpected delivery %+v", c)
+		}
+	}
+
+	e.HandleEvent(domainevents.IssueCreated{Issue: loud, ProjectID: 1})
+	ids := map[string]bool{}
+	for _, c := range waitForCalls(notif, 4) {
+		ids[c.ID] = true
+	}
+	if !ids["mail-new"] || !ids["admin-new_issue"] || ids["mail-count"] {
+		t.Fatalf("deliveries = %v", ids)
 	}
 }
 

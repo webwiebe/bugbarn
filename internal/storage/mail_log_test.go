@@ -19,8 +19,8 @@ func TestMailLog(t *testing.T) {
 		{At: now.Add(-48 * time.Hour), Path: domain.MailRule, Outcome: domain.MailSent},
 		{At: now, Path: domain.MailRule, Outcome: domain.MailSent},
 		{At: now, Path: domain.MailRule, Outcome: domain.MailSent},
-		{At: now, Path: domain.MailAdminIssue, Outcome: domain.MailFolded, Project: "a", Title: "one", URL: "u", Severity: "error"},
-		{At: now, Path: domain.MailSilence, Outcome: domain.MailSummaryOnly, Project: "b", Title: "two"},
+		{At: now, Path: domain.MailAdminIssue, Outcome: domain.MailOverBudget, Project: "a", Title: "one", URL: "u", Severity: "error"},
+		{At: now, Path: domain.MailSilence, Outcome: domain.MailOverBudget, Project: "b", Title: "two"},
 	} {
 		if err := s.RecordMail(ctx, m); err != nil {
 			t.Fatal(err)
@@ -30,20 +30,6 @@ func TestMailLog(t *testing.T) {
 	sent, err := s.SentMailSince(ctx, now.Add(-time.Hour))
 	if err != nil || len(sent) != 1 || sent[domain.MailRule] != 2 {
 		t.Fatalf("sent = %v, %v", sent, err)
-	}
-
-	items, total, maxID, err := s.UnreportedMail(ctx, 1)
-	if err != nil || total != 2 || len(items) != 1 {
-		t.Fatalf("items = %+v, total %d, %v", items, total, err)
-	}
-	if got := items[0]; got.Title != "one" || got.Project != "a" || got.URL != "u" || got.Severity != "error" || !got.At.Equal(now) {
-		t.Fatalf("item = %+v", got)
-	}
-	if err := s.MarkMailReported(ctx, maxID, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, total, _, err = s.UnreportedMail(ctx, 10); err != nil || total != 0 {
-		t.Fatalf("total after mark = %d, %v", total, err)
 	}
 
 	if err := s.PruneMailLog(ctx, now.Add(-time.Hour)); err != nil {

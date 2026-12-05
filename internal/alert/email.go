@@ -64,7 +64,7 @@ func (d *Deliverer) fireEmail(ctx context.Context, rule Rule, issue domain.Issue
 	return d.budget.Send(ctx, mailRecord(path, rule.Condition, issue, publicURL), send)
 }
 
-// mailRecord describes a mail about issue for the budget and the daily summary.
+// mailRecord describes a mail about issue for the budget.
 func mailRecord(path domain.MailPath, condition string, issue domain.Issue, publicURL string) domain.MailRecord {
 	rec := domain.MailRecord{
 		Path:     path,
@@ -136,12 +136,6 @@ func conditionLabel(condition string) string {
 		return "Issue regressed"
 	case "event_count_exceeds":
 		return "Event count exceeded"
-	case "event_spike":
-		return "Error spike"
-	case "silence":
-		return "Project silent"
-	case "new_issue_flood":
-		return "New issues capped"
 	case "message_contains":
 		return "Message contains match"
 	default:

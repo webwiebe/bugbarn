@@ -10,7 +10,6 @@ const (
 	MailRule         MailPath = "rule"
 	MailSilence      MailPath = "silence"
 	MailWeeklyDigest MailPath = "weekly_digest"
-	MailDailySummary MailPath = "daily_summary"
 	MailIngestHealth MailPath = "ingest_health"
 )
 
@@ -18,15 +17,13 @@ const (
 type MailOutcome string
 
 const (
-	// MailSent went to the relay on its own.
+	// MailSent went to the relay.
 	MailSent MailOutcome = "sent"
-	// MailFolded was over the daily budget and waits for the daily summary.
-	MailFolded MailOutcome = "folded"
-	// MailSummaryOnly never gets its own mail and waits for the daily summary.
-	MailSummaryOnly MailOutcome = "summary_only"
+	// MailOverBudget was over the daily budget and was not sent.
+	MailOverBudget MailOutcome = "over_budget"
 )
 
-// MailRecord is one mail, sent or held back.
+// MailRecord is one mail, sent or dropped over the budget.
 type MailRecord struct {
 	ID       int64
 	At       time.Time

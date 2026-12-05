@@ -1,6 +1,6 @@
 // Package mailbudget caps how many mails BugBarn sends per Amsterdam day across
-// every path. A mail over the budget is recorded and listed in the next daily
-// summary (see summary.go).
+// every path. A mail over the budget is recorded and not sent. It is a safety
+// net: only mails the owner must act on reach it.
 package mailbudget
 
 import (
@@ -21,20 +21,22 @@ import (
 // DefaultDailyLimit is the number of mails per day when none is configured.
 const DefaultDailyLimit = 10
 
+// keepRecords is how long mail records are kept.
+const keepRecords = 30 * 24 * time.Hour
+
 // storeTimeout bounds one budget read or write, so a wedged database never
 // holds back the mail that reports it.
 const storeTimeout = 3 * time.Second
 
-// ErrOverBudget is returned by Send for a mail that was folded into the daily
-// summary instead of being sent.
-var ErrOverBudget = errors.New("daily mail budget reached; folded into the daily summary")
+// ErrOverBudget is returned by Send for a mail the day's budget has no room for.
+var ErrOverBudget = errors.New("daily mail budget reached; not mailed")
 
 var mailCounter metric.Int64Counter
 
 func init() {
 	mailCounter, _ = tracing.Meter().Int64Counter(
 		"bugbarn.mail.messages",
-		metric.WithDescription("Mails by path and outcome (sent, folded, summary_only)."),
+		metric.WithDescription("Mails by path and outcome (sent, over_budget)."),
 		metric.WithUnit("{email}"),
 	)
 }
@@ -43,8 +45,6 @@ func init() {
 type Store interface {
 	RecordMail(ctx context.Context, m domain.MailRecord) error
 	SentMailSince(ctx context.Context, since time.Time) (map[domain.MailPath]int, error)
-	UnreportedMail(ctx context.Context, limit int) ([]domain.MailRecord, int, int64, error)
-	MarkMailReported(ctx context.Context, maxID int64, now time.Time) error
 	PruneMailLog(ctx context.Context, before time.Time) error
 }
 
@@ -85,10 +85,10 @@ func New(store Store, opts Options, log *slog.Logger) *Budget {
 }
 
 // Send runs send when the day's budget allows a mail on rec.Path. Otherwise it
-// records rec for the daily summary and returns ErrOverBudget.
+// records rec and returns ErrOverBudget.
 func (b *Budget) Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error {
 	if !b.reserve(ctx, rec.Path) {
-		b.record(ctx, rec, domain.MailFolded)
+		b.record(ctx, rec, domain.MailOverBudget)
 		return ErrOverBudget
 	}
 	if err := send(ctx); err != nil {
@@ -99,15 +99,10 @@ func (b *Budget) Send(ctx context.Context, rec domain.MailRecord, send func(cont
 	return nil
 }
 
-// Queue records a mail that only ever appears in the daily summary.
-func (b *Budget) Queue(ctx context.Context, rec domain.MailRecord) {
-	b.record(ctx, rec, domain.MailSummaryOnly)
-}
-
 // reservedPaths are the mails one slot a day is kept for until each has gone
-// out: the summary that lists what was folded, and the ingest-stall alarm.
+// out: the ingest-stall alarm, and the weekly digest on its day.
 func (b *Budget) reservedPaths() []domain.MailPath {
-	paths := []domain.MailPath{domain.MailDailySummary, domain.MailIngestHealth}
+	paths := []domain.MailPath{domain.MailIngestHealth}
 	if b.opts.WeeklyDigest && b.now().UTC().Weekday() == b.opts.WeeklyDay {
 		paths = append(paths, domain.MailWeeklyDigest)
 	}
@@ -150,6 +145,7 @@ func (b *Budget) loadLocked(ctx context.Context) {
 	day := time.Date(y, m, d, 0, 0, 0, 0, b.loc)
 	if !day.Equal(b.day) {
 		b.day, b.loaded, b.sent = day, false, map[domain.MailPath]int{}
+		b.prune(ctx)
 	}
 	if b.loaded {
 		return
@@ -167,12 +163,13 @@ func (b *Budget) loadLocked(ctx context.Context) {
 	b.loaded = true
 }
 
-// sentToday reports how many mails of path went out today.
-func (b *Budget) sentToday(ctx context.Context, path domain.MailPath) (int, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.loadLocked(ctx)
-	return b.sent[path], b.loaded
+// prune drops old mail records, once per day.
+func (b *Budget) prune(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	if err := b.store.PruneMailLog(ctx, b.now().Add(-keepRecords)); err != nil {
+		b.log.Warn("mail budget: prune mail log", "error", err)
+	}
 }
 
 func (b *Budget) record(ctx context.Context, rec domain.MailRecord, outcome domain.MailOutcome) {

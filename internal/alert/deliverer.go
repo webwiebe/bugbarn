@@ -39,7 +39,6 @@ type Deliverer struct {
 // MailBudget caps the mails of a day. *mailbudget.Budget is the production one.
 type MailBudget interface {
 	Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error
-	Queue(ctx context.Context, rec domain.MailRecord)
 }
 
 // SetMailBudget wires the daily mail budget. Call before use.

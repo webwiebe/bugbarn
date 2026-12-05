@@ -7,7 +7,7 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
-// RecordMail stores one sent or held-back mail.
+// RecordMail stores one sent or dropped mail.
 func (s *SettingsStore) RecordMail(ctx context.Context, m domain.MailRecord) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO mail_log (at, path, outcome, severity, project, title, url)
@@ -36,45 +36,6 @@ func (s *SettingsStore) SentMailSince(ctx context.Context, since time.Time) (map
 		out[domain.MailPath(path)] = n
 	}
 	return out, wrapErr(rows.Err(), "count sent mail")
-}
-
-// UnreportedMail returns up to limit held-back mails no summary has listed yet,
-// oldest first, with their total and the highest id among all of them.
-func (s *SettingsStore) UnreportedMail(ctx context.Context, limit int) ([]domain.MailRecord, int, int64, error) {
-	const where = ` FROM mail_log WHERE reported_at IS NULL AND outcome <> 'sent'`
-	var total int
-	var maxID int64
-	if err := s.readDB().QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(MAX(id), 0)`+where).Scan(&total, &maxID); err != nil {
-		return nil, 0, 0, wrapErr(err, "count unreported mail")
-	}
-	rows, err := s.readDB().QueryContext(ctx,
-		`SELECT id, at, path, outcome, severity, project, title, url`+where+` AND id <= ? ORDER BY id LIMIT ?`,
-		maxID, limit)
-	if err != nil {
-		return nil, 0, 0, wrapErr(err, "list unreported mail")
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []domain.MailRecord
-	for rows.Next() {
-		var m domain.MailRecord
-		var at, path, outcome string
-		if err := rows.Scan(&m.ID, &at, &path, &outcome, &m.Severity, &m.Project, &m.Title, &m.URL); err != nil {
-			return nil, 0, 0, wrapErr(err, "list unreported mail")
-		}
-		m.At, m.Path, m.Outcome = parseTimeOrZero(at), domain.MailPath(path), domain.MailOutcome(outcome)
-		out = append(out, m)
-	}
-	return out, total, maxID, wrapErr(rows.Err(), "list unreported mail")
-}
-
-// MarkMailReported marks the held-back mails up to maxID as listed in a summary.
-func (s *SettingsStore) MarkMailReported(ctx context.Context, maxID int64, now time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE mail_log SET reported_at = ? WHERE reported_at IS NULL AND outcome <> 'sent' AND id <= ?`,
-		formatTime(now), maxID)
-	return wrapErr(err, "mark mail reported")
 }
 
 // PruneMailLog deletes mail records older than before.

@@ -32,7 +32,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/service/detectionrules"
 	logsvc "github.com/wiebe-xyz/bugbarn/internal/service/logs"
 	"github.com/wiebe-xyz/bugbarn/internal/sessionstore"
-	"github.com/wiebe-xyz/bugbarn/internal/silence"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
@@ -165,7 +164,6 @@ func run() error {
 	deliverer.SetMailBudget(mails)
 	cfg.Digest.MailBudget = mails
 	evaluator := alert.NewEvaluator(alertRepo, deliverer, cfg.PublicURL, cfg.AdminAlertEmail, logger.With("component", "alert-evaluator"))
-	evaluator.SetMailSummary(mails)
 	bus.Subscribe(evaluator.HandleEvent)
 
 	eventPub := domainevents.NewIssuePublisher(bus)
@@ -208,7 +206,6 @@ func run() error {
 	}()
 
 	digest.StartScheduler(ctx, cfg.Digest, store, logger, &bgWg)
-	startMailSummary(ctx, cfg, mails, &bgWg)
 	analytics.StartWorker(ctx, store, cfg.AnalyticsRetentionDays, logger, &bgWg)
 
 	// Event retention. Writer-only: this is past the cfg.Mode=="reader" early
@@ -218,14 +215,6 @@ func run() error {
 	retention.StartWorker(ctx, store, retention.Config{
 		RetentionDays: cfg.EventRetentionDays,
 	}, logger, &bgWg)
-
-	// Silent-project alert. Production only: staging and testing projects go
-	// quiet all the time and their mail would bury the real signal.
-	if cfg.Environment == "production" && cfg.AdminAlertEmail != "" && deliverer.EmailConfigured() {
-		silence.New(silence.DefaultConfig(), store.Domains().Projects,
-			alert.NewSilenceNotifier(mails), store.Domains().Projects,
-			logger.With("component", "silence-monitor")).Start(ctx, &bgWg)
-	}
 
 	// Infrastructure telemetry files (security logs, host metrics). Writer-only
 	// for the same reason as retention: readers open them read-only.
@@ -255,8 +244,8 @@ func run() error {
 	// Check-in monitors: the miss detector, and the reporter the API calls for
 	// error and recovery check-ins.
 	monitorReporter := startMonitors(ctx, store, eventProc, &bgWg, logger)
-	// Revised silence rules (bugbarn#252). Dry run by default.
-	startSilenceRules(ctx, cfg, store, eventProc, &bgWg, logger)
+	// Silence rules (bugbarn#252): dry run by default, and the stopped-sender mail.
+	startSilenceRules(ctx, cfg, store, eventProc, mails, &bgWg, logger)
 	// Cloudflare firewall events. Writer-only like retention; started after
 	// the detection engine is wired so it observes the first page.
 	startCloudflarePoller(ctx, cfg.Cloudflare, telemetryIngester, &bgWg, logger)

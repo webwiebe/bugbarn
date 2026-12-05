@@ -10,8 +10,8 @@ import (
 )
 
 type captureBudget struct {
-	sent, queued []domain.MailRecord
-	sendErr      error
+	sent    []domain.MailRecord
+	sendErr error
 }
 
 func (c *captureBudget) Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error {
@@ -22,23 +22,24 @@ func (c *captureBudget) Send(ctx context.Context, rec domain.MailRecord, send fu
 	return send(ctx)
 }
 
-func (c *captureBudget) Queue(_ context.Context, rec domain.MailRecord) {
-	c.queued = append(c.queued, rec)
-}
-
-func TestSilenceNotifier_QueuesAnInfoLineAndSendsNothing(t *testing.T) {
+func TestSilenceNotifier_MailsThroughTheBudget(t *testing.T) {
 	t.Parallel()
 
 	budget := &captureBudget{}
-	if err := NewSilenceNotifier(budget).NotifySilent(context.Background(), "demo", 7*24*time.Hour); err != nil {
+	var subject, text string
+	send := func(_ context.Context, s, plain, _ string) error {
+		subject, text = s, plain
+		return nil
+	}
+	n := NewSilenceNotifier(budget, "http://example.com", send)
+	if err := n.NotifyStopped(context.Background(), "demo", 9*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(budget.sent) != 0 || len(budget.queued) != 1 {
-		t.Fatalf("sent %v, queued %v", budget.sent, budget.queued)
+	if len(budget.sent) != 1 || budget.sent[0].Path != domain.MailSilence || budget.sent[0].Project != "demo" {
+		t.Fatalf("sent = %+v", budget.sent)
 	}
-	got := budget.queued[0]
-	if got.Path != domain.MailSilence || got.Severity != "info" || got.Project != "demo" || !strings.Contains(got.Title, "7 days") {
-		t.Errorf("unexpected record %+v", got)
+	if !strings.Contains(subject, "demo stopped sending") || !strings.Contains(text, "9 hours") {
+		t.Errorf("subject %q, text %q", subject, text)
 	}
 }

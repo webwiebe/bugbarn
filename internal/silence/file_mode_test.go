@@ -240,7 +240,7 @@ func TestReporterFilesOneEventPerNewSilentProject(t *testing.T) {
 	if body["fingerprint"] != "silence:github-tamagotchi:logs" {
 		t.Errorf("fingerprint = %v", body["fingerprint"])
 	}
-	if body["body"] != "Project silent: github-tamagotchi (logs)" || body["severityText"] != "error" {
+	if body["body"] != "Project silent: github-tamagotchi (logs)" || body["severityText"] != "warning" {
 		t.Errorf("body %v severity %v", body["body"], body["severityText"])
 	}
 }

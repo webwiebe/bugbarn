@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 	"log/slog"
-	"sync"
 	"time"
 
+	"github.com/wiebe-xyz/bugbarn/internal/alert"
 	"github.com/wiebe-xyz/bugbarn/internal/config"
 	"github.com/wiebe-xyz/bugbarn/internal/mail"
 	"github.com/wiebe-xyz/bugbarn/internal/mailbudget"
@@ -20,16 +20,14 @@ func newMailBudget(cfg config.Config, store *storage.Store, log *slog.Logger) *m
 	}, log.With("component", "mail-budget"))
 }
 
-// startMailSummary mails the admin address what was held back, once a day. Only
-// production sends it: a testing or staging instance has a budget of its own,
-// and its summary would add to the same inbox.
-func startMailSummary(ctx context.Context, cfg config.Config, budget *mailbudget.Budget, wg *sync.WaitGroup) {
+// stoppedSenderNotifier returns who mails the owner about a stopped sender, or
+// nil. Only production does: staging and testing projects go quiet all the time.
+func stoppedSenderNotifier(cfg config.Config, budget *mailbudget.Budget) *alert.SilenceNotifier {
 	mc := cfg.Digest.Mail
-	production := cfg.Environment == "" || cfg.Environment == "production"
-	if !production || cfg.AdminAlertEmail == "" || !mc.Enabled || mc.Host == "" {
-		return
+	if cfg.Environment != "production" || cfg.AdminAlertEmail == "" || !mc.Enabled || mc.Host == "" {
+		return nil
 	}
-	budget.StartSummary(ctx, wg, cfg.Environment, func(ctx context.Context, subject, plain, html string) error {
+	return alert.NewSilenceNotifier(budget, cfg.PublicURL, func(ctx context.Context, subject, plain, html string) error {
 		return mail.Send(ctx, mc, cfg.AdminAlertEmail, subject, plain, html)
 	})
 }

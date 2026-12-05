@@ -6,8 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -52,19 +50,16 @@ func sendMany(t *testing.T, b *Budget, path domain.MailPath, n int) int {
 	return sent
 }
 
-func TestAtMostTheLimitADayWithSlotsKeptForSummaryAndIngestHealth(t *testing.T) {
+func TestAtMostTheLimitADayWithASlotKeptForIngestHealth(t *testing.T) {
 	t.Parallel()
 	at := noon
 	b := testBudget(testStore(t), Options{}, &at)
 
-	if got := sendMany(t, b, domain.MailAdminIssue, 20); got != 8 {
-		t.Fatalf("ordinary mails = %d, want 8", got)
+	if got := sendMany(t, b, domain.MailAdminIssue, 20); got != 9 {
+		t.Fatalf("ordinary mails = %d, want 9", got)
 	}
 	if got := sendMany(t, b, domain.MailIngestHealth, 3); got != 1 {
 		t.Fatalf("ingest-health mails = %d, want 1", got)
-	}
-	if got := sendMany(t, b, domain.MailDailySummary, 3); got != 1 {
-		t.Fatalf("summary mails = %d, want 1", got)
 	}
 }
 
@@ -73,8 +68,8 @@ func TestTheWeeklyDigestKeepsASlotOnItsDay(t *testing.T) {
 	at := noon
 	b := testBudget(testStore(t), Options{Limit: 5, WeeklyDigest: true, WeeklyDay: time.Saturday}, &at)
 
-	if got := sendMany(t, b, domain.MailRule, 10); got != 2 {
-		t.Fatalf("ordinary mails = %d, want 2", got)
+	if got := sendMany(t, b, domain.MailRule, 10); got != 3 {
+		t.Fatalf("ordinary mails = %d, want 3", got)
 	}
 	if got := sendMany(t, b, domain.MailWeeklyDigest, 1); got != 1 {
 		t.Fatalf("weekly digest = %d, want 1", got)
@@ -85,7 +80,7 @@ func TestTheCountSurvivesARestartAndEndsAtAmsterdamMidnight(t *testing.T) {
 	t.Parallel()
 	store := testStore(t)
 	at := noon
-	sendMany(t, testBudget(store, Options{}, &at), domain.MailRule, 8)
+	sendMany(t, testBudget(store, Options{}, &at), domain.MailRule, 9)
 
 	restarted := testBudget(store, Options{}, &at)
 	if got := sendMany(t, restarted, domain.MailRule, 1); got != 0 {
@@ -104,7 +99,7 @@ func TestTheCountSurvivesARestartAndEndsAtAmsterdamMidnight(t *testing.T) {
 func TestAFailedSendUsesNoSlot(t *testing.T) {
 	t.Parallel()
 	at := noon
-	b := testBudget(testStore(t), Options{Limit: 3}, &at)
+	b := testBudget(testStore(t), Options{Limit: 2}, &at)
 	boom := errors.New("smtp down")
 
 	err := b.Send(context.Background(), domain.MailRecord{Path: domain.MailRule}, func(context.Context) error { return boom })
@@ -120,6 +115,8 @@ type brokenStore struct{ Store }
 
 func (brokenStore) RecordMail(context.Context, domain.MailRecord) error { return errors.New("locked") }
 
+func (brokenStore) PruneMailLog(context.Context, time.Time) error { return errors.New("locked") }
+
 func (brokenStore) SentMailSince(context.Context, time.Time) (map[domain.MailPath]int, error) {
 	return nil, errors.New("locked")
 }
@@ -128,87 +125,23 @@ func TestAnUnreadableStoreStillCapsInMemory(t *testing.T) {
 	t.Parallel()
 	at := noon
 	b := testBudget(brokenStore{}, Options{}, &at)
-	if got := sendMany(t, b, domain.MailRule, 20); got != 8 {
-		t.Fatalf("ordinary mails = %d, want 8", got)
-	}
-	var calls int
-	at = time.Date(2026, 12, 6, 7, 5, 0, 0, time.UTC)
-	b.summarize(context.Background(), "", func(context.Context, string, string, string) error { calls++; return nil })
-	if calls != 0 {
-		t.Fatal("no summary while today's count is unknown")
+	if got := sendMany(t, b, domain.MailRule, 20); got != 9 {
+		t.Fatalf("ordinary mails = %d, want 9", got)
 	}
 }
 
-func TestSummaryListsWhatWasHeldBackOnceInItsHour(t *testing.T) {
+func TestOldRecordsArePrunedOncePerDay(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
+	store := testStore(t)
+	old := noon.Add(-keepRecords - 24*time.Hour)
+	if err := store.RecordMail(ctx, domain.MailRecord{At: old, Path: domain.MailRule, Outcome: domain.MailSent}); err != nil {
+		t.Fatal(err)
+	}
 	at := noon
-	b := testBudget(testStore(t), Options{Limit: 3}, &at)
-
-	var subjects, plains, bodies []string
-	var fail error
-	send := func(_ context.Context, subject, plain, body string) error {
-		if fail != nil {
-			return fail
-		}
-		subjects, plains, bodies = append(subjects, subject), append(plains, plain), append(bodies, body)
-		return nil
+	sendMany(t, testBudget(store, Options{}, &at), domain.MailRule, 1)
+	sent, err := store.SentMailSince(ctx, old.Add(-time.Hour))
+	if err != nil || sent[domain.MailRule] != 1 {
+		t.Fatalf("sent = %v, err = %v; the old record should be gone", sent, err)
 	}
-
-	eight := time.Date(2026, 12, 6, 7, 5, 0, 0, time.UTC) // 08:05 in Amsterdam
-	at = eight
-	b.summarize(ctx, "production", send)
-	if len(subjects) != 0 {
-		t.Fatal("nothing held back, so no mail")
-	}
-
-	at = noon
-	sendMany(t, b, domain.MailRule, 2)
-	b.Queue(ctx, domain.MailRecord{Path: domain.MailAdminIssue, Project: "a", Severity: "warning", Title: "<slow>", URL: "http://x/1"})
-	b.Queue(ctx, domain.MailRecord{Path: domain.MailSilence, Project: "b", Severity: "info", Title: "quiet"})
-	b.summarize(ctx, "production", send)
-	if len(subjects) != 0 {
-		t.Fatal("summary sent outside its hour")
-	}
-
-	at = eight
-	fail = errors.New("smtp down")
-	b.summarize(ctx, "production", send)
-	fail = nil
-	b.summarize(ctx, "production", send)
-	b.summarize(ctx, "production", send)
-	if len(subjects) != 1 {
-		t.Fatalf("summaries = %v", subjects)
-	}
-	if subjects[0] != "BugBarn [production] daily summary: 3 items" {
-		t.Errorf("subject = %q", subjects[0])
-	}
-	for _, want := range []string{"Over the daily mail budget (1)", "get no mail of their own (1)", "Quiet projects (info) (1)", "<slow>", "http://x/1"} {
-		if !strings.Contains(plains[0], want) {
-			t.Errorf("plain text lacks %q:\n%s", want, plains[0])
-		}
-	}
-	if !strings.Contains(bodies[0], "&lt;slow&gt;") {
-		t.Error("titles must be escaped in HTML")
-	}
-}
-
-func TestSummaryNamesWhatItDoesNotList(t *testing.T) {
-	t.Parallel()
-	b := New(nil, Options{}, slog.Default())
-	subject, plain, body := b.render("", []domain.MailRecord{{Outcome: domain.MailFolded, Title: "x", At: noon}}, 3)
-	if subject != "BugBarn daily summary: 3 items" || !strings.Contains(plain, "and 2 more") || !strings.Contains(body, "and 2 more") {
-		t.Fatalf("%q\n%s\n%s", subject, plain, body)
-	}
-}
-
-func TestStartSummaryStopsWithItsContext(t *testing.T) {
-	t.Parallel()
-	at := noon
-	b := testBudget(testStore(t), Options{}, &at)
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	b.StartSummary(ctx, &wg, "", func(context.Context, string, string, string) error { return nil })
-	cancel()
-	wg.Wait()
 }
