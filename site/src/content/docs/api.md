@@ -22,7 +22,7 @@ API keys have one of three scopes:
 
 | Scope | Access |
 |---|---|
-| `ingest` | May only call `POST /api/v1/events` and `POST /api/v1/logs`. |
+| `ingest` | May only call `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases`. |
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session. |
 | `read` | `GET` requests only, without the settings and API key endpoints. |
 
@@ -1033,6 +1033,49 @@ Archive a project that stopped receiving data. The project must have received no
 #### POST /api/v1/projects/:slug/unarchive
 
 Return an archived project to active. Answers `404` when the project is not archived.
+
+---
+
+### Key Requests
+
+An agent that needs a key for an existing project asks for one, and an admin approves it. The two `setup` routes need no credentials and are rate limited per IP address (`429`).
+
+#### POST /api/v1/setup/{slug}/key-requests
+
+Open a request. The project must exist and be active (`404` otherwise).
+
+**Request:**
+```json
+{"label": "my-org/my-repo production"}
+```
+
+`label` is required, 1 to 100 printable characters, and is shown to the admin. A project holds at most 10 pending requests (`409`).
+
+**Response (`202`):**
+```json
+{"id": "...", "pollSecret": "...", "status": "pending", "expiresAt": "2026-01-02T00:00:00Z"}
+```
+
+#### GET /api/v1/setup/{slug}/key-requests/{id}
+
+Poll a request. Send `pollSecret` in the `X-BugBarn-Poll-Secret` header. A wrong secret, id or slug answers `404`.
+
+The answer is `{"status": "pending"}` or `{"status": "denied"}` while there is no key. The first poll after an approval answers `{"status": "approved", "apiKey": "..."}`; every later poll answers `{"status": "claimed"}`. A request expires 24 hours after it was opened and then answers `410` with `{"status": "expired"}`. The key has the `ingest` scope.
+
+#### GET /api/v1/key-requests
+
+**Auth:** Session cookie, or an API key of `full` or `read` scope.
+
+List the pending requests under `keyRequests` (`id`, `projectId`, `project`, `label`, `status`, `createdAt`, `expiresAt`).
+
+#### POST /api/v1/key-requests/{id}/approve and /deny
+
+**Auth:** Signed-in admin session. An API key of any scope is refused with `403`.
+
+**Response:**
+```json
+{"ok": true}
+```
 
 ---
 

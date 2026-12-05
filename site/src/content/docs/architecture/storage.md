@@ -203,7 +203,7 @@ Used to enforce per-alert, per-issue cooldowns.
 | `name` | `TEXT` | Human-readable label |
 | `project_id` | `INTEGER` | Foreign key → `projects(id)`. Requests authenticated with this key are scoped to this project |
 | `key_sha256` | `TEXT UNIQUE` | SHA-256 hex digest of the plaintext key. The plaintext is never stored |
-| `scope` | `TEXT` | `full` (all endpoints) or `ingest` (`POST /api/v1/events` and `POST /api/v1/logs` only) |
+| `scope` | `TEXT` | `full` (all endpoints), `ingest` (`POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases` only) or `read` (`GET` only) |
 | `created_at` | `TEXT` | Row creation timestamp |
 | `last_used_at` | `TEXT` | Updated on every successful authentication |
 
