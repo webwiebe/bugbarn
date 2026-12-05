@@ -125,6 +125,41 @@ test("an error closes the stream, shows Reconnecting and retries with a doubled 
   }
 });
 
+async function reconnectWith(me) {
+  await go("#/issues");
+  await go("#/live");
+  const failing = live();
+  const before = sources().length;
+  const realSetTimeout = win.setTimeout;
+  const realMe = routes["GET /api/v1/me"];
+  let retry;
+  win.setTimeout = (fn) => {
+    retry = fn;
+    return realSetTimeout(() => {}, 0);
+  };
+  try {
+    failing.onerror();
+  } finally {
+    win.setTimeout = realSetTimeout;
+  }
+  routes["GET /api/v1/me"] = me;
+  try {
+    retry();
+    await settleAll();
+  } finally {
+    routes["GET /api/v1/me"] = realMe;
+  }
+  return sources().length - before;
+}
+
+test("a retry with a live session opens a new stream", async () => {
+  assert.equal(await reconnectWith(routes["GET /api/v1/me"]), 1);
+});
+
+test("a retry after the session expired stops asking for the stream", async () => {
+  assert.equal(await reconnectWith(() => ({ status: 401, body: {} })), 0);
+});
+
 test("opening a fresh stream resets the retry delay and a second one replaces the first", async () => {
   await go("#/issues");
   await go("#/live");
