@@ -65,7 +65,7 @@ func fetchIssue(client *Client, id string) (domain.Issue, error) {
 		Issue domain.Issue `json:"issue"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return domain.Issue{}, fmt.Errorf("parse issue response: %w", err)
+		return domain.Issue{}, fault(fmt.Errorf("parse issue response: %w", err))
 	}
 	return resp.Issue, nil
 }
@@ -81,7 +81,7 @@ func fetchLatestEvent(client *Client, id string) (*domain.Event, error) {
 		Events []domain.Event `json:"events"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("parse events response: %w", err)
+		return nil, fault(fmt.Errorf("parse events response: %w", err))
 	}
 	if len(resp.Events) == 0 {
 		return nil, nil

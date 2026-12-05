@@ -111,7 +111,7 @@ func streamLogs(client *Client, level, project string, noColor bool) error {
 
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
-				return fmt.Errorf("stream read: %w", err)
+				return fault(fmt.Errorf("stream read: %w", err))
 			}
 			return nil
 		}

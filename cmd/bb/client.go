@@ -167,14 +167,14 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, body any) (
 	resp, err := c.http.Do(req)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return response{}, fmt.Errorf("request failed: %w", err)
+		return response{}, fault(fmt.Errorf("request failed: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return response{}, fmt.Errorf("read response: %w", err)
+		return response{}, fault(fmt.Errorf("read response: %w", err))
 	}
 	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
 	if resp.StatusCode >= 400 {
@@ -198,13 +198,13 @@ func (c *Client) openStream(ctx context.Context, path string) (io.ReadCloser, er
 	resp, err := c.http.Do(req)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("stream connect: %w", err)
+		return nil, fault(fmt.Errorf("stream connect: %w", err))
 	}
 	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
 		span.SetStatus(codes.Error, fmt.Sprintf("HTTP %d", resp.StatusCode))
-		return nil, fmt.Errorf("stream: HTTP %d", resp.StatusCode)
+		return nil, statusError(resp.StatusCode, fmt.Errorf("stream: HTTP %d", resp.StatusCode))
 	}
 	return resp.Body, nil
 }
@@ -227,7 +227,7 @@ func (c *Client) doRetry(ctx context.Context, method, path string, body any, ret
 		if len(msg) > 200 {
 			msg = msg[:200]
 		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.status, strings.TrimSpace(msg))
+		return nil, statusError(resp.status, fmt.Errorf("HTTP %d: %s", resp.status, strings.TrimSpace(msg)))
 	}
 
 	return json.RawMessage(resp.body), nil

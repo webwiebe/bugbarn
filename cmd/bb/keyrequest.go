@@ -91,15 +91,16 @@ func (r keyRequestRun) create() (createdKeyRequest, error) {
 	body, _ := json.Marshal(map[string]string{"label": r.label})
 	resp, err := r.http.Post(r.base+"/api/v1/setup/"+r.slug+"/key-requests", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return created, fmt.Errorf("create key request: %w", err)
+		return created, fault(fmt.Errorf("create key request: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode != http.StatusAccepted {
-		return created, fmt.Errorf("create key request: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return created, statusError(resp.StatusCode,
+			fmt.Errorf("create key request: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data))))
 	}
 	if err := json.Unmarshal(data, &created); err != nil || created.ID == "" || created.PollSecret == "" {
-		return created, errors.New("create key request: unexpected response")
+		return created, fault(errors.New("create key request: unexpected response"))
 	}
 	return created, nil
 }
@@ -110,7 +111,7 @@ func (r keyRequestRun) outcome(status, key string) (done bool, err error) {
 	switch status {
 	case "approved":
 		if key == "" {
-			return true, errors.New("approved, but no key in the response (already claimed?)")
+			return true, fault(errors.New("approved, but no key in the response (already claimed?)"))
 		}
 		_, _ = fmt.Fprintln(r.out, key)
 		_, _ = fmt.Fprintln(r.info, "Approved. The key was written to stdout and is not shown again.")
@@ -195,25 +196,25 @@ func (r keyRequestRun) poll(id, secret string) (status, key string, err error) {
 	req.Header.Set("X-BugBarn-Poll-Secret", secret)
 	resp, err := r.http.Do(req)
 	if err != nil {
-		return "", "", retryablePollError{fmt.Errorf("poll key request: %w", err)}
+		return "", "", retryablePollError{fault(fmt.Errorf("poll key request: %w", err))}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return "", "", retryablePollError{fmt.Errorf("poll key request: HTTP %d", resp.StatusCode)}
+		return "", "", retryablePollError{statusError(resp.StatusCode, fmt.Errorf("poll key request: HTTP %d", resp.StatusCode))}
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusGone {
 		return "", "", fmt.Errorf("poll key request: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	if readErr != nil {
-		return "", "", retryablePollError{fmt.Errorf("poll key request: read body: %w", readErr)}
+		return "", "", retryablePollError{fault(fmt.Errorf("poll key request: read body: %w", readErr))}
 	}
 	var out struct {
 		Status string `json:"status"`
 		APIKey string `json:"apiKey"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return "", "", errors.New("poll key request: unexpected response")
+		return "", "", fault(errors.New("poll key request: unexpected response"))
 	}
 	return out.Status, out.APIKey, nil
 }
