@@ -91,6 +91,8 @@ bb mute issue-000042 --mode forever    # mute permanently
 bb unmute issue-000042                 # unmute
 ```
 
+Flags may be written before or after the issue id. `--project <slug>` on these four looks the id up inside that project.
+
 ### Logs
 
 ```sh

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -192,15 +193,30 @@ func flagWasSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
+// issueArg parses the flags of a command that takes one issue id, written on
+// either side of the id, and returns the id.
+func issueArg(fs *flag.FlagSet, args []string, usage string) (string, error) {
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return "", err
+	}
+	if len(positional) != 1 {
+		return "", errors.New(usage)
+	}
+	return positional[0], nil
+}
+
 func cmdIssue(args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: bb issue <issue-id>")
+	fs := flag.NewFlagSet("issue", flag.ContinueOnError)
+	id, err := issueArg(fs, args, "usage: bb issue <issue-id>")
+	if err != nil {
+		return err
 	}
 	client, err := newClient()
 	if err != nil {
 		return err
 	}
-	data, err := client.get("/api/v1/issues/" + args[0])
+	data, err := client.get("/api/v1/issues/" + id)
 	if err != nil {
 		return err
 	}
@@ -210,12 +226,9 @@ func cmdIssue(args []string) error {
 func cmdEvents(args []string) error {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	limit := fs.Int("limit", 25, "max events to return")
-	if err := fs.Parse(args); err != nil {
+	id, err := issueArg(fs, args, "usage: bb events <issue-id> [--limit N]")
+	if err != nil {
 		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb events <issue-id> [--limit N]")
 	}
 
 	client, err := newClient()
@@ -226,7 +239,7 @@ func cmdEvents(args []string) error {
 	params := url.Values{}
 	params.Set("limit", fmt.Sprintf("%d", *limit))
 
-	data, err := client.get("/api/v1/issues/" + remaining[0] + "/events?" + params.Encode())
+	data, err := client.get("/api/v1/issues/" + id + "/events?" + params.Encode())
 	if err != nil {
 		return err
 	}
@@ -236,18 +249,15 @@ func cmdEvents(args []string) error {
 func cmdResolve(args []string) error {
 	fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
+	id, err := issueArg(fs, args, "usage: bb resolve <issue-id> [--project SLUG]")
+	if err != nil {
 		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb resolve <issue-id> [--project SLUG]")
 	}
 	client, err := newProjectClient(*project)
 	if err != nil {
 		return err
 	}
-	data, err := client.post("/api/v1/issues/"+remaining[0]+"/resolve", nil)
+	data, err := client.post("/api/v1/issues/"+id+"/resolve", nil)
 	if err != nil {
 		return err
 	}
@@ -257,18 +267,15 @@ func cmdResolve(args []string) error {
 func cmdReopen(args []string) error {
 	fs := flag.NewFlagSet("reopen", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
+	id, err := issueArg(fs, args, "usage: bb reopen <issue-id> [--project SLUG]")
+	if err != nil {
 		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb reopen <issue-id> [--project SLUG]")
 	}
 	client, err := newProjectClient(*project)
 	if err != nil {
 		return err
 	}
-	data, err := client.post("/api/v1/issues/"+remaining[0]+"/reopen", nil)
+	data, err := client.post("/api/v1/issues/"+id+"/reopen", nil)
 	if err != nil {
 		return err
 	}
@@ -279,50 +286,44 @@ func cmdMute(args []string) error {
 	fs := flag.NewFlagSet("mute", flag.ContinueOnError)
 	mode := fs.String("mode", "until_regression", "until_regression|forever")
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
+	id, err := issueArg(fs, args, "usage: bb mute <issue-id> [--mode until_regression|forever] [--project SLUG]")
+	if err != nil {
 		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb mute <issue-id> [--mode until_regression|forever] [--project SLUG]")
 	}
 
 	client, err := newProjectClient(*project)
 	if err != nil {
 		return err
 	}
-	data, err := client.patch("/api/v1/issues/"+remaining[0]+"/mute", map[string]string{"mute_mode": *mode})
+	data, err := client.patch("/api/v1/issues/"+id+"/mute", map[string]string{"mute_mode": *mode})
 	if err != nil {
 		return err
 	}
 	if err := writeRaw(data); err != nil {
 		return err
 	}
-	return requireIssueStatus(data, remaining[0], "muted")
+	return requireIssueStatus(data, id, "muted")
 }
 
 func cmdUnmute(args []string) error {
 	fs := flag.NewFlagSet("unmute", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
+	id, err := issueArg(fs, args, "usage: bb unmute <issue-id> [--project SLUG]")
+	if err != nil {
 		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb unmute <issue-id> [--project SLUG]")
 	}
 	client, err := newProjectClient(*project)
 	if err != nil {
 		return err
 	}
-	data, err := client.patch("/api/v1/issues/"+remaining[0]+"/unmute", nil)
+	data, err := client.patch("/api/v1/issues/"+id+"/unmute", nil)
 	if err != nil {
 		return err
 	}
 	if err := writeRaw(data); err != nil {
 		return err
 	}
-	return requireIssueStatus(data, remaining[0], "unresolved")
+	return requireIssueStatus(data, id, "unresolved")
 }
 
 func writeOut(v any) {

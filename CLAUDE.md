@@ -112,7 +112,7 @@ at ERROR and sends it to BugBarn's own ingest (enabled by `BUGBARN_SELF_ENDPOINT
 
 - All error-level log paths MUST use `slog` (never stdlib `log.Printf`) so selflog captures them
 - Log at ERROR only when something was lost; cancellations and shutdowns file bugs against ourselves
-- After a deploy, check `bb issues --project bugbarn --env production` (testing and staging report to the same project with their own environment)
+- After a deploy, check `bb issues --project bugbarn` (testing and staging report to the same project with their own environment; `bb environments --project bugbarn` lists them)
 
 ## Environments & Deployment
 
