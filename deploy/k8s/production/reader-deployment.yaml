@@ -187,7 +187,9 @@ spec:
               cpu: 100m
               memory: 64Mi
             limits:
-              cpu: 250m
+              # At 250m the readers were throttled in 4 to 8% of their CPU
+              # periods on normal traffic (#300).
+              cpu: "1"
               memory: 128Mi
           livenessProbe:
             httpGet:

@@ -250,7 +250,9 @@ spec:
               cpu: 100m
               memory: 128Mi
             limits:
-              cpu: 500m
+              # At 500m the writer was throttled in 9 to 15% of its CPU
+              # periods on normal traffic (#300).
+              cpu: "2"
               memory: 256Mi
           # The writer runs DB migrations before opening :8080. A slow migration
           # (e.g. building an index on a large table) must not trip liveness, so
