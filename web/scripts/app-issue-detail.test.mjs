@@ -66,7 +66,7 @@ test("Resolve posts to the issue, flashes the result and reloads the detail", as
   await settleAll();
   assert.ok(callsTo("POST", "/api/v1/issues/issue-1/resolve").length === 1);
   // Dismiss the banner as its own timer would, so every run covers a late read.
-  q("#flash-banner").remove();
+  q("#flash-banner")?.remove();
   assert.match(flash(), /Issue issue-1 marked resolved/);
   assert.ok(tracked.some((t) => t[0] === "issue_resolved"));
 });
