@@ -12,7 +12,7 @@ info:
       State-changing requests (POST, PUT, PATCH, DELETE) must include the `X-BugBarn-CSRF` header
       with the value from the `bugbarn_csrf` cookie.
     - **API key** — Pass a key in the `X-BugBarn-API-Key` header. Keys have scopes:
-      `full` (all access), `read` (GET only, no settings/apikeys), or `ingest` (POST to ingest endpoints only).
+      `full` (all access), `read` (GET only, no settings/apikeys), or `ingest` (POST to ingest endpoints and release markers only).
 
     Ingest endpoints (`/api/v1/events`, `/api/v1/logs`, `/api/v1/analytics/collect`) use
     wildcard CORS and accept ingest-scoped API keys so browser SDKs can POST from any origin.
@@ -3249,7 +3249,7 @@ components:
       name: X-BugBarn-API-Key
       description: |
         API key header. Scopes: `full` (all access), `read` (GET only, excludes
-        settings and apikeys), `ingest` (POST to ingest endpoints only).
+        settings and apikeys), `ingest` (POST to ingest endpoints and release markers only).
 
   parameters:
     issueId:

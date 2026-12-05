@@ -18,14 +18,15 @@ Pass the API key in the `X-BugBarn-Api-Key` request header:
 X-BugBarn-Api-Key: <your-api-key>
 ```
 
-API keys have one of two scopes:
+API keys have one of three scopes:
 
 | Scope | Access |
 |---|---|
-| `ingest` | May only call `POST /api/v1/events` and `POST /api/v1/logs`. |
+| `ingest` | May only call `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases`. |
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session. |
+| `read` | `GET` requests only, without the settings and API key endpoints. |
 
-Keys are created with `bugbarn apikey create` or via `POST /api/v1/apikeys`. The plaintext key is shown only once at creation time.
+Keys are created with `bugbarn apikey create --project <slug> --name <label> --scope full|ingest|read` on the server, or by approving a key request (`bb key-request`, `POST /api/v1/setup/{slug}/key-requests`). No API route creates a key directly. The plaintext key is shown only once.
 
 ### Session Cookie
 
@@ -1035,6 +1036,49 @@ Return an archived project to active. Answers `404` when the project is not arch
 
 ---
 
+### Key Requests
+
+An agent that needs a key for an existing project asks for one, and an admin approves it. The two `setup` routes need no credentials and are rate limited per IP address (`429`).
+
+#### POST /api/v1/setup/{slug}/key-requests
+
+Open a request. The project must exist and be active (`404` otherwise).
+
+**Request:**
+```json
+{"label": "my-org/my-repo production"}
+```
+
+`label` is required, 1 to 100 printable characters, and is shown to the admin. A project holds at most 10 pending requests (`409`).
+
+**Response (`202`):**
+```json
+{"id": "...", "pollSecret": "...", "status": "pending", "expiresAt": "2026-01-02T00:00:00Z"}
+```
+
+#### GET /api/v1/setup/{slug}/key-requests/{id}
+
+Poll a request. Send `pollSecret` in the `X-BugBarn-Poll-Secret` header. A wrong secret, id or slug answers `404`.
+
+The answer is `{"status": "pending"}` or `{"status": "denied"}` while there is no key. The first poll after an approval answers `{"status": "approved", "apiKey": "..."}`; every later poll answers `{"status": "claimed"}`. A request expires 24 hours after it was opened and then answers `410` with `{"status": "expired"}`. The key has the `ingest` scope.
+
+#### GET /api/v1/key-requests
+
+**Auth:** Session cookie, or an API key of `full` or `read` scope.
+
+List the pending requests under `keyRequests` (`id`, `projectId`, `project`, `label`, `status`, `createdAt`, `expiresAt`).
+
+#### POST /api/v1/key-requests/{id}/approve and /deny
+
+**Auth:** Signed-in admin session. An API key of any scope is refused with `403`.
+
+**Response:**
+```json
+{"ok": true}
+```
+
+---
+
 ### API Keys
 
 **Auth:** Session cookie or full-scope API key.
@@ -1058,32 +1102,6 @@ List all API keys. The plaintext key value is never returned; only metadata is s
   ]
 }
 ```
-
----
-
-#### POST /api/v1/apikeys
-
-Create a new API key.
-
-**Request body:**
-```json
-{"name": "my-key", "scope": "ingest", "project": "my-app"}
-```
-
-**Response:**
-```json
-{
-  "apiKey": {
-    "id": 2,
-    "name": "my-key",
-    "scope": "ingest",
-    "projectId": 1,
-    "key": "a3f1..."
-  }
-}
-```
-
-> The `key` field is only present in the creation response. Store it securely — it cannot be retrieved again.
 
 ---
 

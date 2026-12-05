@@ -90,7 +90,7 @@ X-BugBarn-Api-Key: <plaintext-key>
 | Scope | Permitted endpoints |
 |---|---|
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session |
-| `ingest` | `POST /api/v1/events` and `POST /api/v1/logs` only |
+| `ingest` | `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases` only |
 
 An `ingest`-scoped key presented to any other protected endpoint receives `403 Forbidden`.
 
@@ -191,7 +191,7 @@ All other API endpoints use a configurable origin allowlist set via the `BUGBARN
 
 Exposing an API key in browser JavaScript is acceptable for `ingest`-scoped keys because:
 
-1. An `ingest`-scoped key is only accepted at `POST /api/v1/events` and `POST /api/v1/logs`. It cannot read issues, events, settings, or any other data.
+1. An `ingest`-scoped key is only accepted at `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases`. It cannot read issues, events, settings, or any other data.
 2. The worst an attacker who intercepts the key can do is submit fabricated error events, which have no impact on application security or confidentiality.
 3. The key is bound to a specific project, so any noise is isolated to that project.
 

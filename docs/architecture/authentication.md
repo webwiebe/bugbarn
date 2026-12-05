@@ -80,7 +80,7 @@ X-BugBarn-Api-Key: <plaintext-key>
 | Scope | Permitted endpoints |
 |---|---|
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session |
-| `ingest` | `POST /api/v1/events` and `POST /api/v1/logs` only |
+| `ingest` | `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases` only |
 
 An `ingest`-scoped key presented to any other protected endpoint receives `403 Forbidden`.
 
@@ -101,7 +101,7 @@ A static env-var key is always `full`-scoped and is not bound to any project (`p
 
 ### Database Keys
 
-Keys created with `bugbarn apikey create` are stored in the `api_keys` table. They are bound to a specific project and can have either scope. The `bugbarn apikey create` CLI command generates a 32-byte random key, prints the plaintext once, and stores only the SHA-256 hash.
+Keys created with `bugbarn apikey create` are stored in the `api_keys` table. They are bound to a specific project and have one of the scopes `full`, `ingest` or `read`. The `bugbarn apikey create` CLI command generates a 32-byte random key, prints the plaintext once, and stores only the SHA-256 hash.
 
 To check whether a leaked key is live, hash the value (hex SHA-256) elsewhere and run `bugbarn apikey find --sha256-prefix=<first 6 or more hex characters>` in the writer pod. It prints the id, name, project, scope and last use of each match and never the stored hash. Revoke it with `bugbarn apikey revoke --id=<id> --sha256-prefix=<same prefix>` (the key with that id must match the prefix, so a wrong id revokes nothing) or with `DELETE /api/v1/apikeys/{id}`.
 
@@ -183,7 +183,7 @@ All other API endpoints use a configurable origin allowlist set via the `BUGBARN
 
 Exposing an API key in browser JavaScript is acceptable for `ingest`-scoped keys because:
 
-1. An `ingest`-scoped key is only accepted at `POST /api/v1/events` and `POST /api/v1/logs`. It cannot read issues, events, settings, or any other data.
+1. An `ingest`-scoped key is only accepted at `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases`. It cannot read issues, events, settings, or any other data.
 2. The worst an attacker who intercepts the key can do is submit fabricated error events, which have no impact on application security or confidentiality.
 3. The key is bound to a specific project, so any noise is isolated to that project.
 
