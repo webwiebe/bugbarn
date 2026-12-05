@@ -41,6 +41,7 @@ type Config struct {
 	// outgoing alert emails.
 	Environment     string
 	AdminAlertEmail string // BUGBARN_ADMIN_ALERT_EMAIL; per new issue/regression; defaults to BUGBARN_DIGEST_TO
+	MailDailyLimit  int    // BUGBARN_MAIL_DAILY_LIMIT; mails per Amsterdam day across every path
 	// IngestAlertWebhookURL and IngestAlertEmail are the out-of-band channels
 	// for ingest-health alerts. They exist because the normal path (self-report
 	// to our own ingest endpoint) cannot deliver an alert about ingest being
@@ -196,19 +197,25 @@ func Load() Config {
 	cfg.Compact, cfg.BrandTraceSiteKey = parseCompactConfig(), os.Getenv("BUGBARN_BRANDTRACE_SITE_KEY")
 	cfg.SilenceRules, cfg.SilenceProject = os.Getenv("BUGBARN_SILENCE_RULES"), getenv("BUGBARN_SILENCE_PROJECT", "infra")
 
-	// Global admin alert recipient. Every new issue and regression across all
-	// projects is emailed here. Falls back to the weekly-digest recipient so a
-	// single SMTP setup covers both without extra config.
-	cfg.AdminAlertEmail = os.Getenv("BUGBARN_ADMIN_ALERT_EMAIL")
-	if cfg.AdminAlertEmail == "" {
-		cfg.AdminAlertEmail = cfg.Digest.Mail.To
-	}
-
+	loadMail(&cfg)
 	loadIngestHealth(&cfg)
 	loadWebLogins(&cfg)
 
 	validateMode(cfg)
 	return cfg
+}
+
+// loadMail reads the admin recipient and the daily mail budget shared by every
+// mail path. It needs cfg.Digest.
+func loadMail(cfg *Config) {
+	// Global admin alert recipient. Production errors across all projects are
+	// mailed here, other new issues join the daily summary. Falls back to the
+	// weekly-digest recipient so a single SMTP setup covers both.
+	cfg.AdminAlertEmail = os.Getenv("BUGBARN_ADMIN_ALERT_EMAIL")
+	if cfg.AdminAlertEmail == "" {
+		cfg.AdminAlertEmail = cfg.Digest.Mail.To
+	}
+	cfg.MailDailyLimit = envIntPositive("BUGBARN_MAIL_DAILY_LIMIT", 10)
 }
 
 // loadWebLogins reads the admin login and the optional smoke login (both

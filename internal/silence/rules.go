@@ -1,3 +1,9 @@
+// Package silence watches projects that stop reporting.
+//
+// rules.go holds the rules from bugbarn#252: a log rule and an event rule judged
+// separately. In dry run they log what would fire; in file mode they also file
+// an issue. broken.go mails the owner when the log rule fires and the ingest key
+// is silent too.
 package silence
 
 import (
@@ -156,6 +162,9 @@ type Rules struct {
 	log     *slog.Logger
 	filer   Filer
 	shipper Shipper
+
+	notifier Notifier
+	state    State
 }
 
 // WithFiler sets who files and resolves issues in file mode.
@@ -220,9 +229,12 @@ func (r *Rules) checkProject(ctx context.Context, now time.Time, p Project) []Fi
 		f, v := rule(ctx, now, p)
 		switch v {
 		case verdictFires:
-			out = append(out, r.report(ctx, p, f))
+			f = r.report(ctx, p, f)
+			out = append(out, f)
+			r.tellOwner(ctx, now, p, f)
 		case verdictResumed:
 			r.resume(ctx, p, f.Rule)
+			r.forget(ctx, p, f.Rule)
 		case verdictQuiet:
 		}
 	}

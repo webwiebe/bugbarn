@@ -8,6 +8,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/mail"
 )
 
@@ -101,6 +102,8 @@ var htmlTmpl = htmltemplate.Must(htmltemplate.New("html").Parse(`<!DOCTYPE html>
 // EmailNotifier delivers the digest via SMTP.
 type EmailNotifier struct {
 	Cfg mail.Config
+	// Budget caps mails per day; nil sends without a cap.
+	Budget MailBudget
 }
 
 func (n *EmailNotifier) Name() string { return "email" }
@@ -113,7 +116,13 @@ func (n *EmailNotifier) Send(ctx context.Context, report Report) error {
 	if err != nil {
 		return err
 	}
-	return mail.Send(ctx, n.Cfg, n.Cfg.To, subject, plain, html)
+	send := func(ctx context.Context) error {
+		return mail.Send(ctx, n.Cfg, n.Cfg.To, subject, plain, html)
+	}
+	if n.Budget == nil {
+		return send(ctx)
+	}
+	return n.Budget.Send(ctx, domain.MailRecord{Path: domain.MailWeeklyDigest, Title: subject}, send)
 }
 
 // renderMail builds the subject and both bodies for a report.

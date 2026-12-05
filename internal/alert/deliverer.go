@@ -31,6 +31,19 @@ type Deliverer struct {
 	mailQueue    int64
 	emailWaiting atomic.Int64
 	emailDropped atomic.Int64
+
+	// budget caps mails per day; nil sends without a cap.
+	budget MailBudget
+}
+
+// MailBudget caps the mails of a day. *mailbudget.Budget is the production one.
+type MailBudget interface {
+	Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error
+}
+
+// SetMailBudget wires the daily mail budget. Call before use.
+func (d *Deliverer) SetMailBudget(b MailBudget) {
+	d.budget = b
 }
 
 // NewDeliverer creates a new Deliverer with a 5-second HTTP timeout.

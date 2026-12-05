@@ -175,6 +175,17 @@ export async function go(hash) {
 }
 
 export const text = (selector = "body") => win.document.querySelector(selector)?.textContent ?? "";
+
+// A flash banner dismisses itself after a few seconds, and on a loaded host a
+// test can reach its assertion later than that. The harness keeps the last one.
+let lastFlash = "";
+new win.MutationObserver((records) => {
+  for (const node of records.flatMap((r) => [...r.addedNodes])) {
+    if (node.id === "flash-banner") lastFlash = node.textContent;
+  }
+}).observe(win.document.body, { childList: true });
+/** The text of the last flash banner the app showed, dismissed or not. */
+export const flash = () => lastFlash;
 export const q = (selector, root = win.document) => root.querySelector(selector);
 export const qa = (selector, root = win.document) => [...root.querySelectorAll(selector)];
 

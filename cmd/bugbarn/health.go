@@ -35,7 +35,7 @@ func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *sto
 	// channels construct to nil and are skipped.
 	monitor.AddNotifier(
 		ingesthealth.NewWebhookNotifier(cfg.IngestAlertWebhookURL),
-		ingesthealth.NewEmailNotifier(cfg.Digest.Mail, cfg.IngestAlertEmail),
+		ingesthealth.NewEmailNotifier(cfg.Digest.Mail, cfg.IngestAlertEmail).WithBudget(cfg.Digest.MailBudget),
 	)
 	apiServer.SetIngestHealth(monitor.Snapshot)
 	if wg != nil {

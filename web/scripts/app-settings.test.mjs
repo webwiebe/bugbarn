@@ -1,7 +1,7 @@
 // Settings: preferences, source maps, projects, groups, aliases, key requests and the system tab.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boot, defaultRoutes, go, q, click, settleAll, text, win } from "./support/app-harness.mjs";
+import { boot, defaultRoutes, go, q, click, settleAll, text, win, flash } from "./support/app-harness.mjs";
 
 const tracked = [];
 win.funnelbarn = { init() {}, page() {}, track: (n, p) => tracked.push([n, p]) };
@@ -12,7 +12,6 @@ const fetchStub = await boot(routes, "#/settings");
 const tabs = ["#/settings", "#/settings/projects", "#/settings/preferences", "#/settings/keys", "#/settings/system", "#/settings/volume"];
 const callsTo = (method, part) => fetchStub.calls.filter((c) => c.method === method && c.url.includes(part));
 const submit = (form) => form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
-const flash = () => text("body");
 
 /** Opens the settings tab that renders the selector. */
 async function open(selector) {
