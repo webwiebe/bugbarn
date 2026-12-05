@@ -49,7 +49,7 @@ func (s signalSource) ProjectActivity(context.Context, time.Time, time.Duration,
 func TestMonitorStartChecksOnEveryTickUntilCanceled(t *testing.T) {
 	t.Parallel()
 	src := signalSource{calls: make(chan struct{}, 8)}
-	m := New(Config{Interval: 2 * time.Millisecond}, src, &fakeNotifier{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := New(Config{Interval: 2 * time.Millisecond}, src, &fakeNotifier{}, &fakeState{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	m.Start(ctx, &wg)
@@ -65,7 +65,7 @@ func TestMonitorStartChecksOnEveryTickUntilCanceled(t *testing.T) {
 
 func TestMonitorStartDefaultsAZeroIntervalToAnHour(t *testing.T) {
 	t.Parallel()
-	m := New(Config{}, signalSource{calls: make(chan struct{}, 1)}, &fakeNotifier{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := New(Config{}, signalSource{calls: make(chan struct{}, 1)}, &fakeNotifier{}, &fakeState{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	m.Start(ctx, &wg)

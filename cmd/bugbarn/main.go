@@ -160,7 +160,12 @@ func run() error {
 	deliverer := alert.NewDeliverer(cfg.Digest.Mail)
 	deliverer.SetEventVolumeSource(issueVolumeSource{store: store})
 	deliverer.SetEnvironment(cfg.Environment)
+	// One budget for every mail path (internal/mailbudget).
+	mails := newMailBudget(cfg, store, logger)
+	deliverer.SetMailBudget(mails)
+	cfg.Digest.MailBudget = mails
 	evaluator := alert.NewEvaluator(alertRepo, deliverer, cfg.PublicURL, cfg.AdminAlertEmail, logger.With("component", "alert-evaluator"))
+	evaluator.SetMailSummary(mails)
 	bus.Subscribe(evaluator.HandleEvent)
 
 	eventPub := domainevents.NewIssuePublisher(bus)
@@ -203,6 +208,7 @@ func run() error {
 	}()
 
 	digest.StartScheduler(ctx, cfg.Digest, store, logger, &bgWg)
+	startMailSummary(ctx, cfg, mails, &bgWg)
 	analytics.StartWorker(ctx, store, cfg.AnalyticsRetentionDays, logger, &bgWg)
 
 	// Event retention. Writer-only: this is past the cfg.Mode=="reader" early
@@ -217,7 +223,7 @@ func run() error {
 	// quiet all the time and their mail would bury the real signal.
 	if cfg.Environment == "production" && cfg.AdminAlertEmail != "" && deliverer.EmailConfigured() {
 		silence.New(silence.DefaultConfig(), store.Domains().Projects,
-			alert.NewSilenceNotifier(deliverer, cfg.AdminAlertEmail, cfg.PublicURL),
+			alert.NewSilenceNotifier(mails), store.Domains().Projects,
 			logger.With("component", "silence-monitor")).Start(ctx, &bgWg)
 	}
 

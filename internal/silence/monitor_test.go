@@ -43,8 +43,41 @@ func (n *fakeNotifier) NotifySilent(_ context.Context, slug string, _ time.Durat
 	return nil
 }
 
+type fakeState struct {
+	alerted  map[int64]bool
+	readErr  error
+	writeErr error
+}
+
+func (s *fakeState) SilenceAlerted(context.Context) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	for id := range s.alerted {
+		out[id] = true
+	}
+	return out, s.readErr
+}
+
+func (s *fakeState) SetSilenceAlerted(_ context.Context, id int64, alerted bool) error {
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	if s.alerted == nil {
+		s.alerted = map[int64]bool{}
+	}
+	if alerted {
+		s.alerted[id] = true
+	} else {
+		delete(s.alerted, id)
+	}
+	return nil
+}
+
 func newMonitor(src Source, n Notifier) *Monitor {
-	return New(Config{SilentFor: 7 * 24 * time.Hour, Lookback: 30 * 24 * time.Hour, MinEarlier: 3}, src, n,
+	return newMonitorWithState(src, n, &fakeState{})
+}
+
+func newMonitorWithState(src Source, n Notifier, state State) *Monitor {
+	return New(Config{SilentFor: 7 * 24 * time.Hour, Lookback: 30 * 24 * time.Hour, MinEarlier: 3}, src, n, state,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
@@ -115,5 +148,47 @@ func TestCheck_SourceErrorDoesNotAlert(t *testing.T) {
 
 	if len(notif.sent) != 0 {
 		t.Fatalf("expected no alerts on a source error, got %v", notif.sent)
+	}
+}
+
+func TestCheck_ARestartRepeatsNoAlert(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	p := f.project("gone")
+	src := &fakeSource{}
+	src.set(domain.ProjectActivity{ProjectID: p.ID, Slug: "gone", Earlier: 5})
+	notif := &fakeNotifier{}
+	state := f.store.Domains().Projects
+	ctx := context.Background()
+
+	newMonitorWithState(src, notif, state).Check(ctx)
+	newMonitorWithState(src, notif, state).Check(ctx)
+	if len(notif.sent) != 1 {
+		t.Fatalf("a new monitor on the same store alerted again: %v", notif.sent)
+	}
+
+	src.set(domain.ProjectActivity{ProjectID: p.ID, Slug: "gone", Recent: 1, Earlier: 5})
+	newMonitorWithState(src, notif, state).Check(ctx)
+	src.set(domain.ProjectActivity{ProjectID: p.ID, Slug: "gone", Earlier: 5})
+	newMonitorWithState(src, notif, state).Check(ctx)
+	if len(notif.sent) != 2 {
+		t.Fatalf("a second silent episode must alert, got %v", notif.sent)
+	}
+}
+
+func TestCheck_StateErrors(t *testing.T) {
+	t.Parallel()
+	src := &fakeSource{}
+	src.set(domain.ProjectActivity{ProjectID: 3, Slug: "gone", Earlier: 5})
+
+	notif := &fakeNotifier{}
+	newMonitorWithState(src, notif, &fakeState{readErr: errors.New("db locked")}).Check(context.Background())
+	if len(notif.sent) != 0 {
+		t.Fatalf("an unreadable state must not alert, got %v", notif.sent)
+	}
+
+	newMonitorWithState(src, notif, &fakeState{writeErr: errors.New("db full")}).Check(context.Background())
+	if len(notif.sent) != 1 {
+		t.Fatalf("a failed state write still delivers, got %v", notif.sent)
 	}
 }

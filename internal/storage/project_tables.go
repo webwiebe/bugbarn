@@ -66,6 +66,7 @@ var projectTables = []projectTable{
 	{"held_events", mergeMove},
 	{"key_requests", mergeDrop},
 	{"monitors", mergeMoveNew},
+	{"silence_alerts", mergeDrop},
 }
 
 // deleteProjectRows deletes every project-owned row in batches, in registry order.

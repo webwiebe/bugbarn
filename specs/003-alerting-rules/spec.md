@@ -85,6 +85,11 @@ bus.Publish(domainevents.IssueEventRecorded{Issue: issue, ProjectID: projectID})
 - **FR-304**: The alert payload MUST include `event_count` in the `issue` block so the receiver can display the current volume. Issues: none found. Tests: `internal/alert/deliverer_test.go::TestDeliverer_GenericPayload`.
 - **FR-305**: New-issue email MUST be capped per project: after `newIssueMailMax` (5) in a 10 minute window, further new issues send no email of their own (admin mail and project rules with an email address alike) and are reported in one summary mail when the window ends. Webhook-only rules are not capped. Suppressed issues are counted in `bugbarn.alert.new_issue_suppressed`. Issues: [#241](https://github.com/webwiebe/bugbarn/issues/241). Tests: `internal/alert/new_issue_limit_test.go::TestEvaluator_NewIssueFloodMailsFiveThenOneSummary`, `::TestEvaluator_RuleMailsShareTheNewIssueCap`.
 
+- **FR-306**: All mail paths MUST share one budget of `BUGBARN_MAIL_DAILY_LIMIT` (default 10) mails per Europe/Amsterdam day, counted from the database so a restart keeps the count. One slot is kept for the daily summary and one for the ingest-stall alarm, plus one for the weekly digest on its day. A mail over the budget MUST NOT be sent and MUST be listed in the next daily summary. Tests: `internal/mailbudget/budget_test.go`.
+- **FR-307**: The admin mail for an issue MUST go out at once only for a production issue (or one naming no environment) at level error or fatal. Every other admin notice MUST go into the daily summary. Tests: `internal/alert/mail_budget_test.go::TestUrgent`, `::TestEvaluator_OnlyUrgentAdminNoticesAreMailedAtOnce`.
+- **FR-308**: A project that stopped reporting MUST be listed once per silent episode in the daily summary at severity info, with no mail of its own; the episode MUST survive a restart. Tests: `internal/silence/monitor_test.go::TestCheck_ARestartRepeatsNoAlert`, `internal/alert/silence_test.go`.
+- **FR-309**: The daily summary MUST go out in the 08:00 hour Europe/Amsterdam, only when something is waiting, and only from the production instance. Tests: `internal/mailbudget/budget_test.go::TestSummaryListsWhatWasHeldBackOnceInItsHour`; the production restriction is in `cmd/bugbarn/mail.go` and has no test.
+
 ### Non-Functional Requirements
 
 - **NFR-301**: Publishing `IssueEventRecorded` MUST add no observable latency to the worker loop (synchronous publish to in-process bus handlers; handlers spawn their own goroutines for network I/O). [inferred]
@@ -106,6 +111,7 @@ bus.Publish(domainevents.IssueEventRecorded{Issue: issue, ProjectID: projectID})
 | Status Draft | Header | `event_count_exceeds` is evaluated in `internal/alert/evaluator.go` and offered in the web alert form (`web/src/components/alerts.ts`) |
 | Conditions are `new_issue`, `regression`, `event_count_exceeds` | Background | `internal/alert/types.go` also lists `message_contains` |
 | `IssueEventRecorded` is published synchronously | NFR-301 | `internal/domainevents/events.go` defines the event; handler goroutine behaviour not established |
+| A rule mail folded by the budget (FR-306) is the same as a sent one | none | It records the firing, so the rule's cooldown applies; the summary is its only delivery. Webhooks are not budgeted |
 | SC-303 shows the count in the Slack fields block | Success Criteria | `TestDeliverer_SlackPayload` covers the Slack shape; a test of the count field specifically does not exist |
 
 ## Proof contract

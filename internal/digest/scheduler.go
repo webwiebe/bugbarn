@@ -14,7 +14,7 @@ func BuildNotifiers(cfg Config) []Notifier {
 		notifiers = append(notifiers, &WebhookNotifier{URL: cfg.WebhookURL})
 	}
 	if cfg.Mail.Active() {
-		notifiers = append(notifiers, &EmailNotifier{Cfg: cfg.Mail})
+		notifiers = append(notifiers, &EmailNotifier{Cfg: cfg.Mail, Budget: cfg.MailBudget})
 	}
 	return notifiers
 }

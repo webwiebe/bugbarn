@@ -58,10 +58,14 @@ BUGBARN_SPOOL_DIR=/var/lib/bugbarn/spool
 # Webhook URL to POST digest JSON to (optional)
 #BUGBARN_DIGEST_WEBHOOK_URL=
 
-# Global admin alert recipient: emailed on EVERY new issue and regression,
-# across all projects (no per-project alert rule needed). Requires SMTP below
-# plus BUGBARN_DIGEST_ENABLED=true. Defaults to BUGBARN_DIGEST_TO when unset.
+# Global admin alert recipient, across all projects (no per-project alert rule
+# needed). Production errors are mailed at once; other new issues and
+# regressions are listed in the daily summary. Requires SMTP below plus
+# BUGBARN_DIGEST_ENABLED=true. Defaults to BUGBARN_DIGEST_TO when unset.
 #BUGBARN_ADMIN_ALERT_EMAIL=you@example.com
+
+# Most mails sent per Europe/Amsterdam day, across every path. Default 10.
+#BUGBARN_MAIL_DAILY_LIMIT=10
 
 # --- Ingest-health alerting (out-of-band) ---
 #

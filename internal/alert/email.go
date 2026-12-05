@@ -46,12 +46,41 @@ func (d *Deliverer) fireEmail(ctx context.Context, rule Rule, issue domain.Issue
 	}
 
 	subject := alertSubject(d.env, rule, issue)
-	release, err := d.acquireMailSlot(ctx)
-	if err != nil {
-		return err
+	send := func(ctx context.Context) error {
+		release, err := d.acquireMailSlot(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return d.sendEmail(ctx, d.mailCfg, rule.EmailTo, subject, plain.String(), htmlBuf.String())
 	}
-	defer release()
-	return d.sendEmail(ctx, d.mailCfg, rule.EmailTo, subject, plain.String(), htmlBuf.String())
+	if d.budget == nil {
+		return send(ctx)
+	}
+	path := domain.MailRule
+	if rule.isAdmin() {
+		path = domain.MailAdminIssue
+	}
+	return d.budget.Send(ctx, mailRecord(path, rule.Condition, issue, publicURL), send)
+}
+
+// mailRecord describes a mail about issue for the budget and the daily summary.
+func mailRecord(path domain.MailPath, condition string, issue domain.Issue, publicURL string) domain.MailRecord {
+	rec := domain.MailRecord{
+		Path:     path,
+		Severity: severityFromIssue(issue),
+		Project:  issue.ProjectSlug,
+		Title:    conditionLabel(condition) + ": " + issue.Title,
+		URL:      issueURL(publicURL, issue.ID),
+	}
+	if env := environmentOf(issue); env != "" {
+		rec.Title += " (" + env + ")"
+	}
+	return rec
+}
+
+func environmentOf(issue domain.Issue) string {
+	return firstAttr(issue.RepresentativeEvent, "environment", "deployment.environment", "env")
 }
 
 type alertMailData struct {

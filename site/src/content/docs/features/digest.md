@@ -4,6 +4,10 @@ The weekly digest is a scheduled summary of error activity across all projects d
 
 ---
 
+## Daily summary and mail budget
+
+BugBarn sends at most `BUGBARN_MAIL_DAILY_LIMIT` mails (default 10) per Amsterdam day, the weekly digest included. A separate daily summary lists what was held back. See [Configuration](../deployment/configuration.md#mail-budget).
+
 ## What the Digest Contains
 
 The digest covers a **7-day rolling window** ending at the moment the digest fires.

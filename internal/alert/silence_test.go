@@ -9,35 +9,36 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
-type captureNotifier struct {
-	rule  Rule
-	issue domain.Issue
+type captureBudget struct {
+	sent, queued []domain.MailRecord
+	sendErr      error
 }
 
-func (c *captureNotifier) EmailConfigured() bool { return true }
-
-func (c *captureNotifier) Fire(_ context.Context, r Rule, i domain.Issue, _ string) error {
-	c.rule, c.issue = r, i
-	return nil
+func (c *captureBudget) Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error {
+	if c.sendErr != nil {
+		return c.sendErr
+	}
+	c.sent = append(c.sent, rec)
+	return send(ctx)
 }
 
-func TestSilenceNotifier_MailsTheAdminAboutTheProject(t *testing.T) {
+func (c *captureBudget) Queue(_ context.Context, rec domain.MailRecord) {
+	c.queued = append(c.queued, rec)
+}
+
+func TestSilenceNotifier_QueuesAnInfoLineAndSendsNothing(t *testing.T) {
 	t.Parallel()
 
-	cap := &captureNotifier{}
-	n := &SilenceNotifier{deliverer: cap, adminTo: "admin@example.com", publicURL: "http://x"}
-
-	if err := n.NotifySilent(context.Background(), "demo", 7*24*time.Hour); err != nil {
+	budget := &captureBudget{}
+	if err := NewSilenceNotifier(budget).NotifySilent(context.Background(), "demo", 7*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	if cap.rule.EmailTo != "admin@example.com" || cap.rule.Condition != "silence" || !cap.rule.isAdmin() {
-		t.Errorf("unexpected rule %+v", cap.rule)
+	if len(budget.sent) != 0 || len(budget.queued) != 1 {
+		t.Fatalf("sent %v, queued %v", budget.sent, budget.queued)
 	}
-	if cap.issue.ProjectSlug != "demo" || !strings.Contains(cap.issue.Title, "7 days") {
-		t.Errorf("unexpected issue %+v", cap.issue)
-	}
-	if got := conditionLabel("silence"); got != "Project silent" {
-		t.Errorf("label = %q", got)
+	got := budget.queued[0]
+	if got.Path != domain.MailSilence || got.Severity != "info" || got.Project != "demo" || !strings.Contains(got.Title, "7 days") {
+		t.Errorf("unexpected record %+v", got)
 	}
 }
