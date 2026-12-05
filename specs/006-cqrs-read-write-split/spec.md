@@ -147,6 +147,10 @@ func (f *Proxy) Forward(w http.ResponseWriter, r *http.Request) {
 
 Ingest events are idempotent via `ingestId` so retries are safe. For mutations (resolve/mute), the UI can retry or show an error banner.
 
+### Check-ins during a writer restart
+
+The single writer is replaced on every deploy, and for that time it refuses connections. A monitor check-in is safe to apply late and twice, so a reader that cannot dial the writer keeps dialing once a second for up to 60 seconds and then answers as it did before. Only a failed dial is repeated, because the request never left the reader. At most 256 requests of at most 64 KiB each wait at once; others are answered at once. A caller may have hung up by then, and the check-in still lands. A reader that is itself replaced during that time waits for its held check-ins, up to 55 seconds after SIGTERM, before it exits. A request still running when its HTTP server gives up after 10 seconds, such as a live stream or a held check-in, is logged as a warning and is not a failed shutdown. Issues: [#294](https://github.com/webwiebe/bugbarn/issues/294). Tests: `internal/writeforward/forwarder_hold_test.go`, `cmd/bugbarn/reader_shutdown_test.go`.
+
 ## Reader SQLite Lifecycle
 
 ### Startup

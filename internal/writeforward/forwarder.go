@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,12 +26,22 @@ import (
 type Proxy struct {
 	writerURL string
 	client    *http.Client
+	// hold, redial and held govern detached forwards while the writer is
+	// unreachable (forwarder_hold.go).
+	hold   time.Duration
+	redial time.Duration
+	held   chan struct{}
+	// detached counts the detached forwards still running, for WaitDetached.
+	detached atomic.Int64
 }
 
 // NewProxy creates a forwarder that proxies requests to the given writer URL.
 func NewProxy(writerURL string) *Proxy {
 	return &Proxy{
 		writerURL: writerURL,
+		hold:      writerRestartHold,
+		redial:    redialInterval,
+		held:      make(chan struct{}, maxHeldRequests),
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 			// The default transport keeps 2 idle connections per host, so a burst
@@ -71,21 +82,26 @@ func replayableBody(body io.ReadCloser) io.Reader {
 // Forward proxies the incoming request to the upstream writer and streams
 // the response back to the client. On connection failure it returns 502.
 func (f *Proxy) Forward(w http.ResponseWriter, r *http.Request) {
-	f.forward(w, r, r.Context())
+	f.forward(w, r, r.Context(), 0)
 }
 
 // ForwardDetached proxies a request whose write is worth finishing after the
 // client hangs up. The upstream call ignores the client's cancellation and runs
 // under its own deadline, so a stalled writer holds this handler for at most
-// timeout and starts no goroutine of its own. Use it only for writes that are
-// safe to apply late and twice, such as a monitor check-in.
+// timeout and starts no goroutine of its own. A writer that refuses connections
+// is dialed again for up to writerRestartHold first, so a write sent during a
+// writer restart lands. Use it only for writes that are safe to apply late and
+// twice, such as a monitor check-in.
 func (f *Proxy) ForwardDetached(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
-	defer cancel()
-	f.forward(w, r, ctx)
+	f.detached.Add(1)
+	defer f.detached.Add(-1)
+	f.forward(w, r, context.WithoutCancel(r.Context()), timeout)
 }
 
-func (f *Proxy) forward(w http.ResponseWriter, r *http.Request, parent context.Context) {
+// forward proxies r under parent. A perAttempt above zero marks a detached
+// forward: it has that deadline per attempt and is held while the writer cannot
+// be dialed.
+func (f *Proxy) forward(w http.ResponseWriter, r *http.Request, parent context.Context, perAttempt time.Duration) {
 	upstreamURL := f.writerURL + r.URL.RequestURI()
 
 	ctx, span := tracing.Tracer().Start(parent, "forwarder.Forward",
@@ -125,7 +141,8 @@ func (f *Proxy) forward(w http.ResponseWriter, r *http.Request, parent context.C
 		upstreamReq.Host = parsed.Host
 	}
 
-	resp, err := f.client.Do(upstreamReq)
+	resp, cancel, err := f.send(upstreamReq, perAttempt)
+	defer cancel()
 	if err != nil {
 		class, neverSent := classifyForwardError(err)
 		span.RecordError(err)
