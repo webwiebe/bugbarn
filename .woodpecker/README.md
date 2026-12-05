@@ -6,14 +6,14 @@ escapes GitHub's per-job runner metering entirely.
 
 ## What runs where
 
-All pipelines are pinned to the **local build agent** (`labels: type: build`, a `woodpecker-agent` with the
+Except `build-images` and `version-and-tag` (ssd2 agents, `type: ssd2`), the pipelines are pinned to the **local build agent** (`labels: type: build`, a `woodpecker-agent` with the
 Woodpecker *local* backend; at the moment that is a MacBook, not the Mac Mini). It gives the pipelines host `docker`/`buildx`, the persistent `bugbarn-ci` builder, native
 node/python/php and the SSH deploy keys (`root@k3s1`, `deployer@layer7`) from the host.
 
 | Pipeline | Trigger | Replaces |
 |---|---|---|
 | `ci.yaml` | push main, PR, manual | `ci.yml` (spec/go/node/python/php/quality) |
-| `build-images.yaml` | push main, manual | `build-and-test.yml` (image build; `type: build` while k3s-infra#241 is open) |
+| `build-images.yaml` | push main, manual | `build-and-test.yml` (image build; `type: ssd2`) |
 | `build-and-test.yaml` | push main, manual | `build-and-test.yml` (deploy testing; waits for `build-images`) |
 | `version-and-tag.yaml` | push main, manual | `binary-release.yml` (version bump and tag; `type: ssd2`) |
 | `release.yaml` | tag `v*` | `release.yml` (retag + deploy staging) |
