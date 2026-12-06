@@ -61,6 +61,13 @@ blocked TRUNCATE ticks with a WAL over 64 MiB, one TRUNCATE waits 15s (the backs
 every tick logs `wal checkpoint` with its result. Do not add a second
 checkpointer, and keep WAL mode: the readers depend on it.
 
+The write pool opens on `sqlitedb.WriteDriverName` (`internal/sqlitedb/hold_driver.go`), which
+records how long each borrower keeps the single write connection in the histogram
+`bugbarn.db.write.hold` (ms), labelled `first_stmt` with the verb and table of its first
+statement ("update monitors"). A borrow is recorded when the next one takes the connection
+over, and it ends at the last statement or the commit. The pool wait counters say that
+writes queue; this says behind whom (#300).
+
 Reader pods mount the volume read-only, so a reader holds the `-shm` file read-only. When
 the wal-index header there needs recovery, only the writer can rebuild it, and until its
 next write every read on the reader fails with `SQLITE_READONLY_RECOVERY` (264).

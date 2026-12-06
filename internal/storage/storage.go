@@ -156,7 +156,7 @@ func open(path string, autoMigrate bool) (*Store, error) {
 		return nil, wrapErr(err, "open")
 	}
 
-	db, err := sql.Open(sqlitedb.DriverName(), sqliteDSN(absPath))
+	db, err := sql.Open(sqlitedb.WriteDriverName(), sqliteDSN(absPath))
 	if err != nil {
 		return nil, wrapErr(err, "open")
 	}
