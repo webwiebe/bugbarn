@@ -113,6 +113,7 @@ bus.Publish(domainevents.IssueEventRecorded{Issue: issue, ProjectID: projectID})
 | `IssueEventRecorded` is published synchronously | NFR-301 | `internal/domainevents/events.go` defines the event; handler goroutine behaviour not established |
 | A rule mail dropped by the budget (FR-306) is the same as a sent one | none | It records the firing, so the rule's cooldown applies. Webhooks are not budgeted |
 | A sender whose requests are refused (401 or 403) is not mailed | none | FR-308 sees only log-shipping projects; refused requests are logged by readers and raise nothing |
+| Issues filed by `BUGBARN_SILENCE_RULES=file` (FR-309) exist in production | none | Staging and production writer manifests set `file` since #252. Testing keeps the `dry-run` default. Dry run in production, 11-14 to 12-06: 479 sweeps over 40 projects, one project would have fired (events rule, then it reported again) |
 | SC-303 shows the count in the Slack fields block | Success Criteria | `TestDeliverer_SlackPayload` covers the Slack shape; a test of the count field specifically does not exist |
 
 ## Proof contract

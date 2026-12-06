@@ -50,6 +50,11 @@ spec:
               value: production
             - name: BUGBARN_ENVIRONMENT
               value: production
+            # Silence rules file one warning issue per silent project in the infra
+            # project (#252). Three weeks of dry run in production fired once, on a
+            # real silence.
+            - name: BUGBARN_SILENCE_RULES
+              value: file
             - name: BUGBARN_SELF_ENDPOINT
               value: https://bugbarn.wiebe.xyz
             - name: BUGBARN_SELF_API_KEY
