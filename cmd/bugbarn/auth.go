@@ -7,11 +7,28 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"log/slog"
+	"sync"
 
 	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/config"
+	"github.com/wiebe-xyz/bugbarn/internal/keytouch"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
 )
+
+// batchedKeyTouch gives the process that owns the write connection the same
+// coalescing the readers use: a request records the key use in memory and one
+// transaction per keytouch.FlushInterval writes it. One UPDATE per request kept
+// the single write connection busy about 3 times a second in production
+// (webwiebe/bugbarn#300). The final flush runs when ctx ends; wg tracks it.
+func batchedKeyTouch(ctx context.Context, store *storage.Store, wg *sync.WaitGroup, logger *slog.Logger) auth.DBKeyTouch {
+	b := keytouch.NewBatcher(store.TouchAPIKeysAt, logger)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		b.Run(ctx)
+	}()
+	return b.Touch
+}
 
 func buildOIDCClient(cfg config.Config, logger *slog.Logger) *auth.OIDCClient {
 	oc := auth.OIDCConfig{

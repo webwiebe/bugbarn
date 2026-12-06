@@ -267,7 +267,7 @@ func run() error {
 		}()
 	}
 
-	apiAuthorizer, err := newAPIAuthorizer(cfg, store, store.TouchAPIKey)
+	apiAuthorizer, err := newAPIAuthorizer(cfg, store, batchedKeyTouch(ctx, store, &bgWg, logger))
 	if err != nil {
 		return err
 	}

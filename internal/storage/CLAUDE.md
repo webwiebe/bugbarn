@@ -65,8 +65,11 @@ The write pool opens on `sqlitedb.WriteDriverName` (`internal/sqlitedb/hold_driv
 records how long each borrower keeps the single write connection in the histogram
 `bugbarn.db.write.hold` (ms), labeled `first_stmt` with the verb and table of its first
 statement ("update monitors"). A borrow is recorded when the next one takes the connection
-over, and it ends at the last statement or the commit. The pool wait counters say that
-writes queue; this says behind whom (#300).
+over, and it ends at the last statement, the last row read or the commit. The pool wait
+counters say that writes queue; this says behind whom (#300). The writer records API key
+uses in memory and writes them in one transaction every 30 s (`batchedKeyTouch` in
+`cmd/bugbarn/auth.go`), as the readers do; one UPDATE per request had made it the most
+frequent borrower.
 
 Reader pods mount the volume read-only, so a reader holds the `-shm` file read-only. When
 the wal-index header there needs recovery, only the writer can rebuild it, and until its

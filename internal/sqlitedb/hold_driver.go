@@ -104,7 +104,7 @@ func (c *holdTimedConn) QueryContext(ctx context.Context, query string, args []d
 	}
 	c.touch(query)
 	defer c.done()
-	return q.QueryContext(ctx, query, args)
+	return c.timedRows(q.QueryContext(ctx, query, args))
 }
 
 func (c *holdTimedConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -154,7 +154,32 @@ func (s *holdTimedStmt) QueryContext(ctx context.Context, args []driver.NamedVal
 		return nil, driver.ErrSkip
 	}
 	defer s.conn.done()
-	return q.QueryContext(ctx, args)
+	return s.conn.timedRows(q.QueryContext(ctx, args))
+}
+
+// timedRows wraps a result set so reading it counts as work of the borrow: the
+// connection stays taken until the caller closes the rows.
+func (c *holdTimedConn) timedRows(r driver.Rows, err error) (driver.Rows, error) {
+	if err != nil || r == nil {
+		return r, err
+	}
+	return &holdTimedRows{Rows: r, conn: c}, nil
+}
+
+// holdTimedRows stamps the borrow's last activity on every step and on close.
+type holdTimedRows struct {
+	driver.Rows
+	conn *holdTimedConn
+}
+
+func (r *holdTimedRows) Next(dest []driver.Value) error {
+	defer r.conn.done()
+	return r.Rows.Next(dest)
+}
+
+func (r *holdTimedRows) Close() error {
+	defer r.conn.done()
+	return r.Rows.Close()
 }
 
 func (c *holdTimedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
