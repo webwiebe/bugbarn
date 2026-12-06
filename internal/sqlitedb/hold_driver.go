@@ -215,13 +215,6 @@ func (c *holdTimedConn) ResetSession(ctx context.Context) error {
 	return nil
 }
 
-func (c *holdTimedConn) IsValid() bool {
-	if v, ok := c.Conn.(driver.Validator); ok {
-		return v.IsValid()
-	}
-	return true
-}
-
 // holdLabel names a statement by its verb and table ("insert events", "update
 // monitors"), so the histogram has one series per kind of write and not per
 // statement text. An empty or unknown statement is labeled by its verb.

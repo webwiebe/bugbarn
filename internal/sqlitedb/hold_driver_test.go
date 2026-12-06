@@ -74,7 +74,24 @@ func TestWriteDriverRecordsEachBorrow(t *testing.T) {
 	if _, err := st.ExecContext(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
+	rows, err := st.QueryContext(ctx, 3)
+	if err == nil {
+		_ = rows.Close()
+	}
 	_ = st.Close()
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rb, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rb.ExecContext(ctx, `DELETE FROM t`); err != nil {
+		t.Fatal(err)
+	}
+	if err := rb.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("count = %d, err = %v", n, err)
