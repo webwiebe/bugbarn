@@ -56,7 +56,10 @@ func recomputeFingerprint(r fingerprintIssueRow) (fingerprintUpdate, bool) {
 }
 
 func (s *core) migrateFingerprints(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `
+	// The scan reads every issue with its representative event, 3.8 s in
+	// production. It runs on the read pool so the single write connection stays
+	// free for the check-ins that arrive while the writer starts (#300).
+	rows, err := s.roDB.QueryContext(ctx, `
 		SELECT id, project_id, fingerprint, fingerprint_material, representative_event_json
 		FROM issues
 		WHERE fingerprint_material != ''`)

@@ -253,3 +253,29 @@ func TestMigrateFingerprintsLeavesCollidingIssueAloneByDefault(t *testing.T) {
 		t.Fatalf("the colliding issue must keep its old fingerprint, found %d (err %v)", stale, err)
 	}
 }
+
+// The scan for stale fingerprints reads on the read pool: it finishes while a
+// transaction holds the only write connection.
+func TestMigrateFingerprintsScanLeavesWriteConnectionAlone(t *testing.T) {
+	t.Parallel()
+	store := openForMigration(t)
+	evt := migrationEvent(time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC))
+	if _, _, _, _, err := store.PersistProcessedEvent(context.Background(), event.ProcessedEvent{
+		Event: evt, Fingerprint: fingerprint.Fingerprint(evt),
+		FingerprintMaterial: fingerprint.SnapshotFor(evt).Material, FingerprintExplanation: fingerprint.SnapshotFor(evt).Explanation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := store.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := store.migrateFingerprints(ctx); err != nil {
+		t.Fatalf("scan while the write connection is held: %v", err)
+	}
+}
