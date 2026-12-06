@@ -32,7 +32,7 @@ func TestHoldLabel(t *testing.T) {
 }
 
 // TestWriteDriverRecordsEachBorrow checks that one borrow of the single
-// connection gives one record, labelled by its first statement and as long as
+// connection gives one record, labeled by its first statement and as long as
 // the borrower kept the connection.
 func TestWriteDriverRecordsEachBorrow(t *testing.T) {
 	var mu sync.Mutex

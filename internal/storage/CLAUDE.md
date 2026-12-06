@@ -63,7 +63,7 @@ checkpointer, and keep WAL mode: the readers depend on it.
 
 The write pool opens on `sqlitedb.WriteDriverName` (`internal/sqlitedb/hold_driver.go`), which
 records how long each borrower keeps the single write connection in the histogram
-`bugbarn.db.write.hold` (ms), labelled `first_stmt` with the verb and table of its first
+`bugbarn.db.write.hold` (ms), labeled `first_stmt` with the verb and table of its first
 statement ("update monitors"). A borrow is recorded when the next one takes the connection
 over, and it ends at the last statement or the commit. The pool wait counters say that
 writes queue; this says behind whom (#300).

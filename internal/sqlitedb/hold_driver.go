@@ -35,7 +35,7 @@ var (
 
 // WriteDriverName registers (once) the driver for the main database's single
 // write connection. It is DriverName plus a histogram, bugbarn.db.write.hold, of
-// how long each borrower kept the connection, labelled by the verb and table of
+// how long each borrower kept the connection, labeled by the verb and table of
 // its first statement. The pool waits (db.sql.connection.wait) say writes queue;
 // this says who they queue behind (#300).
 func WriteDriverName() string {
@@ -224,7 +224,7 @@ func (c *holdTimedConn) IsValid() bool {
 
 // holdLabel names a statement by its verb and table ("insert events", "update
 // monitors"), so the histogram has one series per kind of write and not per
-// statement text. An empty or unrecognised statement is labelled by its verb.
+// statement text. An empty or unknown statement is labeled by its verb.
 func holdLabel(query string) string {
 	words := strings.Fields(strings.ToLower(query))
 	if len(words) == 0 {
