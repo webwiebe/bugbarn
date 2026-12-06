@@ -23,8 +23,10 @@ const (
 	evictStopPct  = 85
 
 	// evictBatch rows per DELETE keeps each statement short on the single
-	// write connection that ingest shares.
-	evictBatch = 5000
+	// write connection that ingest shares. At 5000 rows a batch took about 4 s
+	// in production (25000 rows in a 20 s pass), and 14 of 879 security items
+	// waited over 1 s behind it (#299). 1000 rows cap that wait near 1 s.
+	evictBatch = 1000
 	// evictPause yields the write connection between batches.
 	evictPause = 50 * time.Millisecond
 	// vacuumStep pages per incremental_vacuum call, paced like the deletes.
