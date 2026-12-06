@@ -42,11 +42,6 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
 - **CPU limits** in production are 2 for the writer and 1 per reader (staging and testing
   keep 500m and 250m). The lower limits throttled both on normal traffic (#300). The
   scheduler sees the rewritten 10m request, so a higher limit reserves nothing.
-- **WAL checkpoint cadence** in production is every 300 s with TRUNCATE on every second tick
-  (`BUGBARN_WAL_CHECKPOINT_INTERVAL_SECONDS`, `BUGBARN_WAL_TRUNCATE_EVERY` on the writer).
-  Each checkpoint holds the single write connection for 0.6 s at p50 and 2.8 s at p95 and
-  every write queues behind it (#300). The defaults (60 s, every 10th) stay in staging and
-  testing. A 5 minute WAL is about 8 MB, far below the 256 MB warn threshold.
 - **Redis** (`redis-queue-deployment.yaml`): the write queue between readers and the
   writer. `noeviction` on purpose: a full Redis rejects publishes and the reader spools
   keep the events.

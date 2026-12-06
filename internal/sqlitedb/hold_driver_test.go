@@ -108,3 +108,53 @@ func TestWriteDriverRecordsEachBorrow(t *testing.T) {
 		t.Errorf("hold of the transaction = %v, want at least 40ms", d)
 	}
 }
+
+// Reading a result set keeps the connection taken, so the time between the query
+// and the close of its rows counts as hold.
+func TestWriteDriverCountsRowIteration(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string][]time.Duration{}
+	prev := recordHold
+	recordHold = func(label string, d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		got[label] = append(got[label], d)
+	}
+	t.Cleanup(func() { recordHold = prev })
+
+	db, err := sql.Open(WriteDriverName(), "file:"+filepath.Join(t.TempDir(), "r.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `CREATE TABLE t (a INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO t (a) VALUES (1), (2)`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT a FROM t`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		time.Sleep(30 * time.Millisecond)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM t`); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got["select t"]) != 1 {
+		t.Fatalf("records by label = %v", got)
+	}
+	if d := got["select t"][0]; d < 50*time.Millisecond {
+		t.Errorf("hold of the read = %v, want at least 50ms", d)
+	}
+}
