@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,14 @@ var (
 	holdDriver       = BaseDriverName
 
 	holdHistogram metric.Float64Histogram
+	// slowHoldThreshold is the hold from which a borrow is logged with the text of
+	// its first statement, so a long hold can be traced to a query.
+	slowHoldThreshold = 250 * time.Millisecond
+	// reportSlowHold logs one slow borrow at Warn (selflog sends only ERROR).
+	reportSlowHold = func(label string, stmts []string, d time.Duration) {
+		slog.Warn("slow write connection hold", "first_stmt", label, "hold_ms", d.Milliseconds(),
+			"statements", len(stmts), "first", stmts[0], "last", stmts[len(stmts)-1])
+	}
 	// recordHold reports one borrow of the write connection. Tests replace it.
 	recordHold = func(label string, d time.Duration) {
 		if holdHistogram != nil {
@@ -76,6 +85,7 @@ type holdTimedConn struct {
 	since time.Time
 	last  time.Time
 	label string
+	stmts []string
 }
 
 // touch starts the borrow if none is open and labels it with the first statement.
@@ -88,6 +98,22 @@ func (c *holdTimedConn) touch(query string) {
 	if c.label == "" {
 		c.label = holdLabel(query)
 	}
+	if query != "" && len(c.stmts) < maxHoldStatements {
+		c.stmts = append(c.stmts, statementText(query))
+	}
+}
+
+// maxHoldStatements bounds the statements one borrow remembers for the slow-hold log.
+const maxHoldStatements = 64
+
+// statementText is the first statement of a borrow for the slow-hold log: one
+// line, at most 240 bytes. Statements carry placeholders, not values.
+func statementText(query string) string {
+	q := strings.Join(strings.Fields(query), " ")
+	if len(q) > 240 {
+		q = q[:240]
+	}
+	return q
 }
 
 // done marks the end of the latest piece of work of the borrow.
@@ -225,14 +251,17 @@ func (c *holdTimedConn) Ping(ctx context.Context) error {
 // borrower: the previous borrow is over and is recorded, the new one starts.
 func (c *holdTimedConn) ResetSession(ctx context.Context) error {
 	c.mu.Lock()
-	since, last, label := c.since, c.last, c.label
-	c.since, c.last, c.label = time.Now(), time.Time{}, ""
+	since, last, label, stmts := c.since, c.last, c.label, c.stmts
+	c.since, c.last, c.label, c.stmts = time.Now(), time.Time{}, "", nil
 	c.mu.Unlock()
 	if !since.IsZero() && last.After(since) {
 		if label == "" {
 			label = "none"
 		}
 		recordHold(label, last.Sub(since))
+		if d := last.Sub(since); d >= slowHoldThreshold && len(stmts) > 0 {
+			reportSlowHold(label, stmts, d)
+		}
 	}
 	if r, ok := c.Conn.(driver.SessionResetter); ok {
 		return r.ResetSession(ctx)

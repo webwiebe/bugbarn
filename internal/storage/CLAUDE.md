@@ -66,7 +66,10 @@ records how long each borrower keeps the single write connection in the histogra
 `bugbarn.db.write.hold` (ms), labeled `first_stmt` with the verb and table of its first
 statement ("update monitors"). A borrow is recorded when the next one takes the connection
 over, and it ends at the last statement, the last row read or the commit. The pool wait
-counters say that writes queue; this says behind whom (#300). The writer records API key
+counters say that writes queue; this says behind whom (#300). A borrow of 250 ms or more
+is also logged at Warn (`slow write connection hold`) with its statement count and its first
+and last statement text. A borrow is labeled by its first statement, so "select issues" is
+the event-persist transaction (`upsertIssue`), not a read. The writer records API key
 uses in memory and writes them in one transaction every 30 s (`batchedKeyTouch` in
 `cmd/bugbarn/auth.go`), as the readers do; one UPDATE per request had made it the most
 frequent borrower.

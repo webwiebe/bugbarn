@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -156,5 +157,59 @@ func TestWriteDriverCountsRowIteration(t *testing.T) {
 	}
 	if d := got["select t"][0]; d < 50*time.Millisecond {
 		t.Errorf("hold of the read = %v, want at least 50ms", d)
+	}
+}
+
+// A borrow past the threshold is reported with the text of its first statement.
+func TestWriteDriverReportsSlowHold(t *testing.T) {
+	var mu sync.Mutex
+	var stmts []string
+	prevR, prevT := reportSlowHold, slowHoldThreshold
+	reportSlowHold = func(_ string, got []string, _ time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		stmts = append(stmts, got...)
+	}
+	slowHoldThreshold = 20 * time.Millisecond
+	t.Cleanup(func() { reportSlowHold, slowHoldThreshold = prevR, prevT })
+
+	db, err := sql.Open(WriteDriverName(), "file:"+filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE   t\n(a INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO t (a) VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TABLE t`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stmts) != 2 || stmts[0] != "CREATE TABLE t (a INTEGER)" || stmts[1] != "INSERT INTO t (a) VALUES (1)" {
+		t.Fatalf("slow holds reported = %q", stmts)
+	}
+}
+
+func TestStatementTextTruncates(t *testing.T) {
+	if got := statementText(strings.Repeat("a ", 300)); len(got) != 240 {
+		t.Fatalf("len = %d", len(got))
 	}
 }
