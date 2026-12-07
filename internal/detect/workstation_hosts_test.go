@@ -42,6 +42,8 @@ func TestHostSilentSkipsWorkstations(t *testing.T) {
 	}
 	e.ObserveMetrics(ctx, nil, infos)
 	now = t0.Add(6 * time.Minute)
+	// One server keeps reporting, so the others are silent and ingest is fine.
+	e.ObserveMetrics(ctx, nil, []hostmetrics.HostInfo{{Host: "k3s2", LastSeen: now}})
 	e.CheckHeartbeats(ctx)
 	if got := drain(e); len(got) != 1 || got[0].GroupKey() != "host=k3s1" {
 		t.Fatalf("detections = %+v, want one for k3s1 only", got)
