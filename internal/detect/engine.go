@@ -77,6 +77,7 @@ type Engine struct {
 	log     *slog.Logger
 	now     func() time.Time
 	started time.Time
+	stalled bool
 	dropped int
 }
 
@@ -133,6 +134,11 @@ func (e *Engine) Rules() []Rule {
 // restart files a new event for a retired hostname (a Mac that reports as
 // mini.local one day and mini.localdomain the next) on each deploy.
 const seedAlreadySilent = 3 * time.Hour
+
+// minHostsForStall is how many known hosts it takes to read "nothing has
+// reported" as the receiving side being behind. With fewer, hosts that die
+// together cannot be told apart from a stalled writer.
+const minHostsForStall = 3
 
 // SeedHosts tells the heartbeat about hosts known from before a restart, so a
 // host that died while the writer was down still gets reported. A host that
@@ -327,10 +333,13 @@ func (e *Engine) CheckHeartbeats(ctx context.Context) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.now().UTC()
+	if e.holdForStall(ctx, now) {
+		return
+	}
 	for host, st := range e.hosts {
 		silence := now.Sub(st.lastSeen)
-		// Silence counts from engine start at the earliest: after a writer
-		// restart the consumer is still draining what the agents sent while
+		// Silence counts from engine start, or the end of a receiving stall, at
+		// the earliest: after a writer restart the consumer is still draining what the agents sent while
 		// it was down, and every host would look silent until it catches up.
 		if alive := now.Sub(e.started); silence > alive && silence <= forgetHostAfter {
 			silence = alive
@@ -352,6 +361,49 @@ func (e *Engine) CheckHeartbeats(ctx context.Context) {
 			})
 		}
 	}
+}
+
+// holdForStall reports whether heartbeat alerts must wait because nothing is
+// arriving, and restarts the silence clock once it is over.
+func (e *Engine) holdForStall(ctx context.Context, now time.Time) bool {
+	if e.receivingStalled(now) {
+		if !e.stalled {
+			e.stalled = true
+			e.log.WarnContext(ctx, "no host has reported, holding heartbeat alerts", "hosts", len(e.hosts))
+		}
+		return true
+	}
+	if e.stalled {
+		// What queued up during the stall is still arriving, as after a restart.
+		e.stalled = false
+		e.started = now
+	}
+	return false
+}
+
+// receivingStalled reports whether even the most recently heard host is older
+// than half the shortest heartbeat window. Hosts report every few seconds, so
+// that means telemetry is not reaching the engine (#295: the writer's VM froze
+// and every server was reported silent).
+func (e *Engine) receivingStalled(now time.Time) bool {
+	if len(e.hosts) < minHostsForStall {
+		return false
+	}
+	var window time.Duration
+	for _, r := range e.rules {
+		if r.Enabled && r.Track == TrackHeartbeat && (window == 0 || r.Window.D() < window) {
+			window = r.Window.D()
+		}
+	}
+	var newest time.Time
+	for _, st := range e.hosts {
+		if st.lastSeen.After(newest) {
+			newest = st.lastSeen
+		}
+	}
+	// Hosts all older than forgetHostAfter are retired, and must still be forgotten.
+	age := now.Sub(newest)
+	return window > 0 && age > window/2 && age <= forgetHostAfter
 }
 
 func (e *Engine) forgetHost(host string) {
