@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,6 +125,25 @@ func (b *blockingRepo) IssueStatusCounts(context.Context) (domain.IssueCounts, e
 	return b.counts, nil
 }
 
+// waitForFlightWaiter returns once a Counts caller is parked behind the refresh
+// in progress. Releasing earlier lets the second caller of the scope arrive
+// after the refresh finished and query the repo itself.
+func waitForFlightWaiter(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		buf := make([]byte, 1<<20)
+		buf = buf[:runtime.Stack(buf, true)]
+		for _, g := range strings.Split(string(buf), "\n\n") {
+			if strings.Contains(g, "singleflight.(*Group).Do") && strings.Contains(g, "WaitGroup.Wait") {
+				return
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("no caller waited on the refresh in progress")
+}
+
 // A refresh of one scope holds up no other scope, and callers of the same scope
 // share one query.
 func TestCountsRefreshDoesNotBlockOtherScopes(t *testing.T) {
@@ -143,6 +164,7 @@ func TestCountsRefreshDoesNotBlockOtherScopes(t *testing.T) {
 		}()
 	}
 	<-repo.entered // scope 1 is refreshing
+	waitForFlightWaiter(t)
 
 	// Scope 2 must not wait for scope 1's query.
 	other := make(chan struct{})
