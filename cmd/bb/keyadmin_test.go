@@ -74,6 +74,35 @@ func TestAPIKeysRevoke(t *testing.T) {
 	}
 }
 
+func TestAPIKeysEnvironment(t *testing.T) {
+	h := newHarness(t)
+	inEmptyDir(t)
+	keys, err := h.Store.ListAPIKeys(t.Context())
+	if err != nil || len(keys) == 0 {
+		t.Fatalf("seeded keys: %v %d", err, len(keys))
+	}
+	id := strconv.FormatInt(keys[0].ID, 10)
+
+	session, csrf, err := loginWithPassword(t.Context(), h.URL, harnessUser, harnessPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useConfig(t, Config{URL: h.URL, Auth: AuthConfig{Type: "session", SessionToken: session, CSRFToken: csrf}})
+	for env, want := range map[string]string{"staging": "bound api key", "": "released"} {
+		out, err := runCmd(t, cmdAPIKeys, "env", id, env)
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("env %q: %v\n%s", env, err, out)
+		}
+		got, err := h.Store.APIKeyByID(t.Context(), keys[0].ID)
+		if err != nil || got.Environment != env {
+			t.Fatalf("stored environment = %q (%v), want %q", got.Environment, err, env)
+		}
+	}
+	if _, err := runCmd(t, cmdAPIKeys, "env", id); err == nil {
+		t.Error("env without an environment argument must fail")
+	}
+}
+
 func TestKeyAdminCommandErrors(t *testing.T) {
 	inEmptyDir(t)
 	srv := newScripted(t, http.StatusInternalServerError, `{}`)
@@ -82,6 +111,8 @@ func TestKeyAdminCommandErrors(t *testing.T) {
 		"list":   func() error { _, err := runCmd(t, cmdKeyRequests); return err },
 		"decide": func() error { _, err := runCmd(t, cmdKeyRequests, "deny", "x"); return err },
 		"revoke": func() error { _, err := runCmd(t, cmdAPIKeys, "revoke", "1"); return err },
+		"env":    func() error { _, err := runCmd(t, cmdAPIKeys, "env", "1", "staging"); return err },
+		"env id": func() error { _, err := runCmd(t, cmdAPIKeys, "env", "x", "staging"); return err },
 		"flag":   func() error { _, err := runCmd(t, cmdKeyRequests, "--bogus"); return err },
 	} {
 		if err := run(); err == nil {
@@ -99,5 +130,8 @@ func TestKeyAdminCommandErrors(t *testing.T) {
 	}
 	if _, err := runCmd(t, cmdAPIKeys, "revoke", "1"); err == nil {
 		t.Error("revoke with an unreadable config must fail")
+	}
+	if _, err := runCmd(t, cmdAPIKeys, "env", "1", "staging"); err == nil {
+		t.Error("env with an unreadable config must fail")
 	}
 }

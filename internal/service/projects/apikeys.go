@@ -47,6 +47,23 @@ func (s *Service) DeleteAPIKey(ctx context.Context, id int64) error {
 	return nil
 }
 
+// SetAPIKeyEnvironment binds a key to an environment, or releases it with "".
+func (s *Service) SetAPIKeyEnvironment(ctx context.Context, id int64, environment string) error {
+	ctx, span := tracing.Tracer().Start(ctx, "service.projects.SetAPIKeyEnvironment",
+		trace.WithAttributes(attribute.Int64("api_key_id", id)))
+	defer span.End()
+	if !validEnvironmentName(environment) {
+		return apperr.InvalidInput("environment must be 1 to 64 letters, digits, dots, underscores or hyphens, or empty", nil)
+	}
+	if err := s.repo.SetAPIKeyEnvironment(ctx, id, environment); err != nil {
+		tracing.SetError(span, err)
+		apperr.LogFailure(ctx, s.logger, "set api key environment", err, "id", id)
+		return err
+	}
+	s.logger.InfoContext(ctx, "api key environment set", "id", id, "environment", environment)
+	return nil
+}
+
 func (s *Service) EnsureSetupAPIKey(ctx context.Context, name string, projectID int64, keySHA256 string) error {
 	ctx, span := tracing.Tracer().Start(ctx, "service.projects.EnsureSetupAPIKey")
 	defer span.End()

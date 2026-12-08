@@ -129,6 +129,10 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 			}
 			return proj.Slug, nil
 		})
+		ingestSpool.SetEnvironmentResolver(func(ctx context.Context, apiKey string) (string, error) {
+			key, _, err := apiAuthorizer.IdentityForKeyErr(ctx, apiKey)
+			return key.Environment, err
+		})
 	}
 	userAuth, err := newUserAuthenticator(cfg)
 	if err != nil {

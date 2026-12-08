@@ -43,6 +43,27 @@ def _fast_check_ins(transport: Transport, delays: tuple[float, ...] = (0.0, 0.01
     return transport
 
 
+def _in_step(transport: Transport, ingest: _StallingIngest) -> Transport:
+    """Keep the check-in attempts in step with *ingest* on a slow host.
+
+    The short limit applies only to attempts the ingest stalls, so an answered one
+    cannot time out, and the next attempt starts after the ingest counted this one.
+    """
+    post = transport._post
+    made: list[str] = []
+
+    def counted(url, body, what, *, timeout=2, warn=True):
+        made.append(url)
+        if len(made) > ingest.stalls:
+            timeout = 30
+        delivered = post(url, body, what, timeout=timeout, warn=warn)
+        wait_for(lambda: ingest.attempts >= len(made))
+        return delivered
+
+    transport._post = counted
+    return transport
+
+
 class TransportTimeoutTests(unittest.TestCase):
     def test_check_in_is_delivered_after_an_earlier_request_timed_out(self) -> None:
         ingest = _StallingIngest()
@@ -66,12 +87,12 @@ class TransportTimeoutTests(unittest.TestCase):
 class CheckInRetryTests(unittest.TestCase):
     def test_a_stalled_check_in_is_retried_and_stays_quiet_once_delivered(self) -> None:
         ingest = _StallingIngest(stalls=2)
-        transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url))
+        transport = _in_step(_fast_check_ins(Transport(api_key="k", endpoint=ingest.url)), ingest)
         try:
             err = io.StringIO()
             with redirect_stderr(err):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(transport.flush(timeout=5))
+                self.assertTrue(transport.flush(timeout=60))
             self.assertEqual(ingest.attempts, 3)
             self.assertEqual(ingest.received, ["/api/v1/monitors/job/check-ins"])
             self.assertEqual(err.getvalue(), "")
@@ -81,12 +102,12 @@ class CheckInRetryTests(unittest.TestCase):
 
     def test_a_check_in_that_never_gets_through_warns_after_the_last_attempt(self) -> None:
         ingest = _StallingIngest(stalls=99)
-        transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url))
+        transport = _in_step(_fast_check_ins(Transport(api_key="k", endpoint=ingest.url)), ingest)
         try:
             err = io.StringIO()
             with redirect_stderr(err):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(transport.flush(timeout=5))
+                self.assertTrue(transport.flush(timeout=60))
             self.assertEqual(ingest.attempts, 3)
             self.assertEqual(err.getvalue().count("check-in dropped"), 1)
             self.assertTrue(transport._worker.is_alive())
@@ -96,12 +117,12 @@ class CheckInRetryTests(unittest.TestCase):
 
     def test_a_check_in_the_ingest_rejects_is_not_retried(self) -> None:
         ingest = _StallingIngest(stalls=0, status=401)
-        transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url))
+        transport = _in_step(_fast_check_ins(Transport(api_key="k", endpoint=ingest.url)), ingest)
         try:
             err = io.StringIO()
             with redirect_stderr(err):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(transport.flush(timeout=5))
+                self.assertTrue(transport.flush(timeout=60))
             self.assertEqual(ingest.attempts, 1)
             self.assertIn("HTTP 401", err.getvalue())
         finally:

@@ -33,11 +33,16 @@ Client::init(
     installHandlers: true,   // install set_exception_handler + shutdown fatal catcher
     projectSlug:     'my-app',
     release:         '1.4.2', // optional; sent as attributes.release on every event
+    environment:     'staging', // optional; defaults to BUGBARN_ENVIRONMENT
 );
 ```
 
 BugBarn shows the release per issue ("Releases" block, release filter). A
 `release` key in a capture call's attributes overrides the value from `init`.
+
+`environment` is sent as `attributes.environment`. An `environment` key in a
+capture call's attributes overrides it. An API key that is bound to an
+environment on the server overrides both.
 
 ### Manual capture
 

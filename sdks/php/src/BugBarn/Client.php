@@ -11,6 +11,7 @@ final class Client
     private static ?Transport $transport    = null;
     private static bool       $handlersInstalled = false;
     private static string     $release      = '';
+    private static string     $environment  = '';
 
     /**
      * Initialise the SDK.
@@ -21,6 +22,10 @@ final class Client
      * @param string $release        Version of the app that sends the events. Sent as
      *                               attributes.release, which BugBarn shows per issue.
      *                               A release passed in a capture call's attributes wins.
+     * @param string $environment    Environment the app runs in, such as production or
+     *                               staging. Sent as attributes.environment. Defaults to
+     *                               the BUGBARN_ENVIRONMENT variable. An environment
+     *                               passed in a capture call's attributes wins.
      */
     public static function init(
         string $apiKey,
@@ -28,12 +33,14 @@ final class Client
         bool   $installHandlers = false,
         string $projectSlug     = '',
         string $release         = '',
+        string $environment     = '',
     ): void {
         if (!str_contains($endpoint, '/api/')) {
             $endpoint = rtrim($endpoint, '/') . self::DEFAULT_ENDPOINT;
         }
 
-        self::$release = $release;
+        self::$release     = $release;
+        self::$environment = $environment !== '' ? $environment : (getenv('BUGBARN_ENVIRONMENT') ?: '');
 
         self::$transport = new Transport(
             apiKey:      $apiKey,
@@ -145,6 +152,7 @@ final class Client
         self::$transport         = null;
         self::$handlersInstalled = false;
         self::$release           = '';
+        self::$environment       = '';
     }
 
     // ------------------------------------------------------------------
@@ -170,7 +178,8 @@ final class Client
     }
 
     /**
-     * Adds the configured release as attributes.release unless the caller set one.
+     * Adds the configured release and environment as attributes unless the caller
+     * set them.
      *
      * @internal
      * @param array<string,mixed> $attributes
@@ -180,6 +189,9 @@ final class Client
     {
         if (self::$release !== '' && !isset($attributes['release'])) {
             $attributes['release'] = self::$release;
+        }
+        if (self::$environment !== '' && !isset($attributes['environment'])) {
+            $attributes['environment'] = self::$environment;
         }
         return $attributes;
     }

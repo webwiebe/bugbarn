@@ -14,6 +14,7 @@ import (
 //     dashboard filters on, for every issue that has neither environment facet.
 //   - releases: the environment column where it is empty.
 //   - log_entries: the environment attribute in data_json where it is absent.
+//   - api_keys: the environment of every key that is bound to none.
 //
 // Events keep their stored payload: the environment of an issue is its facet,
 // and rewriting the payload of every event would cost a full table update.
@@ -39,6 +40,12 @@ UPDATE log_entries SET data_json = json_set(data_json, ?, ?)
 WHERE project_id = ? AND json_valid(data_json) AND json_extract(data_json, ?) IS NULL`,
 		path, env, projectID, path); err != nil {
 		return apperr.Internal("merge: stamp log environment", err)
+	}
+	// The source's keys move to the target. Bound to env, a sender that was not
+	// switched over keeps landing in the right environment.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE api_keys SET environment = ? WHERE project_id = ? AND environment = ''`, env, projectID); err != nil {
+		return apperr.Internal("merge: bind api keys to environment", err)
 	}
 	return nil
 }

@@ -42,16 +42,18 @@ func (s *Server) handleLogsIngestPost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) ingestLogsLocally(w http.ResponseWriter, r *http.Request) {
 	// Resolve project from API key / header.
 	var logProjectID int64
+	var keyEnvironment string
 	if s.ingestHandler != nil {
-		pid, _, ok, err := s.ingestHandler.CheckAPIKey(r)
+		key, ok, err := s.ingestHandler.CheckKey(r)
 		if err != nil {
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "api key lookup failed, retry", http.StatusServiceUnavailable)
 			return
 		}
-		if ok && pid > 0 {
-			logProjectID = pid
+		if ok && key.ProjectID > 0 {
+			logProjectID = key.ProjectID
 		}
+		keyEnvironment = key.Environment
 	}
 	if slug := r.Header.Get("X-BugBarn-Project"); slug != "" && s.projects != nil {
 		if proj, err := s.projects.Ensure(r.Context(), slug); err == nil {
@@ -61,5 +63,5 @@ func (s *Server) ingestLogsLocally(w http.ResponseWriter, r *http.Request) {
 	if logProjectID > 0 {
 		r = r.WithContext(domain.WithProjectID(r.Context(), logProjectID))
 	}
-	s.serveLogsIngest(w, r)
+	s.serveLogsIngest(w, r, keyEnvironment)
 }

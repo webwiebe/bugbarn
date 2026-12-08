@@ -26,11 +26,11 @@ func storedKeyHandler(t *testing.T, buf *bytes.Buffer) *Handler {
 	t.Helper()
 	sum := sha256.Sum256([]byte(leakedKey))
 	want := hex.EncodeToString(sum[:])
-	lookup := func(_ context.Context, sha string) (int64, int64, string, bool, error) {
+	lookup := func(_ context.Context, sha string) (int64, int64, string, string, bool, error) {
 		if sha == want {
-			return 40, 9, "ingest", true, nil
+			return 40, 9, "ingest", "", true, nil
 		}
-		return 0, 0, "", false, nil
+		return 0, 0, "", "", false, nil
 	}
 	h := NewHandler(auth.New("static").WithDBIdentityLookup(lookup, nil), mustSpool(t), 1024)
 	h.logger = slog.New(slog.NewTextHandler(buf, nil))

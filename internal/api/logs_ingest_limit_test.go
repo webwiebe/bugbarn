@@ -27,7 +27,7 @@ func TestServeLogsIngestBodyCap(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(domain.WithProjectID(req.Context(), 1))
 
-	server.serveLogsIngest(rr, req)
+	server.serveLogsIngest(rr, req, "")
 
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized log body: got %d want %d body=%q", rr.Code, http.StatusRequestEntityTooLarge, rr.Body.String())
@@ -58,7 +58,7 @@ func TestServeLogsIngestEntryCap(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(domain.WithProjectID(req.Context(), 1))
 
-	server.serveLogsIngest(rr, req)
+	server.serveLogsIngest(rr, req, "")
 
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized log batch: got %d want %d body=%q", rr.Code, http.StatusRequestEntityTooLarge, rr.Body.String())

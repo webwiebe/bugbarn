@@ -137,6 +137,10 @@ func (f *fakeRepo) TouchAPIKey(_ context.Context, _ string) error {
 	return f.err
 }
 
+func (f *fakeRepo) SetAPIKeyEnvironment(context.Context, int64, string) error {
+	return f.err
+}
+
 func (f *fakeRepo) APIKeyByID(context.Context, int64) (domain.APIKey, error) {
 	return domain.APIKey{}, f.err
 }

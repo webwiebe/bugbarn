@@ -66,6 +66,7 @@ type Repository interface {
 	ValidAPIKeySHA256(ctx context.Context, keySHA256 string) (projectID int64, scope string, found bool, err error)
 	TouchAPIKey(ctx context.Context, keySHA256 string) error
 	APIKeyByID(ctx context.Context, id int64) (domain.APIKey, error)
+	SetAPIKeyEnvironment(ctx context.Context, id int64, environment string) error
 	RevokeSetupKey(ctx context.Context, slug, keySHA256 string) error
 	ListSetupKeyRevocations(ctx context.Context) ([]domain.SetupKeyRevocation, error)
 

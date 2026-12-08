@@ -177,3 +177,12 @@ queue depth.
 API key, size limit). Each refusal there records its outcome on `bugbarn.ingest.received`
 and the span; the entry points record what happens after the read. A new ingest entry point
 calls it instead of copying the checks (#270).
+
+## Key environment (#282)
+
+A key bound to an environment overrides the payload's environment. Queue items carry no
+key, so the stamp has to happen where the key is checked: the ingest and log handlers
+(single process, and the writer on the HTTP replay path) and the reader's spool before it
+publishes to Redis (`writeforward/key_environment.go`). A new ingest path that accepts
+events or logs stamps there too. A failed key lookup on the reader keeps the record in
+the spool.

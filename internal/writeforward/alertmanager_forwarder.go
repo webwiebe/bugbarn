@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
+	"github.com/wiebe-xyz/bugbarn/internal/normalize"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
 )
 
@@ -22,8 +23,13 @@ func (s *Spool) publishAlertmanager(ctx context.Context, rec spooledRequest) err
 	if err != nil {
 		return nil // malformed input is permanently rejected by the writer
 	}
+	env, err := s.keyEnvironment(ctx, rec)
+	if err != nil {
+		return err
+	}
 	items := make([]queue.Item, 0, len(payloads))
 	for _, payload := range payloads {
+		payload = normalize.StampEnvironment(payload, env)
 		items = append(items, queue.Item{
 			Kind: queue.KindEvent, ReceivedAt: rec.ReceivedAt,
 			ContentType: "application/json", ProjectSlug: rec.Headers[projectHeader],
