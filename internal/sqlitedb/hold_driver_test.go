@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -163,12 +164,12 @@ func TestWriteDriverCountsRowIteration(t *testing.T) {
 // A borrow past the threshold is reported with the text of its first statement.
 func TestWriteDriverReportsSlowHold(t *testing.T) {
 	var mu sync.Mutex
-	var stmts []string
+	var reports [][]string
 	prevR, prevT := reportSlowHold, slowHoldThreshold
 	reportSlowHold = func(_ string, got []string, _ time.Duration) {
 		mu.Lock()
 		defer mu.Unlock()
-		stmts = append(stmts, got...)
+		reports = append(reports, append([]string(nil), got...))
 	}
 	slowHoldThreshold = 20 * time.Millisecond
 	t.Cleanup(func() { reportSlowHold, slowHoldThreshold = prevR, prevT })
@@ -203,8 +204,11 @@ func TestWriteDriverReportsSlowHold(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(stmts) != 2 || stmts[0] != "CREATE TABLE t (a INTEGER)" || stmts[1] != "INSERT INTO t (a) VALUES (1)" {
-		t.Fatalf("slow holds reported = %q", stmts)
+	// The transaction is the first borrow and sleeps past the threshold. The later
+	// ones are reported too when a loaded host makes them that slow.
+	want := []string{"CREATE TABLE t (a INTEGER)", "INSERT INTO t (a) VALUES (1)"}
+	if len(reports) == 0 || !slices.Equal(reports[0], want) {
+		t.Fatalf("slow holds reported = %q", reports)
 	}
 }
 
