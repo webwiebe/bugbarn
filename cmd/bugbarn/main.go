@@ -313,9 +313,7 @@ func run() error {
 	apiServer.SetBrandTraceSiteKey(cfg.BrandTraceSiteKey)
 	apiServer.SetFrontendTraces(cfg.FrontendTracesURL, cfg.FrontendTracesKey, "bugbarn-web")
 	apiServer.SetSpanBarnUIURL(cfg.SpanBarnUIURL)
-	if selfReporting {
-		apiServer.SetSelfReportingConfig(cfg.SelfAPIKey, cfg.SelfProject)
-	}
+	shareSelfReportKey(context.Background(), apiServer, apiAuthorizer, cfg, logger)
 	if oidcClient := buildOIDCClient(cfg, logger); oidcClient != nil {
 		apiServer.SetOIDCClient(oidcClient)
 	}

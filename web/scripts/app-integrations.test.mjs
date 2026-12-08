@@ -9,7 +9,7 @@ const iam = "https://iam.test";
 const routes = defaultRoutes({
   "GET /api/v1/runtime-config": {
     funnelbarn: { enabled: true, endpoint: "https://fb.test", apiKey: "fb-key" },
-    bugbarn: { enabled: true, apiKey: "self-key", project: "bugbarn-web" },
+    bugbarn: { enabled: true, apiKey: "self-key", project: "bugbarn-web", environment: "staging" },
     iambarn: { serverURL: iam, clientID: "client-1", postLogoutRedirectURI: "https://bb.test/" },
     spanbarn: { enabled: false },
   },
@@ -48,6 +48,7 @@ test("frontend errors are reported to BugBarn with the self-report key and proje
   assert.equal(body.exception.type, "Error");
   assert.ok(Array.isArray(body.exception.stacktrace) && body.exception.stacktrace[0].file);
   assert.equal(body.sender.sdk.name, "bugbarn.web");
+  assert.equal(body.attributes.environment, "staging");
 });
 
 test("an unhandled rejection with a plain reason is reported too", () => {
@@ -57,6 +58,11 @@ test("an unhandled rejection with a plain reason is reported too", () => {
   win.dispatchEvent(ev);
   assert.equal(posts("/api/v1/events").length, before + 1);
   assert.equal(JSON.parse(posts("/api/v1/events").at(-1).init.body).body, "plain string");
+});
+
+test("one page sends at most 20 reports", () => {
+  for (let i = 0; i < 30; i++) win.dispatchEvent(new win.ErrorEvent("error", { error: new Error("loop") }));
+  assert.equal(posts("/api/v1/events").length, 20);
 });
 
 test("the IAMBarn widget bundle loads for an OIDC session and the hosted menu replaces the local one", async () => {

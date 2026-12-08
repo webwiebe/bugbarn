@@ -36,7 +36,7 @@ func TestServerSettersRecordTheirConfiguration(t *testing.T) {
 		t.Errorf("a non-positive size must keep the previous limit, got %d", s.maxSourceMapBytes)
 	}
 	s.SetFunnelBarnConfig("https://funnel.example", "fk")
-	s.SetSelfReportingConfig("selfkey", "bugbarn-web")
+	s.SetSelfReportingConfig("selfkey", "bugbarn-web", "staging")
 	s.SetAutoApproveProjects(true)
 	s.SetRetentionDays(30)
 	s.SetDBPath("/tmp/x.db")
@@ -67,7 +67,7 @@ func TestRuntimeConfigReflectsFunnelBarnAndSelfReporting(t *testing.T) {
 	defer store.Close()
 	s := NewServer(nil, store, nil)
 	s.SetFunnelBarnConfig("https://funnel.example", "fk")
-	s.SetSelfReportingConfig("selfkey", "bugbarn-web")
+	s.SetSelfReportingConfig("selfkey", "bugbarn-web", "staging")
 
 	rr := httptest.NewRecorder()
 	s.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/runtime-config", nil))
@@ -75,7 +75,7 @@ func TestRuntimeConfigReflectsFunnelBarnAndSelfReporting(t *testing.T) {
 		t.Fatalf("runtime-config = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"https://funnel.example", "bugbarn-web"} {
+	for _, want := range []string{"https://funnel.example", "bugbarn-web", `"environment":"staging"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("runtime-config %q lacks %q", body, want)
 		}

@@ -63,6 +63,7 @@ type Server struct {
 	spanBarnUIURL       string
 	selfAPIKey          string
 	selfProject         string
+	selfEnvironment     string
 	workerStatus        *worker.Status
 	ingestHealth        func() ingesthealth.Snapshot
 	autoApproveProjects bool
@@ -204,10 +205,12 @@ func (s *Server) SetBrandTraceSiteKey(key string) {
 }
 
 // SetSelfReportingConfig exposes the ingest API key to the web frontend so it
-// can report its own errors back into BugBarn.
-func (s *Server) SetSelfReportingConfig(apiKey, project string) {
+// can report its own errors back into BugBarn, under environment. The
+// runtime-config endpoint is public, so pass an ingest-scope key only.
+func (s *Server) SetSelfReportingConfig(apiKey, project, environment string) {
 	s.selfAPIKey = apiKey
 	s.selfProject = project
+	s.selfEnvironment = environment
 }
 
 // SetWorkerStatus wires the background worker's health status into the server
