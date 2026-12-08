@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	bb "github.com/wiebe-xyz/bugbarn-go"
@@ -28,7 +29,20 @@ func initTelemetry(cfg Config) {
 		Endpoint:    endpoint,
 		ProjectSlug: "bb-cli",
 		Release:     Version,
+		Environment: telemetryEnvironment(),
 	})
+}
+
+// telemetryEnvironment is BUGBARN_ENVIRONMENT when set. Without it a released
+// binary reports as production and a local build as dev.
+func telemetryEnvironment() string {
+	if env := os.Getenv("BUGBARN_ENVIRONMENT"); env != "" {
+		return env
+	}
+	if Version == "dev" {
+		return "dev"
+	}
+	return "production"
 }
 
 func shutdownTelemetry() {

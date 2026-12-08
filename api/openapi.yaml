@@ -3572,7 +3572,10 @@ components:
               type: boolean
             apiKey:
               type: string
+              description: Ingest-scope key for the dashboard's own error reports.
             project:
+              type: string
+            environment:
               type: string
 
     Issue:

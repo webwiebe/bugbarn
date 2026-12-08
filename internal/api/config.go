@@ -21,6 +21,8 @@ type bugbarnSelfConfig struct {
 	Enabled bool   `json:"enabled"`
 	APIKey  string `json:"apiKey,omitempty"`
 	Project string `json:"project,omitempty"`
+	// Environment the dashboard puts on its own error reports.
+	Environment string `json:"environment,omitempty"`
 }
 
 type oidcConfigOut struct {
@@ -109,9 +111,10 @@ func (s *Server) addTelemetryConfig(cfg *runtimeConfigBody) {
 	}
 	if s.selfAPIKey != "" {
 		cfg.BugBarn = bugbarnSelfConfig{
-			Enabled: true,
-			APIKey:  s.selfAPIKey,
-			Project: s.selfProject,
+			Enabled:     true,
+			APIKey:      s.selfAPIKey,
+			Project:     s.selfProject,
+			Environment: s.selfEnvironment,
 		}
 	}
 }

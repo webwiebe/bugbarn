@@ -72,3 +72,22 @@ func TestServerAndTransportFaultsAreReported(t *testing.T) {
 		}
 	}
 }
+
+func TestTelemetryEnvironment(t *testing.T) {
+	old := Version
+	t.Cleanup(func() { Version = old })
+
+	t.Setenv("BUGBARN_ENVIRONMENT", "")
+	Version = "dev"
+	if got := telemetryEnvironment(); got != "dev" {
+		t.Errorf("local build = %q, want dev", got)
+	}
+	Version = "v1.2.3"
+	if got := telemetryEnvironment(); got != "production" {
+		t.Errorf("released build = %q, want production", got)
+	}
+	t.Setenv("BUGBARN_ENVIRONMENT", "staging")
+	if got := telemetryEnvironment(); got != "staging" {
+		t.Errorf("with the variable = %q, want staging", got)
+	}
+}

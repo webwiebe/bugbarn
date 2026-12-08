@@ -180,6 +180,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	apiServer.SetBrandTraceSiteKey(cfg.BrandTraceSiteKey)
 	apiServer.SetFrontendTraces(cfg.FrontendTracesURL, cfg.FrontendTracesKey, "bugbarn-web")
 	apiServer.SetSpanBarnUIURL(cfg.SpanBarnUIURL)
+	shareSelfReportKey(context.Background(), apiServer, apiAuthorizer, cfg, logger)
 	if oidcClient != nil {
 		apiServer.SetOIDCClient(oidcClient)
 	}

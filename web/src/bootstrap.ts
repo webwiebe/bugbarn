@@ -286,9 +286,14 @@ async function initFunnelBarn(): Promise<void> {
 
 let selfReportApiKey = "";
 let selfReportProject = "";
+let selfReportEnvironment = "";
+// A render loop must not turn one bug into thousands of events.
+const maxSelfReportsPerPage = 20;
+let selfReportsSent = 0;
 
 function sendErrorEnvelope(error: unknown): void {
-  if (!selfReportApiKey) return;
+  if (!selfReportApiKey || selfReportsSent >= maxSelfReportsPerPage) return;
+  selfReportsSent++;
   const err = error instanceof Error ? error : new Error(String(error));
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -309,6 +314,7 @@ function sendErrorEnvelope(error: unknown): void {
     attributes: {
       url: location.href,
       userAgent: navigator.userAgent,
+      ...(selfReportEnvironment ? { environment: selfReportEnvironment } : {}),
     },
     sender: { sdk: { name: "bugbarn.web", version: "0.1.0" } },
   });
@@ -333,7 +339,7 @@ function parseStack(stack?: string): Array<{ file: string; line: number; column:
 }
 
 async function initSelfReporting(): Promise<void> {
-  let cfg: { bugbarn?: { enabled: boolean; apiKey?: string; project?: string } };
+  let cfg: { bugbarn?: { enabled: boolean; apiKey?: string; project?: string; environment?: string } };
   try {
     const res = await fetch("/api/v1/runtime-config");
     if (!res.ok) return;
@@ -347,6 +353,7 @@ async function initSelfReporting(): Promise<void> {
 
   selfReportApiKey = bb.apiKey;
   selfReportProject = bb.project ?? "";
+  selfReportEnvironment = bb.environment ?? "";
 
   window.addEventListener("error", (ev) => {
     if (ev.error) sendErrorEnvelope(ev.error);
