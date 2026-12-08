@@ -78,6 +78,11 @@ type Spool struct {
 	// env-var keys). An error means the lookup itself failed and the request
 	// is retried. Optional; nil disables key-based project resolution.
 	resolveSlug func(ctx context.Context, apiKey string) (string, error)
+
+	// resolveEnvironment maps an ingest API key to the environment it is bound
+	// to, or "". A queue item carries no key, so what a bound key sent is
+	// stamped before it is published. Optional.
+	resolveEnvironment func(ctx context.Context, apiKey string) (string, error)
 }
 
 // SetProjectResolver wires the API-key → project-slug lookup used to stamp a
@@ -409,14 +414,18 @@ func (s *Spool) publishOne(ctx context.Context, rec spooledRequest) error {
 		s.logger.Warn("spool record has no queue kind, dropping", "path", rec.Path)
 		return nil
 	}
+	bodyBase64, err := s.stampEnvironment(ctx, rec, kind)
+	if err != nil {
+		return err
+	}
 	item := queue.Item{
 		Kind:        kind,
 		ReceivedAt:  rec.ReceivedAt,
 		ContentType: rec.Headers["Content-Type"],
 		ProjectSlug: rec.Headers[projectHeader],
-		BodyBase64:  rec.BodyBase64,
+		BodyBase64:  bodyBase64,
 	}
-	err := s.queue.Publish(ctx, []queue.Item{item})
+	err = s.queue.Publish(ctx, []queue.Item{item})
 	outcome := "success"
 	if err != nil {
 		outcome = "error"

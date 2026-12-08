@@ -54,3 +54,21 @@ func revokeAPIKey(id string) error {
 	fmt.Printf("revoked api key %s\n", id)
 	return nil
 }
+
+// setAPIKeyEnvironment binds a key to an environment, or releases it with "".
+func setAPIKeyEnvironment(id, environment string) error {
+	client, err := newClient()
+	if err != nil {
+		return err
+	}
+	body := map[string]string{"environment": environment}
+	if _, err := client.do("PUT", "/api/v1/apikeys/"+url.PathEscape(id)+"/environment", body); err != nil {
+		return err
+	}
+	if environment == "" {
+		fmt.Printf("released api key %s from its environment\n", id)
+		return nil
+	}
+	fmt.Printf("bound api key %s to %s\n", id, environment)
+	return nil
+}

@@ -160,6 +160,9 @@ type APIKey struct {
 	Scope      string    `json:"scope"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
+	// Environment binds the key: what it sends is stored under this environment,
+	// whatever the payload names. "" binds nothing.
+	Environment string `json:"environment"`
 }
 
 // APIKeyTouch records that an API key authenticated a request at At. Readers

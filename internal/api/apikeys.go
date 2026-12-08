@@ -22,6 +22,8 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 		Scope      string    `json:"scope"`
 		CreatedAt  time.Time `json:"createdAt"`
 		LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
+		// Environment the key is bound to; absent for none.
+		Environment string `json:"environment,omitempty"`
 	}
 	out := make([]safeKey, 0, len(keys))
 	for _, k := range keys {
@@ -36,6 +38,8 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 			Scope:      scope,
 			CreatedAt:  k.CreatedAt,
 			LastUsedAt: k.LastUsedAt,
+
+			Environment: k.Environment,
 		})
 	}
 	revoked, err := s.projects.ListSetupKeyRevocations(r.Context())
@@ -47,6 +51,28 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 		revoked = []domain.SetupKeyRevocation{}
 	}
 	writeJSON(w, map[string]any{"apiKeys": out, "revokedSetupKeys": revoked})
+}
+
+// setAPIKeyEnvironment binds a key to an environment: what the key sends is then
+// stored under it, whatever the payload names. An empty string releases the key.
+func (s *Server) setAPIKeyEnvironment(w http.ResponseWriter, r *http.Request) {
+	id, ok := positiveIDParam(w, r, "id", "api key")
+	if !ok {
+		return
+	}
+	var body struct {
+		Environment *string `json:"environment"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil || body.Environment == nil {
+		http.Error(w, `invalid JSON body: want {"environment": "..."}`, http.StatusBadRequest)
+		return
+	}
+	environment := strings.TrimSpace(*body.Environment)
+	if err := s.projects.SetAPIKeyEnvironment(r.Context(), id, environment); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"id": id, "environment": environment})
 }
 
 // deleteAPIKey removes a key. A setup key is derived, so removing only its row

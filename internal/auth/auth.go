@@ -31,8 +31,10 @@ type DBKeyLookupWithProject func(ctx context.Context, keySHA256 string) (project
 
 // DBKeyLookupIdentity is DBKeyLookupWithProject that also returns the key's
 // row id, so a request can be traced to the key that authenticated it without
-// ever carrying the key or its hash.
-type DBKeyLookupIdentity func(ctx context.Context, keySHA256 string) (keyID, projectID int64, scope string, found bool, err error)
+// ever carrying the key or its hash, and the environment the key is bound to.
+type DBKeyLookupIdentity func(
+	ctx context.Context, keySHA256 string,
+) (keyID, projectID int64, scope, environment string, found bool, err error)
 
 // KeyIdentity names the key that authenticated a request. ID is the api_keys
 // row id, and 0 for the static environment key and for setup keys, which have
@@ -41,6 +43,9 @@ type KeyIdentity struct {
 	ID        int64
 	ProjectID int64
 	Scope     string
+	// Environment is the one the key is bound to, "" for none. It overrides
+	// the environment a payload names.
+	Environment string
 }
 
 // DBKeyTouch is called after a successful DB-based auth to update last_used_at.
@@ -89,9 +94,9 @@ func (a *Authorizer) WithDBLookup(lookup DBKeyLookupWithProject, touch DBKeyTouc
 	if lookup == nil {
 		return a.WithDBIdentityLookup(nil, touch)
 	}
-	return a.WithDBIdentityLookup(func(ctx context.Context, keySHA256 string) (int64, int64, string, bool, error) {
+	return a.WithDBIdentityLookup(func(ctx context.Context, keySHA256 string) (int64, int64, string, string, bool, error) {
 		pid, scope, found, err := lookup(ctx, keySHA256)
-		return 0, pid, scope, found, err
+		return 0, pid, scope, "", found, err
 	}, touch)
 }
 
@@ -148,6 +153,12 @@ func (a *Authorizer) ProjectForKeyErr(ctx context.Context, provided string) (pro
 	return a.resolveKeyErr(ctx, provided, false)
 }
 
+// IdentityForKeyErr is ProjectForKeyErr that returns everything known about the
+// key, its environment included.
+func (a *Authorizer) IdentityForKeyErr(ctx context.Context, provided string) (KeyIdentity, bool, error) {
+	return a.resolveIdentity(ctx, provided, false)
+}
+
 // ErrKeyLookup marks a key check that could not be answered because the key
 // store failed (busy database, timeout). It says nothing about the key, so
 // callers answer a retryable status, never 401.
@@ -200,7 +211,7 @@ func (a *Authorizer) lookupStoredKey(
 	if a.dbLookup == nil {
 		return KeyIdentity{}, false, nil
 	}
-	keyID, pid, sc, found, lookupErr := a.dbLookup(ctx, hexSum)
+	keyID, pid, sc, env, found, lookupErr := a.dbLookup(ctx, hexSum)
 	if lookupErr != nil {
 		return KeyIdentity{}, false, errors.Join(ErrKeyLookup, lookupErr)
 	}
@@ -212,7 +223,7 @@ func (a *Authorizer) lookupStoredKey(
 			slog.WarnContext(ctx, "auth: failed to update api key last-used timestamp", "project_id", pid, "error", touchErr)
 		}
 	}
-	return KeyIdentity{ID: keyID, ProjectID: pid, Scope: sc}, true, nil
+	return KeyIdentity{ID: keyID, ProjectID: pid, Scope: sc, Environment: env}, true, nil
 }
 
 // ValidWithSetupFallback is like ValidWithProject but also tries setup key

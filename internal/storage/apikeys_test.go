@@ -156,7 +156,7 @@ func TestLookupAPIKeySHA256ReturnsTheRowID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	id, pid, scope, found, err := rw.LookupAPIKeySHA256(ctx, "abc123hash")
+	id, pid, scope, _, found, err := rw.LookupAPIKeySHA256(ctx, "abc123hash")
 	if err != nil || !found {
 		t.Fatalf("found=%v err=%v, want the key", found, err)
 	}
@@ -164,12 +164,12 @@ func TestLookupAPIKeySHA256ReturnsTheRowID(t *testing.T) {
 		t.Fatalf("got id=%d project=%d scope=%q, want id=%d project=%d scope=%q", id, pid, scope, key.ID, proj.ID, domain.APIKeyScopeIngest)
 	}
 
-	if _, _, _, found, err := rw.LookupAPIKeySHA256(ctx, "nope"); found || err != nil {
+	if _, _, _, _, found, err := rw.LookupAPIKeySHA256(ctx, "nope"); found || err != nil {
 		t.Fatalf("unknown key: found=%v err=%v, want not found", found, err)
 	}
 
 	rw.Close()
-	if _, _, _, _, err := rw.LookupAPIKeySHA256(ctx, "abc123hash"); err == nil {
+	if _, _, _, _, _, err := rw.LookupAPIKeySHA256(ctx, "abc123hash"); err == nil {
 		t.Fatal("a closed store must report the lookup failure")
 	}
 }

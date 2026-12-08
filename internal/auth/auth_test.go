@@ -308,13 +308,13 @@ func TestCheckWithSetupFallbackSeparatesLookupErrorFromMissingKey(t *testing.T) 
 }
 
 func TestCheckIdentityNamesTheStoredKey(t *testing.T) {
-	lookup := func(_ context.Context, sha string) (int64, int64, string, bool, error) {
-		return 40, 9, "ingest", true, nil
+	lookup := func(_ context.Context, sha string) (int64, int64, string, string, bool, error) {
+		return 40, 9, "ingest", "staging", true, nil
 	}
 	a := New("static").WithDBIdentityLookup(lookup, nil)
 
 	id, ok, err := a.CheckIdentity(context.Background(), "stored", "")
-	if err != nil || !ok || id != (KeyIdentity{ID: 40, ProjectID: 9, Scope: "ingest"}) {
+	if err != nil || !ok || id != (KeyIdentity{ID: 40, ProjectID: 9, Scope: "ingest", Environment: "staging"}) {
 		t.Fatalf("id=%+v ok=%v err=%v", id, ok, err)
 	}
 
@@ -338,7 +338,9 @@ func TestCheckIdentitySetupKeyHasNoRowID(t *testing.T) {
 func TestCheckIdentityReportsLookupFailure(t *testing.T) {
 	boom := errors.New("busy")
 	a := New("static").WithDBIdentityLookup(
-		func(context.Context, string) (int64, int64, string, bool, error) { return 0, 0, "", false, boom }, nil,
+		func(context.Context, string) (int64, int64, string, string, bool, error) {
+			return 0, 0, "", "", false, boom
+		}, nil,
 	)
 	if _, ok, err := a.CheckIdentity(context.Background(), "stored", ""); ok || !errors.Is(err, ErrKeyLookup) {
 		t.Fatalf("ok=%v err=%v, want a wrapped ErrKeyLookup", ok, err)

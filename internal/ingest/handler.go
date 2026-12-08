@@ -209,44 +209,49 @@ func (h *Handler) APIKeyProjectScope(r *http.Request) (projectID int64, scope st
 // auth.ErrKeyLookup. Callers answer that with a retryable status (503), because
 // a 401 makes an SDK drop the event or check-in for good.
 func (h *Handler) CheckAPIKey(r *http.Request) (projectID int64, scope string, ok bool, err error) {
+	id, ok, err := h.CheckKey(r)
+	return id.ProjectID, id.Scope, ok, err
+}
+
+// CheckKey is CheckAPIKey that returns everything known about the key, the
+// environment it is bound to included.
+func (h *Handler) CheckKey(r *http.Request) (id auth.KeyIdentity, ok bool, err error) {
 	if h == nil || h.auth == nil {
-		return 0, "full", true, nil
+		return auth.KeyIdentity{Scope: "full"}, true, nil
 	}
 	slug := r.Header.Get("x-bugbarn-project")
-	id, ok, err := h.auth.CheckIdentity(r.Context(), r.Header.Get(auth.HeaderAPIKey), slug)
-	projectID, scope = id.ProjectID, id.Scope
+	id, ok, err = h.auth.CheckIdentity(r.Context(), r.Header.Get(auth.HeaderAPIKey), slug)
 	switch {
 	case err != nil:
 		h.logger.WarnContext(r.Context(), "ingest api key lookup failed; answering retryable", "path", r.URL.Path, "error", err)
 	case !ok:
 		h.logDenied(r)
 	default:
-		h.observeProjectHeader(r.Context(), projectID, scope, slug)
+		h.observeProjectHeader(r.Context(), id.ProjectID, id.Scope, slug)
 		h.observeKeyUse(r, id)
 	}
-	return projectID, scope, ok, err
+	return id, ok, err
 }
 
 // authorize checks the request's API key. A nil deny means the key is good; a
 // key that is rejected denies with DropUnauthorized, and a key check that failed
 // in the store with the retryable DropUnavailable.
-func (h *Handler) authorize(r *http.Request) (projectID int64, scope string, deny *ingestresp.Drop) {
-	projectID, scope, ok, err := h.CheckAPIKey(r)
+func (h *Handler) authorize(r *http.Request) (id auth.KeyIdentity, deny *ingestresp.Drop) {
+	id, ok, err := h.CheckKey(r)
 	switch {
 	case err != nil:
-		return 0, "", &ingestresp.DropUnavailable
+		return auth.KeyIdentity{}, &ingestresp.DropUnavailable
 	case !ok:
-		return 0, "", &ingestresp.DropUnauthorized
+		return auth.KeyIdentity{}, &ingestresp.DropUnauthorized
 	}
-	return projectID, scope, nil
+	return id, nil
 }
 
 // authorizedBody is a request body that passed the checks both ingest entry
-// points share, with the project and scope its API key carries.
+// points share, with the identity of its API key.
 type authorizedBody struct {
-	body      []byte
-	projectID int64
-	scope     string
+	body []byte
+	key  auth.KeyIdentity
 }
 
 // readAuthorizedBody runs the protocol ServeHTTP and ServeAlertmanagerHTTP
@@ -268,7 +273,7 @@ func (h *Handler) readAuthorizedBody(w http.ResponseWriter, r *http.Request, spa
 		return authorizedBody{}, false
 	}
 
-	projectID, scope, deny := h.authorize(r)
+	key, deny := h.authorize(r)
 	if deny != nil {
 		span.SetStatus(codes.Error, deny.Reason)
 		recordIngestReceived(ctx, deny.Reason)
@@ -291,7 +296,7 @@ func (h *Handler) readAuthorizedBody(w http.ResponseWriter, r *http.Request, spa
 		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
 		return authorizedBody{}, false
 	}
-	return authorizedBody{body: body, projectID: projectID, scope: scope}, true
+	return authorizedBody{body: body, key: key}, true
 }
 
 // spoolDrop maps a failed spool append to its response: a full spool is
@@ -312,7 +317,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, projectID, scope := req.body, req.projectID, req.scope
+	body := req.body
 
 	// Validate synchronously so a malformed event is dropped here with a clear
 	// 400 instead of being durably queued and then silently discarded by the
@@ -325,6 +330,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ingestresp.WriteDropped(w, drop)
 		return
 	}
+	body = normalize.StampEnvironment(body, req.key.Environment)
 
 	record := spool.Record{
 		IngestID:      h.idFn(),
@@ -354,7 +360,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	spoolSpan.End()
 
 	recordIngestReceived(ctx, "accepted")
-	h.trackEventIngested(projectID, scope, record.ProjectSlug)
+	h.trackEventIngested(req.key.ProjectID, req.key.Scope, record.ProjectSlug)
 	ingestresp.WriteAccepted(w, record.IngestID)
 }
 
@@ -381,6 +387,7 @@ func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) 
 	slug := r.Header.Get("x-bugbarn-project")
 	records := make([]spool.Record, 0, len(payloads))
 	for _, payload := range payloads {
+		payload = normalize.StampEnvironment(payload, req.key.Environment)
 		records = append(records, spool.Record{
 			IngestID: h.idFn(), ReceivedAt: now, ContentType: "application/json",
 			RemoteAddr: r.RemoteAddr, ContentLength: int64(len(payload)),
@@ -396,7 +403,7 @@ func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	recordIngestReceived(ctx, "accepted")
-	h.trackEventIngested(req.projectID, req.scope, slug)
+	h.trackEventIngested(req.key.ProjectID, req.key.Scope, slug)
 	ingestresp.WriteAccepted(w, "")
 }
 

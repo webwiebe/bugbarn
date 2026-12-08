@@ -1716,6 +1716,50 @@ paths:
                   deleted:
                     type: boolean
 
+  /api/v1/apikeys/{keyId}/environment:
+    put:
+      operationId: setAPIKeyEnvironment
+      tags: [API Keys]
+      summary: Bind an API key to an environment, or release it
+      description: >-
+        Events and log entries sent with a bound key are stored with the key's
+        environment, whatever the sender wrote. Needs a session or a full-scope key.
+      parameters:
+        - name: keyId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [environment]
+              properties:
+                environment:
+                  type: string
+                  description: Environment name; an empty string releases the key.
+      responses:
+        "200":
+          description: The key's new environment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    format: int64
+                  environment:
+                    type: string
+        "400":
+          description: Missing field or a name that is not a plain environment name
+        "404":
+          description: No API key with this id
+
   # ──────────────────────────────────────────────
   # Facets
   # ──────────────────────────────────────────────
@@ -4010,6 +4054,9 @@ components:
         lastUsedAt:
           type: string
           format: date-time
+        environment:
+          type: string
+          description: Environment the key is bound to; absent when unbound.
 
     PageViewPayload:
       type: object

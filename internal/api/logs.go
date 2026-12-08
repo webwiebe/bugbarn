@@ -35,7 +35,7 @@ func (s *Server) maxLogsBodyBytes() int64 {
 	return defaultMaxLogsBodyBytes
 }
 
-func (s *Server) serveLogsIngest(w http.ResponseWriter, r *http.Request) {
+func (s *Server) serveLogsIngest(w http.ResponseWriter, r *http.Request, keyEnvironment string) {
 	projectID, ok := domain.ProjectIDFromContext(r.Context())
 	if !ok || projectID == 0 {
 		http.Error(w, "project required: provide X-BugBarn-Project header or use a project-scoped API key", http.StatusBadRequest)
@@ -56,6 +56,7 @@ func (s *Server) serveLogsIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	logparse.SetEnvironment(rawEntries, keyEnvironment)
 	entries := make([]domain.LogEntry, 0, len(rawEntries))
 	for _, obj := range rawEntries {
 		entries = append(entries, logparse.ParseObject(obj, projectID))

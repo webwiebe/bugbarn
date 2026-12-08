@@ -33,29 +33,7 @@ INSERT INTO api_keys (name, project_id, key_sha256, scope, created_at) VALUES (?
 
 // ListAPIKeys returns all API key rows (without the plaintext key).
 func (s *APIKeyStore) ListAPIKeys(ctx context.Context) ([]domain.APIKey, error) {
-	rows, err := s.readDB().QueryContext(ctx, `
-SELECT id, name, project_id, key_sha256, scope, created_at, last_used_at
-FROM api_keys ORDER BY id ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var keys []domain.APIKey
-	for rows.Next() {
-		var k domain.APIKey
-		var createdAt string
-		var lastUsedAt sql.NullString
-		if err := rows.Scan(&k.ID, &k.Name, &k.ProjectID, &k.KeySHA256, &k.Scope, &createdAt, &lastUsedAt); err != nil {
-			return nil, err
-		}
-		k.CreatedAt, _ = parseTime(createdAt)
-		if lastUsedAt.Valid {
-			k.LastUsedAt, _ = parseTime(lastUsedAt.String)
-		}
-		keys = append(keys, k)
-	}
-	return keys, rows.Err()
+	return s.queryAPIKeys(ctx, `ORDER BY id ASC`)
 }
 
 // DeleteAPIKey removes the API key with the given id.
@@ -142,20 +120,4 @@ func (s *APIKeyStore) ValidAPIKeySHA256(ctx context.Context, keySHA256 string) (
 		return 0, "", false, err
 	}
 	return projectID, scope, true, nil
-}
-
-// LookupAPIKeySHA256 is ValidAPIKeySHA256 that also returns the key's row id, so
-// a request can be traced to the key that authenticated it.
-func (s *APIKeyStore) LookupAPIKeySHA256(
-	ctx context.Context, keySHA256 string,
-) (keyID, projectID int64, scope string, found bool, err error) {
-	err = s.readDB().QueryRowContext(ctx, `SELECT id, project_id, scope FROM api_keys WHERE key_sha256 = ?`, keySHA256).
-		Scan(&keyID, &projectID, &scope)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, "", false, nil
-	}
-	if err != nil {
-		return 0, 0, "", false, err
-	}
-	return keyID, projectID, scope, true, nil
 }

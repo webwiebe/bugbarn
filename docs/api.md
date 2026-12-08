@@ -1099,10 +1099,29 @@ List all API keys. The plaintext key value is never returned; only metadata is s
       "projectId": 1,
       "scope": "ingest",
       "createdAt": "2026-01-01T00:00:00Z",
-      "lastUsedAt": "2026-04-26T10:00:00Z"
+      "lastUsedAt": "2026-04-26T10:00:00Z",
+      "environment": "staging"
     }
   ]
 }
+```
+
+`environment` is present only on a key that is bound to one.
+
+---
+
+#### PUT /api/v1/apikeys/{id}/environment
+
+Bind a key to an environment. Events and log lines sent with a bound key are stored with that environment, whatever the sender wrote. A key without one keeps the sender's value. Releases and page views keep what they send. The name is 1 to 64 letters, digits, dots, underscores or hyphens; an empty string releases the key. A project merge with an environment binds the source project's unbound keys.
+
+**Request:**
+```json
+{"environment": "staging"}
+```
+
+**Response:**
+```json
+{"id": 1, "environment": "staging"}
 ```
 
 ---

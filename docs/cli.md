@@ -135,7 +135,12 @@ Monitors that are failing or missed come first. Each entry has `slug`, `state` (
 
 ```sh
 bb apikeys                             # list all API keys (no secrets shown)
+bb apikeys env 12 staging              # bind key 12 to an environment
+bb apikeys env 12 ""                   # release it
 ```
+
+Events and log lines sent with a bound key are stored with the key's
+environment, whatever the sender wrote.
 
 ### Interactive TUI
 

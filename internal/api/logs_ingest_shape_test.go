@@ -15,7 +15,7 @@ func postLogs(t *testing.T, server *Server, contentType, body string) *httptest.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/logs", strings.NewReader(body))
 	req.Header.Set("Content-Type", contentType)
 	req = req.WithContext(domain.WithProjectID(req.Context(), 1))
-	server.serveLogsIngest(rr, req)
+	server.serveLogsIngest(rr, req, "")
 	return rr
 }
 

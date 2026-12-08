@@ -121,8 +121,11 @@ func cmdAPIKeys(args []string) error {
 	if fs.NArg() == 2 && fs.Arg(0) == "revoke" {
 		return revokeAPIKey(fs.Arg(1))
 	}
+	if fs.NArg() == 3 && fs.Arg(0) == "env" {
+		return setAPIKeyEnvironment(fs.Arg(1), fs.Arg(2))
+	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("usage: bb apikeys [revoke <id>]")
+		return fmt.Errorf(`usage: bb apikeys [revoke <id> | env <id> <environment, or "">]`)
 	}
 	client, err := newClient()
 	if err != nil {
