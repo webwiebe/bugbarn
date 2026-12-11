@@ -27,21 +27,26 @@ func keyFingerprint(key string) string {
 }
 
 // logDenied records a rejected API key at WARN so a burst of 401s can be traced
-// to its sender: key fingerprint, user agent, project header and path. The key
-// itself never reaches the log. Each caller is logged at most once per
+// to its sender: key fingerprint, user agent, Origin, project header and path.
+// The key itself never reaches the log. Each caller is logged at most once per
 // deniedLogEvery, so a flood of denials stays one line per minute per sender.
 func (h *Handler) logDenied(r *http.Request) {
 	key := keyFingerprint(r.Header.Get(auth.HeaderAPIKey))
 	ua := r.Header.Get("User-Agent")
+	// A browser sends the page it runs on as Origin; a server sends none.
+	origin := r.Header.Get("Origin")
 	project := r.Header.Get("x-bugbarn-project")
 	if len(ua) > 120 {
 		ua = ua[:120]
+	}
+	if len(origin) > 120 {
+		origin = origin[:120]
 	}
 	if len(project) > 64 {
 		project = project[:64]
 	}
 
-	caller := key + "|" + ua + "|" + project
+	caller := key + "|" + ua + "|" + origin + "|" + project
 	now := h.now()
 	h.deniedMu.Lock()
 	if len(h.deniedAt) >= deniedLogMaxCallers {
@@ -57,5 +62,5 @@ func (h *Handler) logDenied(r *http.Request) {
 		return
 	}
 
-	h.logger.Warn("ingest api key denied", "key", key, "ua", ua, "project", project, "path", r.URL.Path)
+	h.logger.Warn("ingest api key denied", "key", key, "ua", ua, "origin", origin, "project", project, "path", r.URL.Path)
 }

@@ -29,11 +29,13 @@ func TestDeniedKeyLogsCallerWithoutTheKey(t *testing.T) {
 	h := NewHandler(auth.New("secret"), mustSpool(t), 1024)
 	h.logger = slog.New(slog.NewTextHandler(&buf, nil))
 
-	h.APIKeyProjectScope(deniedRequest("wrong-key-value"))
+	req := deniedRequest("wrong-key-value")
+	req.Header.Set("Origin", "http://localhost:4321")
+	h.APIKeyProjectScope(req)
 
 	sum := sha256.Sum256([]byte("wrong-key-value"))
 	out := buf.String()
-	for _, want := range []string{"level=WARN", "key=" + hex.EncodeToString(sum[:])[:6], "ua=probe/1.0", "project=web", "path=/api/v1/logs"} {
+	for _, want := range []string{"level=WARN", "key=" + hex.EncodeToString(sum[:])[:6], "ua=probe/1.0", "origin=http://localhost:4321", "project=web", "path=/api/v1/logs"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("log %q lacks %q", out, want)
 		}
