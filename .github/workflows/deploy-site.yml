@@ -60,6 +60,8 @@ jobs:
       - name: Build
         run: pnpm run build
         env:
+          # Pages serves the build under the repository name.
+          SITE_BASE: /bugbarn/
           # Public ingest key bound to bugbarn-site; unset renders no error reporter.
           PUBLIC_BUGBARN_SITE_KEY: ${{ vars.BUGBARN_SITE_KEY }}
         working-directory: site
