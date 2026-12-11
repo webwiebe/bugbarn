@@ -137,10 +137,15 @@ on every fallback request, and a failed read answers the retryable 503.
 ## Stall detection (`ingesthealth`)
 
 Runs in every role. Every 60s it samples `MAX(received_at)` of events, Redis `LLEN`
-(entries are batches of up to 500 items) and the WAL file size:
+(entries are batches of up to 500 items), the oldest queued entry (`LINDEX -1`) and the
+WAL file size:
 
 - stale last event with a known queue depth of 0 is idle and healthy
-- stale with depth > 0, or stale with no queue (monolith), is unhealthy
+- stale with depth > 0 is unhealthy only when the queue is not draining: the oldest entry
+  is the one the previous sample saw, or it has waited longer than the stale threshold
+  (FR-711 in spec 007). The queue also carries log, security and metrics batches, so
+  depth alone reads a quiet instance as stalled (#301)
+- stale with no queue (monolith) is unhealthy
 - depth above 50,000 is always unhealthy
 - writer spool backlog (`spool.ReadBacklog`: unprocessed bytes after the cursor, in the
   rotated segment being drained plus the active segment) with the cursor not moved for
@@ -158,10 +163,9 @@ shared volume through `BUGBARN_WRITER_SPOOL_DIR` (read-only) and skip the check 
 is unset or unreadable.
 
 A verdict only counts once it holds for 3 consecutive samples (`ConfirmSamples`); until
-then the sample logs at WARN and the snapshot stays healthy. The queue also carries
-logs, security and metrics batches, so it is briefly non-empty during every rollout
-(the writer restarts, the readers keep queueing), and production can go 30 minutes
-without an error event. One sample of that paged as BS2-107.
+then the sample logs at WARN and the snapshot stays healthy. The queue is briefly stuck
+during every rollout (the writer restarts, the readers keep queueing), and production can
+go 30 minutes without an error event. One sample of that paged as BS2-107.
 
 Unhealthy makes `/api/v1/health?detail=true` return 503, logs a throttled ERROR, and
 notifies out of band (`BUGBARN_INGEST_ALERT_WEBHOOK_URL`, `BUGBARN_INGEST_ALERT_EMAIL`).

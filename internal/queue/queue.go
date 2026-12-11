@@ -10,7 +10,10 @@ package queue
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -240,6 +243,27 @@ func (q *RedisQueue) Len(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("queue: llen: %w", err)
 	}
 	return n, nil
+}
+
+// Oldest identifies the entry the consumer takes next, without taking it, and
+// returns when its first item was received. The id is a hash of the entry, so it
+// changes once the consumer has taken it. An empty queue returns an empty id; an
+// entry that does not decode returns a zero time.
+func (q *RedisQueue) Oldest(ctx context.Context) (string, time.Time, error) {
+	payload, err := q.client.LIndex(ctx, WriteQueueKey, -1).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", time.Time{}, nil
+	}
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("queue: lindex: %w", err)
+	}
+	var received time.Time
+	var items []Item
+	if json.Unmarshal([]byte(payload), &items) == nil && len(items) > 0 {
+		received = items[0].ReceivedAt
+	}
+	sum := sha256.Sum256([]byte(payload))
+	return hex.EncodeToString(sum[:]), received, nil
 }
 
 // Close releases the underlying Redis connection.
