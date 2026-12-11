@@ -16,13 +16,15 @@ transforms:
     type: remap
     inputs: [bugbarn_pods]
     # slog's JSON lines pass through as they are: msg, level and every attr.
+    # The pod's writer or reader label goes in `role`, because slog's own
+    # `component` names the part of the service that logged.
     # The log endpoint reads `time` as epoch milliseconds only, so slog's
     # RFC 3339 time is converted. Lines that are no JSON (a Go panic trace on
     # stderr) keep their text; stderr ones are marked warn.
     source: |
       if .kubernetes.container_name != "bugbarn" { abort }
       pod = .kubernetes.pod_name
-      component = .kubernetes.pod_labels."app.kubernetes.io/component"
+      role = .kubernetes.pod_labels."app.kubernetes.io/component"
       stream = .stream
       line = string(.message) ?? ""
       parsed, err = parse_json(line)
@@ -38,7 +40,7 @@ transforms:
         . = {"msg": line, "level": level}
       }
       .pod = pod
-      .component = component
+      .role = role
 
 sinks:
   bugbarn_logs:

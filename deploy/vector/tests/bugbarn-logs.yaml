@@ -7,7 +7,7 @@ tests:
         type: vrl
         source: |
           . = {
-            "message": "{\"time\":\"2026-11-05T02:50:01.123456789Z\",\"level\":\"INFO\",\"msg\":\"wal checkpoint\",\"mode\":\"PASSIVE\",\"busy\":0}",
+            "message": "{\"time\":\"2026-11-05T02:50:01.123456789Z\",\"level\":\"INFO\",\"msg\":\"wal checkpoint\",\"component\":\"wal-checkpoint\",\"mode\":\"PASSIVE\",\"busy\":0}",
             "stream": "stdout",
             "kubernetes": {
               "container_name": "bugbarn",
@@ -26,7 +26,8 @@ tests:
               assert_eq!(.busy, 0)
               assert_eq!(.time, 1793847001123)
               assert_eq!(.pod, "bugbarn-writer-7d9f-abcde")
-              assert_eq!(.component, "writer")
+              assert_eq!(.component, "wal-checkpoint")
+              assert_eq!(.role, "writer")
               assert!(!exists(.kubernetes))
               assert!(!exists(.message))
               assert!(!exists(.stream))
@@ -52,7 +53,7 @@ tests:
             source: |
               assert_eq!(.msg, "panic: runtime error: invalid memory address or nil pointer dereference")
               assert_eq!(.level, "warn")
-              assert_eq!(.component, "reader")
+              assert_eq!(.role, "reader")
 
   - name: a plain stdout line ships as info
     inputs:
