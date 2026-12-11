@@ -3,10 +3,12 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
+	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
 // projectLimits is a project's volume policy: how long its events are kept and
@@ -221,4 +223,49 @@ func (s *ProjectStore) ProjectsWithRetentionOverride(ctx context.Context) (map[i
 		out[id] = days
 	}
 	return out, rows.Err()
+}
+
+// preloadLimits fills the limits cache for every project the issues belong to
+// with one query. Without it a list across projects asked for each project's
+// policy on its own: 14 queries per request when the cache was cold, which it is
+// on most requests since it lives 30 seconds in each process.
+func (s *core) preloadLimits(ctx context.Context, issues []domain.Issue) {
+	var missing []any
+	seen := make(map[int64]bool)
+	for i := range issues {
+		id := issues[i].ProjectID
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, ok := s.limits.get(id); !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) < 2 {
+		return // limitsFor reads a single project itself
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(missing)), ",")
+	rows, err := s.readDB().QueryContext(ctx,
+		`SELECT id, retention_days, sampling_mode FROM projects WHERE id IN (`+marks+`)`, missing...)
+	if err != nil {
+		return // limitsFor falls back to one lookup per project
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id        int64
+			retention sql.NullInt64
+			sampling  sql.NullString
+		)
+		if rows.Scan(&id, &retention, &sampling) != nil {
+			return
+		}
+		limits := projectLimits{Sampling: sampling.String}
+		if retention.Valid {
+			days := int(retention.Int64)
+			limits.RetentionDays = &days
+		}
+		s.limits.put(id, limits)
+	}
 }

@@ -26,6 +26,9 @@ spec:
         kubernetes.io/hostname: k3s1
       imagePullSecrets:
         - name: ghcr-secret
+      # A reader that stops drains its ingest spool and its held check-ins to the
+      # writer (up to 55s after SIGTERM) before kubelet hard-kills it.
+      terminationGracePeriodSeconds: 75
       containers:
         - name: bugbarn
           image: bugbarn/service
@@ -48,6 +51,20 @@ spec:
               value: staging
             - name: BUGBARN_ENVIRONMENT
               value: staging
+            # Self-reporting goes to the one canonical project on the production
+            # barn; the environment above is the attribute that tells the three apart.
+            - name: BUGBARN_SELF_ENDPOINT
+              value: https://bugbarn.wiebe.xyz
+            - name: BUGBARN_SELF_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bugbarn-secrets
+                  key: BUGBARN_SELF_API_KEY
+            - name: BUGBARN_SELF_PROJECT
+              valueFrom:
+                secretKeyRef:
+                  name: bugbarn-secrets
+                  key: BUGBARN_SELF_PROJECT
             # Shown in the UI; matches the writer, which runs the sweep.
             - name: BUGBARN_EVENT_RETENTION_DAYS
               value: "7"
@@ -108,6 +125,8 @@ spec:
                   name: bugbarn-secrets
                   key: BUGBARN_FUNNELBARN_API_KEY
                   optional: true
+            - name: BUGBARN_SPANBARN_UI_URL
+              value: https://spanbarn.staging.wiebe.xyz
             - name: BUGBARN_FRONTEND_TRACES_URL
               valueFrom:
                 secretKeyRef:
@@ -143,6 +162,12 @@ spec:
                 secretKeyRef:
                   name: bugbarn-secrets
                   key: BUGBARN_OIDC_REDIRECT_URL
+                  optional: true
+            - name: BUGBARN_OIDC_ORGANIZATION_ID
+              valueFrom:
+                secretKeyRef:
+                  name: bugbarn-secrets
+                  key: BUGBARN_OIDC_ORGANIZATION_ID
                   optional: true
           resources:
             requests:

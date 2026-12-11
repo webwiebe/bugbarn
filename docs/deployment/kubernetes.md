@@ -6,15 +6,19 @@ A full BugBarn deployment consists of the following Kubernetes resources:
 
 | Resource | Name | Purpose |
 |---|---|---|
-| Deployment | `bugbarn` | BugBarn service (API + background worker) |
+| Deployment | `bugbarn-writer` | The single writer: ingest consumer, migrations, retention, every background loop. One replica, `Recreate` |
+| Deployment | `bugbarn-reader` | Read-only API replicas on the same PVC; HPA 2 to 6; writes are forwarded to the writer |
+| Deployment | `bugbarn-redis-queue` | Redis write queue between readers and writer |
 | Deployment | `bugbarn-web` | Web frontend (static asset server) |
-| PersistentVolumeClaim | `bugbarn-data` | Spool directory and SQLite database (1 Gi) |
-| Service | `bugbarn` | ClusterIP for the API pod |
-| Service | `bugbarn-web` | ClusterIP for the web pod |
-| Ingress | `bugbarn` | Routes `/api/*` to the service pod and `/` to the web pod |
+| PersistentVolumeClaim | `bugbarn-data-ssd2` | SQLite databases and spool (mounted by writer and readers) |
+| PersistentVolumeClaim | `bugbarn-packages-ssd2` | Source-map packages for the web pod |
+| Service | `bugbarn-writer`, `bugbarn-reader`, `bugbarn-redis-queue`, `bugbarn-web` | ClusterIPs |
+| Ingress | `bugbarn`, ingest ingresses | Routes `/api/*` to the readers and `/` to the web pod |
 | Secret | `bugbarn-secrets` | Core auth and DR snapshot credentials |
 | CronJob | `bugbarn-settings-snapshot` | Hourly settings-only DR snapshot to R2 (production only) |
 | Secret | `smtp-secret` | SMTP credentials and digest configuration |
+
+**Placement (production).** The writer, the readers and the web pod run on ssd2: they select nodes with `topology.wiebe.xyz/link: wan` and tolerate `node-role.wiebe.xyz/remote`. The redis queue stays on layer7-prod. Testing runs the single-process monolith instead; see `deploy/CLAUDE.md` for the full chain.
 
 All resources live in a dedicated namespace (e.g., `bugbarn-production`).
 
@@ -22,11 +26,11 @@ All resources live in a dedicated namespace (e.g., `bugbarn-production`).
 
 ## Deployment Strategy
 
-Both deployments use `strategy.type: Recreate`.
+The writer uses `strategy.type: Recreate`; the readers roll (`RollingUpdate`) because they only read.
 
 **Why Recreate and not RollingUpdate?** BugBarn uses SQLite as its database. SQLite allows only one writer at a time, and the database file is stored on a `ReadWriteOnce` PVC. Running two pods simultaneously — even briefly during a rolling update — would cause the second pod to fail to acquire the write lock on the database and the PVC mount. `Recreate` terminates the existing pod before starting the new one, ensuring clean single-writer semantics.
 
-> Never change the strategy to `RollingUpdate` for the `bugbarn` deployment.
+> Never change the strategy to `RollingUpdate` for the writer.
 
 ---
 
@@ -45,14 +49,14 @@ The liveness probe has a longer initial delay to allow for schema migrations on 
 
 ## Volume Setup
 
-The `bugbarn-data` PVC is mounted at `/var/lib/bugbarn` inside the service container. It stores:
+The `bugbarn-data-ssd2` PVC is mounted at `/var/lib/bugbarn` inside the writer and reader containers. It stores:
 
 - **SQLite database** — at `/var/lib/bugbarn/bugbarn.db` (set via `BUGBARN_DB_PATH`).
 - **Event spool** — at `/var/lib/bugbarn/spool` (set via `BUGBARN_SPOOL_DIR`).
 
 The PVC is provisioned with `storageClassName: local-path` and `accessModes: [ReadWriteOnce]`, which is appropriate for a single-replica SQLite workload.
 
-The web deployment mounts a separate `bugbarn-packages` PVC (256 Mi) at `/srv/packages` for serving source-map packages.
+The web deployment mounts a separate `bugbarn-packages-ssd2` PVC (256 Mi) at `/srv/packages` for serving source-map packages.
 
 ---
 
@@ -89,7 +93,7 @@ Contains SMTP credentials and digest configuration:
 - `BUGBARN_DIGEST_TO`
 - `BUGBARN_DIGEST_WEBHOOK_URL`
 
-> After patching either secret, always run `kubectl rollout restart deployment/bugbarn` so the pod picks up the new values.
+> After patching either secret, always run `kubectl rollout restart deployment/bugbarn-writer deployment/bugbarn-reader` so the pods pick up the new values.
 
 ---
 

@@ -20,16 +20,33 @@ kind: CronJob
 metadata:
   name: bugbarn-settings-snapshot
 spec:
-  schedule: "0 * * * *"
+  # Minute 7, off the top of the hour. At 09:00 CET on 2026-11-13 this job started
+  # with the SpanBarn snapshot and two brandtrace jobs while layer7-prod stalled
+  # for about three minutes (#279); the snapshot ran 3m41s instead of 30s. SpanBarn's
+  # snapshot moves to :37 in its own repo.
+  schedule: "7 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 1
+      # A run takes under a minute. With concurrencyPolicy Forbid, a run that
+      # hangs (for example on an image it cannot pull) would block every later
+      # hour; this ends it so the next hour runs (#262).
+      activeDeadlineSeconds: 900
       template:
         spec:
           restartPolicy: Never
+          # The claim lives on ssd2 (k3s-infra#213); without the toleration and
+          # the selector this pod stays Pending.
+          nodeSelector:
+            topology.wiebe.xyz/link: wan
+          tolerations:
+            - key: node-role.wiebe.xyz/remote
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
           imagePullSecrets:
             - name: ghcr-secret
           initContainers:
@@ -116,6 +133,6 @@ spec:
           volumes:
             - name: bugbarn-data
               persistentVolumeClaim:
-                claimName: bugbarn-data
+                claimName: bugbarn-data-ssd2
             - name: shared
               emptyDir: {}

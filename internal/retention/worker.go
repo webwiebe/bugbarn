@@ -14,13 +14,13 @@ package retention
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
@@ -30,6 +30,7 @@ type Store interface {
 	CountEventsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteProjectEventsBefore(ctx context.Context, projectID int64, cutoff time.Time, limit int) (int64, error)
 	ProjectsWithRetentionOverride(ctx context.Context) (map[int64]int, error)
+	PruneReleases(ctx context.Context, keep, limit int) (int64, error)
 }
 
 // deleteBatch removes up to limit expired rows and reports how many it deleted.
@@ -115,6 +116,16 @@ type tuning struct {
 	maxPause    time.Duration
 	budget      time.Duration
 	maxPerSweep int64
+	// now is the clock the batch loop reads for its budget; nil means
+	// time.Now. Tests inject one so the budget does not depend on wall time.
+	now func() time.Time
+}
+
+func (t tuning) clock() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
 }
 
 func defaultTuning() tuning {
@@ -201,6 +212,7 @@ func StartWorker(ctx context.Context, store Store, cfg Config, log *slog.Logger,
 		tun := defaultTuning()
 		log.Info("event retention enabled", "retention_days", cfg.RetentionDays)
 		sweep(ctx, store, cfg, tun, log, m)
+		sweepReleases(ctx, store, tun, log)
 
 		t := time.NewTicker(sweepInterval)
 		defer t.Stop()
@@ -210,17 +222,10 @@ func StartWorker(ctx context.Context, store Store, cfg Config, log *slog.Logger,
 				return
 			case <-t.C:
 				sweep(ctx, store, cfg, tun, log, m)
+				sweepReleases(ctx, store, tun, log)
 			}
 		}
 	}()
-}
-
-// shuttingDown reports whether err is just the process stopping. A sweep
-// interrupted by shutdown is expected, not a fault — logging it at ERROR would
-// file a bug against ourselves on every deploy, because selflog reports every
-// error-level record to our own ingest endpoint.
-func shuttingDown(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // sweepResult is what one pass of the batch loop accomplished.
@@ -244,19 +249,19 @@ func drainBatches(
 	ctx context.Context, del deleteBatch, cutoff time.Time, tun tuning, log *slog.Logger, m *workerMetrics,
 ) sweepResult {
 	res := sweepResult{stop: "row_budget"}
-	deadline := time.Now().Add(tun.budget)
+	deadline := tun.clock().Add(tun.budget)
 
 	for res.deleted < tun.maxPerSweep {
 		if ctx.Err() != nil {
 			res.aborted = true
 			return res
 		}
-		batchStart := time.Now()
+		batchStart := tun.clock()
 		n, err := del(ctx, tun.batchSize)
-		batchDur := time.Since(batchStart)
+		batchDur := tun.clock().Sub(batchStart)
 		res.deleteTime += batchDur
 		if err != nil {
-			if !shuttingDown(err) {
+			if !apperr.IsContextError(err) {
 				log.Error("retention: delete batch failed",
 					"cutoff", cutoff.Format(time.RFC3339), "deleted_so_far", res.deleted, "error", err)
 			}
@@ -272,7 +277,7 @@ func drainBatches(
 			res.drained, res.stop = true, "drained"
 			return res
 		}
-		if tun.budget > 0 && !time.Now().Before(deadline) {
+		if tun.budget > 0 && !tun.clock().Before(deadline) {
 			res.stop = "time_budget"
 			return res
 		}
@@ -317,7 +322,7 @@ func sweep(ctx context.Context, store Store, cfg Config, tun tuning, log *slog.L
 		countStart := time.Now()
 		n, err := store.CountEventsBefore(ctx, cutoff)
 		countMS = time.Since(countStart).Milliseconds()
-		if err != nil && !shuttingDown(err) {
+		if err != nil && !apperr.IsContextError(err) {
 			log.Warn("retention: could not measure remaining backlog", "error", err)
 		}
 		remaining = n
@@ -355,7 +360,7 @@ func sweepProjectOverrides(
 	}
 	overrides, err := store.ProjectsWithRetentionOverride(ctx)
 	if err != nil {
-		if !shuttingDown(err) {
+		if !apperr.IsContextError(err) {
 			log.Warn("retention: could not read per-project retention windows", "error", err)
 		}
 		return

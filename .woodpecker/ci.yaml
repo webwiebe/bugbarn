@@ -1,5 +1,5 @@
 # CI — lint/build/test gates on every push to main and every PR.
-# Ported from .github/workflows/ci.yml. Runs on the Mac Mini build agent
+# Ported from .github/workflows/ci.yml. Runs on the local build agent
 # (local backend): host docker/buildx, node, python, php and the persistent
 # bugbarn-ci buildx builder all work as on the GitHub self-hosted runner.
 #
@@ -138,21 +138,21 @@ steps:
         # oxlint is the linter (eslint cannot load against TS 7); `pnpm run
         # lint` is the tsc type check.
         node scripts/oxlint-ratchet.mjs
-        # Layer boundaries (web/.dependency-cruiser.cjs), report only until
-        # 2026-10-31 (then add --enforce).
-        pnpm run boundaries
-        # Dead code (knip). The ratchet's own test blocks; the gate itself is
-        # report-only while it soaks. Baseline: web/knip-baseline.json.
+        # Layer boundaries (web/.dependency-cruiser.cjs), enforcing since the
+        # soak ended on 2026-10-31.
+        pnpm run boundaries --enforce
+        # Dead code (knip). The ratchet's own test runs first; the gate
+        # enforces against web/knip-baseline.json, which is empty.
         node scripts/knip-ratchet.test.mjs
-        node scripts/knip-ratchet.mjs --report-only
+        node scripts/knip-ratchet.mjs
         pnpm run lint
         pnpm run test
+        # Line coverage over all of web/src against web/coverage-baseline.txt
+        # (floor, drift band, fixed 80% minimum). Runs every scripts/*.test.mjs.
+        node scripts/coverage-ratchet.mjs
         pnpm run build
-        pnpm dlx jscpd@latest .
+        pnpm dlx jscpd@5.4.2 .
         cd ..
-        # TypeScript size/complexity soak. Lives here, not in the quality step,
-        # because it needs the node_modules this step just installed.
-        sh scripts/check-ts-budget.sh
 
   - name: node-site
     image: bash
@@ -163,11 +163,9 @@ steps:
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
         pnpm install --frozen-lockfile
         pnpm run lint
-        # site is the one package with no test script: it is an Astro content
-        # site with no runtime logic, and `pnpm run lint` (astro check) plus the
-        # build are its whole check surface. Stated here rather than hidden
-        # behind --if-present.
         pnpm run build
+        # Checks that every landing nav href resolves on the landing host (#273).
+        pnpm run test
 
   - name: node-sdk-ts
     image: bash
@@ -178,7 +176,11 @@ steps:
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
         pnpm install --frozen-lockfile
         pnpm run lint
-        pnpm run test
+        # Runs the same tests as `pnpm run test`, with line coverage over
+        # dist/esm. The gate holds it at the committed floor and at 80%.
+        report="$(mktemp)"
+        pnpm run coverage | tee "$report"
+        sh "$CI_WORKSPACE/scripts/check-sdk-coverage.sh" typescript node "$report"
         pnpm run build
 
   - name: python
@@ -193,9 +195,11 @@ steps:
         # Pin ruff: an unpinned install means a new ruff release changes what CI
         # enforces with no commit on our side. 0.16.0 shipped new defaults and
         # broke every build until sdks/python/pyproject.toml pinned the rule set.
-        python -m pip install build pytest 'ruff==0.16.0'
+        python -m pip install build pytest 'pytest-cov==6.2.1' 'ruff==0.16.0'
         if [ -f pyproject.toml ]; then python -m pip install -e .; fi
-        if find . \( -name 'test_*.py' -o -name '*_test.py' -o -path '*/tests/*.py' \) -print -quit | grep -q .; then PYTHONPATH=src python -m pytest; fi
+        report="$(mktemp)"
+        PYTHONPATH=src python -m pytest --cov --cov-report=term | tee "$report"
+        sh "$CI_WORKSPACE/scripts/check-sdk-coverage.sh" python python "$report"
         if find . -name '*.py' -print -quit | grep -q .; then python -m ruff check .; fi
         if [ -f pyproject.toml ]; then python -m build; fi
 
@@ -231,8 +235,12 @@ steps:
         # into a bind mount of the macOS workspace failed mid-extraction under
         # host load ("Install of phpunit/php-code-coverage failed ... Failed to
         # open directory /app/vendor/...", pipelines 283 and 288).
-        cd sdks/php
-        docker run --rm -v "$(pwd):/src:ro" composer:2.8 sh -c 'set -eu; cp -R /src/. /app; cd /app; composer install --no-interaction --prefer-dist --no-progress; ./vendor/bin/phpunit'
+        #
+        # scripts/ci-test.sh builds the pcov coverage driver in the container and
+        # runs phpunit with a text coverage report; the gate reads its total.
+        report="$(mktemp)"
+        (cd sdks/php && docker run --rm -v "$(pwd):/src:ro" composer:2.8 sh /src/scripts/ci-test.sh) | tee "$report"
+        sh scripts/check-sdk-coverage.sh php php "$report"
 
   # Quality gates run directly on the host so golangci-lint can use full git
   # history for diff-mode and the coverage profile can escape.
@@ -260,17 +268,36 @@ steps:
         # $TMPDIR/go-build* when disk runs low, including those of running builds.
         export GOTMPDIR="$PWD/.gotmp"
         mkdir -p "$GOTMPDIR"
+        # Go trims only entries unused for five days; this cache grew to 12G in
+        # two days on the shared build host. Cap it on entry and on exit, pass or
+        # fail: one quality run touches about 215 MiB, and 2 GiB holds about an
+        # hour of runs. Pipelines on this host share the cache, so a trim runs only
+        # when no other pipeline is registered as using it; deleting entries under
+        # a running build gave "no such file" failures (pipeline 1262). The pid is
+        # this shell's: $$$$ is how a Woodpecker command writes the shell's $$.
+        sh scripts/trim-go-cache.sh --enter "$GOCACHE" 2048 "$CI_PIPELINE_NUMBER" $$$$
+        trap 'sh scripts/trim-go-cache.sh --leave "$GOCACHE" 2048 "$CI_PIPELINE_NUMBER"' EXIT
         sh scripts/heal-go-modcache.sh
         # The gates' own tests run first: a gate that has stopped failing must
         # be reported before the gates it protects are trusted.
         sh scripts/gates_test.sh
         bash scripts/ghcr-prune_test.sh
         bash scripts/assert-version_test.sh
+        bash scripts/version-and-tag_test.sh
+        bash scripts/pin-images_test.sh
         bash scripts/check-pages_test.sh
         bash scripts/e2e-nightly_test.sh
+        bash scripts/trim-go-cache_test.sh
+        sh scripts/heal-go-toolchain_test.sh
+        sh scripts/check-govulncheck_test.sh
         sh scripts/diff-coverage_test.sh
         sh scripts/check-file-length.sh
         sh scripts/check-typed-boundaries.sh
+        sh scripts/check-claude-layout.sh
+        # Render the three kustomize overlays and assert on the output against
+        # scripts/infra-baseline.txt. Needs kustomize or kubectl on the runner;
+        # a missing tool fails the step.
+        go run ./scripts/infracheck
         # Create the origin/* remote-tracking refs (a plain `git fetch origin main`
         # only updates FETCH_HEAD), with enough depth for the diff base. Without
         # this golangci-lint's diff mode treats the whole tree as new. (A colon
@@ -285,9 +312,11 @@ steps:
         # old step ran only the diff-scoped half, unconditionally, so on a push
         # to main it compared main to itself and passed without reading a line.
         sh scripts/check-go-lint.sh
+        # Blocking vulnerability scan (#274), pinned govulncheck, live advisory db.
+        sh scripts/check-govulncheck.sh
         sh scripts/check-coverage.sh
-        # Changed-line coverage, report only until 2026-10-24 (then add
-        # --enforce). 80% of the coverable Go lines a PR adds must be executed;
+        # Changed-line coverage, enforcing since the soak ended on 2026-10-24.
+        # 80% of the coverable Go lines a PR adds must be executed;
         # diffs under 10 coverable lines are exempt. sdks/go is profiled too.
         # A measurement that cannot be made fails in report mode as well: a
         # missing profile, an unknown base, a profile listing fewer than 210
@@ -295,35 +324,41 @@ steps:
         # function but have no block in the profile. Same step in ci.yml.
         if [ "${CI_PIPELINE_EVENT:-}" = pull_request ]; then
           sh scripts/diff-coverage-profile.sh
-          sh scripts/diff-coverage.sh coverage/diff.out "origin/$CI_COMMIT_TARGET_BRANCH"
+          sh scripts/diff-coverage.sh --enforce coverage/diff.out "origin/$CI_COMMIT_TARGET_BRANCH"
         fi
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
-        pnpm dlx jscpd@latest .
+        pnpm dlx jscpd@5.4.2 .
 
   # Secret scan (gitleaks 8.30.1, scripts/secret-scan.sh). Pull requests scan their
-  # own commits, pushes to main and manual runs scan all history. Report-only until
-  # 2026-10-31: findings are printed and the step passes; flip SECRET_SCAN_MODE to
-  # enforce then. A scan that cannot run (shallow clone, missing gitleaks, scanned
-  # fewer commits than the floor) fails the step in both modes. Known hits in
-  # history are fingerprints in .gitleaksignore, which may only shrink. The wrapper
-  # tests itself against a planted fake secret first.
+  # own commits, a push to main scans the commits it added, and the nightly
+  # secret-scan-nightly cron and manual runs scan all history (a full scan took 10 to
+  # 19 minutes on a main push, nearly all of it inside gitleaks). Enforced: a finding
+  # or growth of .gitleaksignore fails the step. A scan that cannot run (shallow clone,
+  # missing gitleaks, scanned fewer commits than the floor) fails the step in every
+  # mode. Known hits in history are fingerprints in .gitleaksignore, which may only
+  # shrink. The wrapper tests itself against a planted fake secret first.
   - name: secret-scan
     image: bash
     environment:
       GITEA_READ_TOKEN:
         from_secret: gitea_read_token
-      SECRET_SCAN_MODE: report
+      SECRET_SCAN_MODE: enforce
       SECRET_SCAN_MIN_COMMITS: "400"
     commands:
       - |
         set -euo pipefail
         bash scripts/tests/secret-scan.test.sh
-        # The clone is shallow; the scan reads every commit and the PR base.
+        # The default clone is complete, so nothing is fetched unless it came out
+        # shallow. A pull request needs its target branch to diff against.
         git remote set-url origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
         git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-        git fetch --no-tags --unshallow origin || git fetch --no-tags --depth=2000 origin
-        if [ "${CI_PIPELINE_EVENT:-}" = pull_request ]; then
-          bash scripts/secret-scan.sh diff "origin/$CI_COMMIT_TARGET_BRANCH"
-        else
-          bash scripts/secret-scan.sh history
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --no-tags --unshallow origin || git fetch --no-tags --depth=2000 origin
+        elif [ "${CI_PIPELINE_EVENT:-}" = pull_request ]; then
+          git fetch --no-tags origin "+refs/heads/$CI_COMMIT_TARGET_BRANCH:refs/remotes/origin/$CI_COMMIT_TARGET_BRANCH"
         fi
+        case "${CI_PIPELINE_EVENT:-}" in
+          pull_request) bash scripts/secret-scan.sh diff "origin/$CI_COMMIT_TARGET_BRANCH" ;;
+          push) bash scripts/secret-scan.sh push "${CI_PREV_COMMIT_SHA:-}" ;;
+          *) bash scripts/secret-scan.sh history ;;
+        esac

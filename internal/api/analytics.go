@@ -43,11 +43,32 @@ func parseAnalyticsQuery(r *http.Request, projectID int64) (analytics.Query, err
 		start = end.AddDate(0, 0, -analyticsMaxDays)
 	}
 
+	environment := strings.TrimSpace(r.URL.Query().Get("environment"))
+	if environment != "" && !validEnvironment(environment) {
+		return analytics.Query{}, fmt.Errorf("environment must be 1 to 64 letters, digits, dots, underscores or hyphens")
+	}
+
 	return analytics.Query{
-		ProjectID: projectID,
-		Start:     start,
-		End:       end,
+		ProjectID:   projectID,
+		Start:       start,
+		End:         end,
+		Environment: environment,
 	}, nil
+}
+
+// validEnvironment accepts 1 to 64 letters, digits, dots, underscores and hyphens.
+func validEnvironment(v string) bool {
+	if v == "" || len(v) > 64 {
+		return false
+	}
+	for _, c := range v {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) resolveAnalyticsProjectID(r *http.Request) int64 {
@@ -62,33 +83,17 @@ func (s *Server) resolveAnalyticsProjectID(r *http.Request) int64 {
 	return s.projects.DefaultProjectID()
 }
 
-var analyticsRoutes = map[string]func(*Server, http.ResponseWriter, *http.Request, analytics.Query){
-	"overview":  (*Server).analyticsOverview,
-	"pages":     (*Server).analyticsPages,
-	"timeline":  (*Server).analyticsTimeline,
-	"referrers": (*Server).analyticsReferrers,
-	"segments":  (*Server).analyticsSegments,
-	"flow":      (*Server).analyticsFlow,
-	"scroll":    (*Server).analyticsScroll,
-	"dropout":   (*Server).analyticsDropout,
-}
-
-func (s *Server) serveAnalyticsQuery(w http.ResponseWriter, r *http.Request) {
-	projectID := s.resolveAnalyticsProjectID(r)
-
-	q, err := parseAnalyticsQuery(r, projectID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+// analyticsView serves one GET /api/v1/analytics/<view> route: it parses the
+// shared query once and hands it to the view's handler.
+func (s *Server) analyticsView(handler func(*Server, http.ResponseWriter, *http.Request, analytics.Query)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q, err := parseAnalyticsQuery(r, s.resolveAnalyticsProjectID(r))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		handler(s, w, r, q)
 	}
-
-	tail := strings.TrimPrefix(r.URL.Path, "/api/v1/analytics/")
-	handler, ok := analyticsRoutes[tail]
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	handler(s, w, r, q)
 }
 
 func (s *Server) analyticsOverview(w http.ResponseWriter, r *http.Request, q analytics.Query) {
@@ -228,6 +233,64 @@ func isoWeekNumber(t time.Time) int {
 	return (dayOfYear + jan1DOW) / 7
 }
 
+// pageViewProjectID resolves the project a page view belongs to from the
+// X-BugBarn-Project header or the project query parameter, falling back to the
+// default project.
+func (s *Server) pageViewProjectID(r *http.Request) int64 {
+	slug := r.Header.Get("X-BugBarn-Project")
+	if slug == "" {
+		slug = r.URL.Query().Get("project")
+	}
+	if slug != "" {
+		if proj, err := s.projects.Ensure(r.Context(), slug); err == nil && proj.ID != 0 {
+			return proj.ID
+		}
+	}
+	return s.projects.DefaultProjectID()
+}
+
+// splitReferrer returns the host and path of a referrer URL, or empty strings
+// when it is blank or does not parse.
+func splitReferrer(referrer string) (host, path string) {
+	if referrer == "" {
+		return "", ""
+	}
+	u, err := url.Parse(referrer)
+	if err != nil {
+		return "", ""
+	}
+	return u.Host, u.Path
+}
+
+// capPageViewProps keeps at most 10 props and cuts each value to 200 bytes.
+func capPageViewProps(in map[string]string) map[string]string {
+	props := make(map[string]string, len(in))
+	count := 0
+	for k, v := range in {
+		if count >= 10 {
+			break
+		}
+		if len(v) > 200 {
+			v = v[:200]
+		}
+		props[k] = v
+		count++
+	}
+	return props
+}
+
+// setPageViewEnvironment puts the environment in props, where the environment
+// filter reads it, so the page-view table needs no new column. It runs after the
+// props cap so the environment can never be the prop that is cut. An invalid
+// value is dropped.
+func setPageViewEnvironment(props map[string]string, field string) {
+	if env := strings.TrimSpace(field); validEnvironment(env) {
+		props["environment"] = env
+	} else if !validEnvironment(props["environment"]) {
+		delete(props, "environment")
+	}
+}
+
 func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
@@ -247,6 +310,7 @@ func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 		InteractionCount int               `json:"interactionCount"`
 		ExitPathname     string            `json:"exitPathname"`
 		Props            map[string]string `json:"props"`
+		Environment      string            `json:"environment"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
@@ -259,41 +323,10 @@ func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-
-	var projectID int64
-	slug := r.Header.Get("X-BugBarn-Project")
-	if slug == "" {
-		slug = r.URL.Query().Get("project")
-	}
-	if slug != "" {
-		if proj, err := s.projects.Ensure(ctx, slug); err == nil {
-			projectID = proj.ID
-		}
-	}
-	if projectID == 0 {
-		projectID = s.projects.DefaultProjectID()
-	}
-
-	var referrerHost, referrerPath string
-	if payload.Referrer != "" {
-		if u, err := url.Parse(payload.Referrer); err == nil {
-			referrerHost = u.Host
-			referrerPath = u.Path
-		}
-	}
-
-	props := make(map[string]string, len(payload.Props))
-	count := 0
-	for k, v := range payload.Props {
-		if count >= 10 {
-			break
-		}
-		if len(v) > 200 {
-			v = v[:200]
-		}
-		props[k] = v
-		count++
-	}
+	projectID := s.pageViewProjectID(r)
+	referrerHost, referrerPath := splitReferrer(payload.Referrer)
+	props := capPageViewProps(payload.Props)
+	setPageViewEnvironment(props, payload.Environment)
 
 	pv := analytics.PageView{
 		ProjectID:        projectID,
@@ -335,16 +368,35 @@ func (s *Server) serveAnalyticsSnippet(w http.ResponseWriter, r *http.Request) {
 	snippet := `(function(){
   var E="__ENDPOINT__",P="__PROJECT__";
   var vid=localStorage.getItem('_bb_vid');
-  if(!vid){vid=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36));localStorage.setItem('_bb_vid',vid);}
+  if(!vid){
+    vid=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36));
+    localStorage.setItem('_bb_vid',vid);
+  }
   var sid=sessionStorage.getItem('_bb_sid');
-  if(!sid){sid=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36));sessionStorage.setItem('_bb_sid',sid);}
+  if(!sid){
+    sid=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36));
+    sessionStorage.setItem('_bb_sid',sid);
+  }
   var t0=Date.now(),scroll=0,clicks=0,exitPath='';
-  window.addEventListener('scroll',function(){var s=Math.round(window.scrollY/(document.documentElement.scrollHeight-window.innerHeight||1)*100);if(s>scroll)scroll=s<100?s:100;},{passive:true});
-  document.addEventListener('click',function(e){clicks++;var a=e.target.closest('a');if(a&&a.hostname===location.hostname)exitPath=a.pathname;});
+  window.addEventListener('scroll',function(){
+    var s=Math.round(window.scrollY/(document.documentElement.scrollHeight-window.innerHeight||1)*100);
+    if(s>scroll)scroll=s<100?s:100;
+  },{passive:true});
+  document.addEventListener('click',function(e){
+    clicks++;var a=e.target.closest('a');
+    if(a&&a.hostname===location.hostname)exitPath=a.pathname;
+  });
   document.addEventListener('keydown',function(){clicks++;});
   function send(dur){
-    var payload=JSON.stringify({pathname:location.pathname,hostname:location.hostname,referrer:document.referrer||'',visitorId:vid,sessionId:sid,screenWidth:screen.width,duration:dur,maxScrollPct:scroll,interactionCount:clicks,exitPathname:exitPath,props:(window.__bb_analytics&&window.__bb_analytics.props)||{}});
-    navigator.sendBeacon?navigator.sendBeacon(E+'/api/v1/analytics/collect?project='+P,payload):fetch(E+'/api/v1/analytics/collect?project='+P,{method:'POST',body:payload,keepalive:true});
+    var payload=JSON.stringify({
+      pathname:location.pathname,hostname:location.hostname,referrer:document.referrer||'',
+      visitorId:vid,sessionId:sid,screenWidth:screen.width,duration:dur,
+      maxScrollPct:scroll,interactionCount:clicks,exitPathname:exitPath,
+      props:(window.__bb_analytics&&window.__bb_analytics.props)||{}
+    });
+    navigator.sendBeacon?
+      navigator.sendBeacon(E+'/api/v1/analytics/collect?project='+P,payload):
+      fetch(E+'/api/v1/analytics/collect?project='+P,{method:'POST',body:payload,keepalive:true});
   }
   document.readyState==='loading'?document.addEventListener('DOMContentLoaded',function(){send(0);}):send(0);
   document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')send(Date.now()-t0);});

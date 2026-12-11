@@ -29,17 +29,7 @@ A successful login sets two cookies:
 
 #### `bugbarn_session`
 
-The session token is a two-part string: `<payload>.<signature>`, where both parts are base64url-encoded (no padding).
-
-- **Payload**: base64url-encoded JSON:
-  ```json
-  {"u": "admin", "e": 1745826000, "n": "<random-nonce>"}
-  ```
-  - `u` — username
-  - `e` — Unix timestamp of expiry
-  - `n` — 32-byte random nonce (prevents signature re-use)
-
-- **Signature**: base64url-encoded HMAC-SHA256 over the raw payload bytes, keyed with `BUGBARN_SESSION_SECRET`
+The cookie value is an opaque random handle. It carries no claims: the server keeps the session in the `web_sessions` table, keyed by the SHA-256 of the handle, so a database leak exposes no usable cookie. The cookie is checked on every request against that row (user, expiry, and for OIDC logins the refresh token).
 
 Cookie attributes:
 - `HttpOnly: true` — not accessible from JavaScript
@@ -62,7 +52,7 @@ Cookie attributes:
 
 The default session lifetime is **12 hours**. This can be changed by setting `BUGBARN_SESSION_TTL_SECONDS` to a positive integer number of seconds.
 
-Sessions are **stateless**: there is no server-side session store. Validity is determined entirely by the HMAC signature and the expiry timestamp embedded in the cookie. If `BUGBARN_SESSION_SECRET` is not set, a random secret is generated at startup and sessions will not survive a process restart.
+Sessions are **server-side**. The reader replicas read `web_sessions` from their own mount of the database and send every create, refresh and delete to the writer (`internal/sessionstore`). A session ends at its expiry, at an absolute lifetime cap, when the user logs out, or when the identity provider rejects the refresh token. `BUGBARN_SESSION_SECRET` is no longer part of the cookie format.
 
 ### Password Storage
 
@@ -90,7 +80,7 @@ X-BugBarn-Api-Key: <plaintext-key>
 | Scope | Permitted endpoints |
 |---|---|
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session |
-| `ingest` | `POST /api/v1/events` and `POST /api/v1/logs` only |
+| `ingest` | `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases` only |
 
 An `ingest`-scoped key presented to any other protected endpoint receives `403 Forbidden`.
 
@@ -111,7 +101,9 @@ A static env-var key is always `full`-scoped and is not bound to any project (`p
 
 ### Database Keys
 
-Keys created with `bugbarn apikey create` are stored in the `api_keys` table. They are bound to a specific project and can have either scope. The `bugbarn apikey create` CLI command generates a 32-byte random key, prints the plaintext once, and stores only the SHA-256 hash.
+Keys created with `bugbarn apikey create` are stored in the `api_keys` table. They are bound to a specific project and have one of the scopes `full`, `ingest` or `read`. The `bugbarn apikey create` CLI command generates a 32-byte random key, prints the plaintext once, and stores only the SHA-256 hash.
+
+To check whether a leaked key is live, hash the value (hex SHA-256) elsewhere and run `bugbarn apikey find --sha256-prefix=<first 6 or more hex characters>` in the writer pod. It prints the id, name, project, scope and last use of each match and never the stored hash. Revoke it with `bugbarn apikey revoke --id=<id> --sha256-prefix=<same prefix>` (the key with that id must match the prefix, so a wrong id revokes nothing) or with `DELETE /api/v1/apikeys/{id}`.
 
 When both a static env-var key and database keys are configured, the static key is checked first.
 
@@ -191,8 +183,12 @@ All other API endpoints use a configurable origin allowlist set via the `BUGBARN
 
 Exposing an API key in browser JavaScript is acceptable for `ingest`-scoped keys because:
 
-1. An `ingest`-scoped key is only accepted at `POST /api/v1/events` and `POST /api/v1/logs`. It cannot read issues, events, settings, or any other data.
+1. An `ingest`-scoped key is only accepted at `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases`. It cannot read issues, events, settings, or any other data.
 2. The worst an attacker who intercepts the key can do is submit fabricated error events, which have no impact on application security or confidentiality.
 3. The key is bound to a specific project, so any noise is isolated to that project.
 
 `full`-scoped keys should never be used in browser-side code.
+
+## Who is using a key
+
+`ingest.Handler.CheckAPIKey` is the one place every key-authenticated request passes, on the ingest paths and on the authenticated routes. It records the key's row id (`bugbarn.caller.api_key_id`) and the User-Agent (`bugbarn.caller.user_agent`, cut at 120 characters) on the server span, and logs `api key used` at INFO once per key and user agent per hour, with the project, scope, client address and path. A key that only calls now and then therefore shows up in `bb logs` with its id. The id is the `api_keys` row id, `0` for the static key and for setup keys. The key and its hash are never logged; `bugbarn apikey find` maps a hash prefix to an id.

@@ -27,6 +27,7 @@ import {
   userAvatarBtn,
 } from "./core.js";
 import { login, loadSession, logout, renderLogin } from "./http.js";
+import { initBrandTrace } from "./brandtrace.js";
 import { initIAMBarnWidgets } from "./iambarn.js";
 import { requestNotificationPermission, stopLiveStream } from "./live.js";
 import { refreshAll, route, setRouteStatus } from "./router.js";
@@ -41,7 +42,6 @@ import {
   renderEnvSwitcher,
   renderPickerList,
 } from "./views-projects.js";
-import { loadIssues } from "./views-issues.js";
 import { registerAppActions } from "./app-actions.js";
 
 registerAppActions({ refreshAll, loadProjects, setRouteStatus });
@@ -154,6 +154,7 @@ pickerFilter?.addEventListener("input", () => {
 
 pickerFilter?.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { closePicker(); pickerBtn?.focus(); }
+  if (e.key === "Enter") { pickerList?.querySelector<HTMLButtonElement>(".picker-item")?.click(); e.preventDefault(); }
   if (e.key === "ArrowDown") { (pickerList?.querySelector<HTMLButtonElement>(".picker-item") )?.focus(); e.preventDefault(); }
 });
 
@@ -169,7 +170,7 @@ envSelect?.addEventListener("change", () => {
   const env = (envSelect as HTMLSelectElement).value;
   state.currentEnv = env;
   localStorage.setItem(envKey, env);
-  void loadIssues();
+  void refreshAll();
 });
 
 scopeBtn?.addEventListener("click", openScopeSheet);
@@ -191,6 +192,7 @@ void start();
 async function start(): Promise<void> {
   await instrumentationReady;
   void initFunnelBarn();
+  void initBrandTrace();
   void initSelfReporting();
   void initIAMBarnWidgets();
 
@@ -230,7 +232,7 @@ async function start(): Promise<void> {
 declare global {
   interface Window {
     funnelbarn?: {
-      init(options: { apiKey: string; endpoint: string }): void;
+      init(options: { apiKey: string; endpoint: string; recording?: boolean }): void;
       page(): void;
       track(name: string, properties?: Record<string, unknown>): void;
     };
@@ -269,7 +271,7 @@ async function initFunnelBarn(): Promise<void> {
 
   if (typeof window.funnelbarn?.init !== "function") return;
 
-  window.funnelbarn.init({ apiKey, endpoint });
+  window.funnelbarn.init({ apiKey, endpoint, recording: true });
   window.funnelbarn.page();
 
   // Track subsequent hash-based route changes as additional page views.
@@ -284,9 +286,14 @@ async function initFunnelBarn(): Promise<void> {
 
 let selfReportApiKey = "";
 let selfReportProject = "";
+let selfReportEnvironment = "";
+// A render loop must not turn one bug into thousands of events.
+const maxSelfReportsPerPage = 20;
+let selfReportsSent = 0;
 
 function sendErrorEnvelope(error: unknown): void {
-  if (!selfReportApiKey) return;
+  if (!selfReportApiKey || selfReportsSent >= maxSelfReportsPerPage) return;
+  selfReportsSent++;
   const err = error instanceof Error ? error : new Error(String(error));
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -307,6 +314,7 @@ function sendErrorEnvelope(error: unknown): void {
     attributes: {
       url: location.href,
       userAgent: navigator.userAgent,
+      ...(selfReportEnvironment ? { environment: selfReportEnvironment } : {}),
     },
     sender: { sdk: { name: "bugbarn.web", version: "0.1.0" } },
   });
@@ -331,7 +339,7 @@ function parseStack(stack?: string): Array<{ file: string; line: number; column:
 }
 
 async function initSelfReporting(): Promise<void> {
-  let cfg: { bugbarn?: { enabled: boolean; apiKey?: string; project?: string } };
+  let cfg: { bugbarn?: { enabled: boolean; apiKey?: string; project?: string; environment?: string } };
   try {
     const res = await fetch("/api/v1/runtime-config");
     if (!res.ok) return;
@@ -345,6 +353,7 @@ async function initSelfReporting(): Promise<void> {
 
   selfReportApiKey = bb.apiKey;
   selfReportProject = bb.project ?? "";
+  selfReportEnvironment = bb.environment ?? "";
 
   window.addEventListener("error", (ev) => {
     if (ev.error) sendErrorEnvelope(ev.error);

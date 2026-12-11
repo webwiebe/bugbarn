@@ -212,7 +212,7 @@ Used to enforce per-alert, per-issue cooldowns.
 | `name` | `TEXT` | Human-readable label |
 | `project_id` | `INTEGER` | Foreign key → `projects(id)`. Requests authenticated with this key are scoped to this project |
 | `key_sha256` | `TEXT UNIQUE` | SHA-256 hex digest of the plaintext key. The plaintext is never stored |
-| `scope` | `TEXT` | `full` (all endpoints) or `ingest` (`POST /api/v1/events` and `POST /api/v1/logs` only) |
+| `scope` | `TEXT` | `full` (all endpoints), `ingest` (`POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases` only) or `read` (`GET` only) |
 | `created_at` | `TEXT` | Row creation timestamp |
 | `last_used_at` | `TEXT` | Updated on every successful authentication |
 
@@ -432,6 +432,10 @@ A project may opt out (or explicitly in) via `projects.sampling_mode`; the thres
 Events are expired by an hourly sweep on the writer. The deployment-wide window is `BUGBARN_EVENT_RETENTION_DAYS`; a project may carry a shorter one in `projects.retention_days`, which the sweep honours in a second pass after the global one. A per-project window may only be shorter — the global pass has already deleted anything past the deployment window, so a longer value would promise data that is not there, and the API caps it.
 
 The two passes use different indexes on purpose. The global sweep is served by `idx_events_received_at (received_at, id)`; adding a `project_id` predicate to it would stop the scan short-circuiting at `LIMIT` and reintroduce the full-table scan that made the sweep take 98 seconds and starve ingest. The per-project pass is a separate statement shaped for `idx_events_project_received_at (project_id, received_at DESC, id DESC)`, whose leading column is the project.
+
+### Release rows
+
+The same sweep keeps each project's newest 1000 release rows (`retention.ReleasesPerProject`), newest by insertion id, since `observed_at` comes from the client. The projects over the cap are found with a covering scan of `idx_releases_project_observed_at` on the read pool; the write connection only runs the bounded deletes, at most 50 batches of 2000 per sweep. No table refers to a release row by id, so deleting one leaves issues and events intact.
 
 ## Index Strategy
 

@@ -65,7 +65,7 @@ for pipe in build-and-test:1 release:2 deploy-production:2; do
   { [ "$n" -eq "$want" ] && grep -q '__VERSION__' "$f"; } && s=0 || s=1
   check "${pipe%%:*} substitutes the version and runs the smoke $want time(s)" "$s"
 done
-{ grep -q -- '--build-arg COMMIT=' "$REPO/.woodpecker/build-and-test.yaml" \
+{ grep -q -- '--build-arg COMMIT=' "$REPO/.woodpecker/build-images.yaml" \
   && grep -q -- '-X main.Commit=${COMMIT}' "$REPO/deploy/docker/service.Dockerfile"; } && s=0 || s=1
 check "image build passes the commit to the binary" "$s"
 grep -q 'PREV_VERSION' "$REPO/.woodpecker/deploy-production.yaml" && s=0 || s=1

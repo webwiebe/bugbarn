@@ -91,6 +91,8 @@ bb mute issue-000042 --mode forever    # mute permanently
 bb unmute issue-000042                 # unmute
 ```
 
+Flags may be written before or after the issue id. `--project <slug>` on these four looks the id up inside that project.
+
 ### Logs
 
 ```sh
@@ -99,6 +101,7 @@ bb logs --limit 200                    # more entries
 bb logs --level warn                   # only warnings and above
 bb logs --level error --project backend
 bb logs --query "failed"               # search log messages
+bb logs --env staging                  # only entries from one environment (not with --follow)
 bb logs -f                             # live-tail via SSE
 bb logs -f --level error               # stream only errors
 bb logs -f --project backend           # stream one project
@@ -119,6 +122,11 @@ bb projects --create "My App" --slug my-app
 bb monitors                            # check-in monitors of the current project (JSON)
 bb monitors --project geo              # another project
 bb monitors --project geo --delete pending-sweep   # delete one; its issues stay
+bb environments --project geo           # environments with issue counts and last activity (JSON)
+bb projects --merge geo-staging --into geo --env staging   # merge a legacy project into geo and stamp the environment
+bb projects --archive geo-staging   # archive a project that got nothing for 7 days; prints its last event time
+bb projects --unarchive geo-staging
+bb projects --archived               # list the archived projects (JSON, with usage counts)
 ```
 
 Monitors that are failing or missed come first. Each entry has `slug`, `state` (`ok`, `missed`, `error`), `lastCheckInAt`, `intervalSeconds`, `graceSeconds` and `dueBy`. Monitors on a cron schedule also carry `schedule` and `timezone` (and `intervalSeconds` is `0`).
@@ -127,7 +135,12 @@ Monitors that are failing or missed come first. Each entry has `slug`, `state` (
 
 ```sh
 bb apikeys                             # list all API keys (no secrets shown)
+bb apikeys env 12 staging              # bind key 12 to an environment
+bb apikeys env 12 ""                   # release it
 ```
+
+Events and log lines sent with a bound key are stored with the key's
+environment, whatever the sender wrote.
 
 ### Interactive TUI
 
@@ -182,7 +195,7 @@ Config file: `~/.config/bugbarn/cli.json` (override with `BB_CONFIG` env var).
 
 ### Telemetry
 
-When authenticated with an API key, `bb` reports its own errors back to BugBarn (project: `bb-cli`). Disable with:
+When authenticated with an API key, `bb` reports its own faults back to BugBarn (project: `bb-cli`): a 5xx answer, a request that fails on the way, or an answer it cannot read. A mistyped command, an unknown project, a 4xx answer and a key request nobody approved are only printed. Disable reporting with:
 
 ```sh
 bb login --url ... --api-key ... --no-telemetry

@@ -10,7 +10,6 @@ import (
 
 	"github.com/wiebe-xyz/bugbarn/internal/event"
 	"github.com/wiebe-xyz/bugbarn/internal/fingerprint"
-	"github.com/wiebe-xyz/bugbarn/internal/worker"
 )
 
 // openForMigration opens a store with the background migration off, so each
@@ -38,7 +37,7 @@ func migrationEvent(observed time.Time) event.Event {
 // withFingerprint builds the ProcessedEvent the ingest path produces when the
 // event carries fp: the material and explanation are still derived from the
 // event, exactly as worker.ProcessRecord does for an SDK override.
-func withFingerprint(evt event.Event, fp, material string) worker.ProcessedEvent {
+func withFingerprint(evt event.Event, fp, material string) event.ProcessedEvent {
 	snapshot := fingerprint.SnapshotFor(evt)
 	if material == "" {
 		material = snapshot.Material
@@ -46,7 +45,7 @@ func withFingerprint(evt event.Event, fp, material string) worker.ProcessedEvent
 	evt.Fingerprint = fp
 	evt.FingerprintMaterial = material
 	evt.FingerprintExplanation = snapshot.Explanation
-	return worker.ProcessedEvent{
+	return event.ProcessedEvent{
 		Event:                  evt,
 		Fingerprint:            fp,
 		FingerprintMaterial:    material,
@@ -252,5 +251,31 @@ func TestMigrateFingerprintsLeavesCollidingIssueAloneByDefault(t *testing.T) {
 	var stale int
 	if err := store.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE fingerprint = ?`, oldFP).Scan(&stale); err != nil || stale != 1 {
 		t.Fatalf("the colliding issue must keep its old fingerprint, found %d (err %v)", stale, err)
+	}
+}
+
+// The scan for stale fingerprints reads on the read pool: it finishes while a
+// transaction holds the only write connection.
+func TestMigrateFingerprintsScanLeavesWriteConnectionAlone(t *testing.T) {
+	t.Parallel()
+	store := openForMigration(t)
+	evt := migrationEvent(time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC))
+	if _, _, _, _, err := store.PersistProcessedEvent(context.Background(), event.ProcessedEvent{
+		Event: evt, Fingerprint: fingerprint.Fingerprint(evt),
+		FingerprintMaterial: fingerprint.SnapshotFor(evt).Material, FingerprintExplanation: fingerprint.SnapshotFor(evt).Explanation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := store.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := store.migrateFingerprints(ctx); err != nil {
+		t.Fatalf("scan while the write connection is held: %v", err)
 	}
 }

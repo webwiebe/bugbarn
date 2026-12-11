@@ -2,59 +2,39 @@ from __future__ import annotations
 
 import io
 import threading
-import time
 import unittest
 import urllib.error
 from contextlib import redirect_stderr
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from support import StubIngest, make_event, wait_for
 
 from bugbarn import client
-from bugbarn.client import CheckIn, Envelope, Transport
+from bugbarn.client import CheckIn, Transport
 
 
-class _StallingIngest:
+class _StallingIngest(StubIngest):
     """Ingest that never answers its first *stalls* requests, then answers *status*."""
 
     def __init__(self, stalls: int = 1, status: int = 202) -> None:
         self.attempts = 0
-        self.received: list[str] = []
-        self.first = threading.Event()
+        self.stalls = stalls
+        self.status = status
         self.release = threading.Event()
-        owner = self
+        super().__init__()
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self) -> None:
-                length = int(self.headers.get("content-length", 0))
-                self.rfile.read(length)
-                owner.attempts += 1
-                if owner.attempts <= stalls:
-                    owner.first.set()
-                    owner.release.wait(timeout=10)
-                    return
-                owner.received.append(self.path)
-                self.send_response(status)
-                self.end_headers()
-
-            def log_message(self, *args: object) -> None:
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    def respond(self, handler) -> None:
+        self.attempts += 1
+        if self.attempts <= self.stalls:
+            self.first.set()
+            self.release.wait(timeout=10)
+            return
+        self.received.append(handler.path)
+        handler.send_response(self.status)
+        handler.end_headers()
 
     def close(self) -> None:
         self.release.set()
-        self.server.shutdown()
-        self.server.server_close()
-
-
-def _wait_for(condition, seconds: float = 8.0) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.05)
-    return False
+        super().close()
 
 
 def _fast_check_ins(transport: Transport, delays: tuple[float, ...] = (0.0, 0.01, 0.01)) -> Transport:
@@ -63,14 +43,25 @@ def _fast_check_ins(transport: Transport, delays: tuple[float, ...] = (0.0, 0.01
     return transport
 
 
-def _event() -> Envelope:
-    return Envelope(
-        timestamp="2026-10-31T00:00:00Z",
-        severityText="ERROR",
-        body="boom",
-        exception_type="Exception",
-        exception_message="boom",
-    )
+def _in_step(transport: Transport, ingest: _StallingIngest) -> Transport:
+    """Keep the check-in attempts in step with *ingest* on a slow host.
+
+    The short limit applies only to attempts the ingest stalls, so an answered one
+    cannot time out, and the next attempt starts after the ingest counted this one.
+    """
+    post = transport._post
+    made: list[str] = []
+
+    def counted(url, body, what, *, timeout=2, warn=True):
+        made.append(url)
+        if len(made) > ingest.stalls:
+            timeout = 30
+        delivered = post(url, body, what, timeout=timeout, warn=warn)
+        wait_for(lambda: ingest.attempts >= len(made))
+        return delivered
+
+    transport._post = counted
+    return transport
 
 
 class TransportTimeoutTests(unittest.TestCase):
@@ -80,12 +71,12 @@ class TransportTimeoutTests(unittest.TestCase):
         try:
             with redirect_stderr(io.StringIO()):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(_wait_for(ingest.first.is_set))
+                self.assertTrue(wait_for(ingest.first.is_set))
 
                 # With a single attempt the stalled request is given up after the read limit.
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
 
-                self.assertTrue(_wait_for(lambda: bool(ingest.received)), "nothing sent after the timeout")
+                self.assertTrue(wait_for(lambda: bool(ingest.received)), "nothing sent after the timeout")
             self.assertEqual(ingest.received, ["/api/v1/monitors/job/check-ins"])
             self.assertTrue(transport._worker.is_alive())
         finally:
@@ -96,12 +87,12 @@ class TransportTimeoutTests(unittest.TestCase):
 class CheckInRetryTests(unittest.TestCase):
     def test_a_stalled_check_in_is_retried_and_stays_quiet_once_delivered(self) -> None:
         ingest = _StallingIngest(stalls=2)
-        transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url))
+        transport = _in_step(_fast_check_ins(Transport(api_key="k", endpoint=ingest.url)), ingest)
         try:
             err = io.StringIO()
             with redirect_stderr(err):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(transport.flush(timeout=5))
+                self.assertTrue(transport.flush(timeout=60))
             self.assertEqual(ingest.attempts, 3)
             self.assertEqual(ingest.received, ["/api/v1/monitors/job/check-ins"])
             self.assertEqual(err.getvalue(), "")
@@ -111,12 +102,12 @@ class CheckInRetryTests(unittest.TestCase):
 
     def test_a_check_in_that_never_gets_through_warns_after_the_last_attempt(self) -> None:
         ingest = _StallingIngest(stalls=99)
-        transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url))
+        transport = _in_step(_fast_check_ins(Transport(api_key="k", endpoint=ingest.url)), ingest)
         try:
             err = io.StringIO()
             with redirect_stderr(err):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(transport.flush(timeout=5))
+                self.assertTrue(transport.flush(timeout=60))
             self.assertEqual(ingest.attempts, 3)
             self.assertEqual(err.getvalue().count("check-in dropped"), 1)
             self.assertTrue(transport._worker.is_alive())
@@ -126,12 +117,12 @@ class CheckInRetryTests(unittest.TestCase):
 
     def test_a_check_in_the_ingest_rejects_is_not_retried(self) -> None:
         ingest = _StallingIngest(stalls=0, status=401)
-        transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url))
+        transport = _in_step(_fast_check_ins(Transport(api_key="k", endpoint=ingest.url)), ingest)
         try:
             err = io.StringIO()
             with redirect_stderr(err):
                 transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-                self.assertTrue(transport.flush(timeout=5))
+                self.assertTrue(transport.flush(timeout=60))
             self.assertEqual(ingest.attempts, 1)
             self.assertIn("HTTP 401", err.getvalue())
         finally:
@@ -143,9 +134,9 @@ class CheckInRetryTests(unittest.TestCase):
         transport = _fast_check_ins(Transport(api_key="k", endpoint=ingest.url), delays=(0.0, 60.0))
         try:
             transport.submit_check_in(CheckIn(slug="job", body={"status": "ok"}))
-            self.assertTrue(_wait_for(ingest.first.is_set))
+            self.assertTrue(wait_for(ingest.first.is_set))
             self.assertFalse(transport.close(timeout=0.3))
-            self.assertTrue(_wait_for(lambda: not transport._worker.is_alive()))
+            self.assertTrue(wait_for(lambda: not transport._worker.is_alive()))
             self.assertEqual(ingest.attempts, 1)
         finally:
             ingest.close()
@@ -156,7 +147,7 @@ class CheckInRetryTests(unittest.TestCase):
         try:
             err = io.StringIO()
             with redirect_stderr(err):
-                transport.submit(_event())
+                transport.submit(make_event())
                 self.assertTrue(transport.flush(timeout=5))
             self.assertEqual(ingest.attempts, 1)
             self.assertIn("event dropped", err.getvalue())

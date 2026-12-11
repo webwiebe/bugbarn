@@ -2,10 +2,10 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -14,11 +14,11 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
-func (s *IssueStore) ListIssues(ctx context.Context) ([]Issue, error) {
-	return s.ListIssuesFiltered(ctx, IssueFilter{})
+func (s *IssueStore) ListIssues(ctx context.Context) ([]domain.Issue, error) {
+	return s.ListIssuesFiltered(ctx, domain.IssueFilter{})
 }
 
-func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter IssueFilter) (_ []Issue, retErr error) {
+func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.IssueFilter) (_ []domain.Issue, retErr error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.ListIssuesFiltered")
 	defer func() {
 		if retErr != nil {
@@ -43,22 +43,37 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter IssueFilter)
 	// fromArgs holds bindings for subquery ?-placeholders in the FROM clause.
 	// They must come before whereArgs in the final args slice.
 	fromClause, fromArgs := buildIssueFromClause(facetFilters, projectID)
+	fromClause = s.listIndexHint(ctx, fromClause, filter, allProjects, hasGroupFilter, len(facetFilters))
 
 	// Combine: subquery bindings first (appear in FROM clause), then WHERE bindings.
 	args := append(fromArgs, whereArgs...)
 
 	sqlQuery := buildIssueListQuery(fromClause, conditions, orderBy, filter)
 
-	rows, err := s.readDB().QueryContext(ctx, sqlQuery, args...)
+	began := time.Now()
+	rows, err := s.queryTimed(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, wrapErr(err, "list issues")
 	}
 	defer rows.Close()
 
-	issues, err := scanIssueRows(rows)
+	issues, bytesRead, err := scanIssueRows(rows)
+	// Give the connection back before the queries below (the plan, the project
+	// limits): a request that holds one while it waits for a second deadlocks the
+	// pool when as many requests as connections do the same.
+	rows.Close()
 	if err != nil {
 		return nil, err
 	}
+	span.SetAttributes(
+		attribute.Int("db.rows", len(issues)),
+		attribute.Int("db.bytes_read", bytesRead),
+		attribute.Int64("db.query_scan_ms", time.Since(began).Milliseconds()),
+		attribute.Bool("db.lean", filter.Lean),
+		attribute.String("db.query_shape", queryShape(fromClause, filter)),
+		attribute.String("db.plan", s.queryPlanText(ctx, sqlQuery, args...)),
+	)
+	rows.annotate(span, s.readDB())
 	s.annotateSampleRates(ctx, issues)
 	return issues, nil
 }
@@ -68,7 +83,8 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter IssueFilter)
 //
 // The threshold lookup is cached per project, and an issue list is almost always
 // one project, so this is a map hit per row rather than a query per row.
-func (s *core) annotateSampleRates(ctx context.Context, issues []Issue) {
+func (s *core) annotateSampleRates(ctx context.Context, issues []domain.Issue) {
+	s.preloadLimits(ctx, issues)
 	thresholds := make(map[int64]int64)
 	for i := range issues {
 		projectID := issues[i].ProjectID
@@ -84,13 +100,17 @@ func (s *core) annotateSampleRates(ctx context.Context, issues []Issue) {
 // buildIssueListQuery assembles the SELECT/FROM/WHERE/ORDER BY/LIMIT SQL for the
 // issue list query from the already-built FROM clause, WHERE conditions, and
 // ORDER BY expression.
-func buildIssueListQuery(fromClause string, conditions []string, orderBy string, filter IssueFilter) string {
+func buildIssueListQuery(fromClause string, conditions []string, orderBy string, filter domain.IssueFilter) string {
+	material, explanation, representative := "i.fingerprint_material", "i.fingerprint_explanation_json", "i.representative_event_json"
+	if filter.Lean {
+		material, explanation, representative = leanIssueColumns()
+	}
 	sqlQuery := `
 SELECT
 	i.id,
 	i.fingerprint,
-	i.fingerprint_material,
-	i.fingerprint_explanation_json,
+	` + material + `,
+	` + explanation + `,
 	i.title,
 	i.normalized_title,
 	i.exception_type,
@@ -103,7 +123,7 @@ SELECT
 	i.first_seen,
 	i.last_seen,
 	i.event_count,
-	i.representative_event_json,
+	` + representative + `,
 	COALESCE(p.slug, '') AS project_slug,
 	i.issue_number,
 	COALESCE(p.issue_prefix, '') AS issue_prefix,
@@ -127,26 +147,43 @@ ORDER BY ` + orderBy
 }
 
 // scanIssueRows materializes all rows from an issue list query into a slice.
-func scanIssueRows(rows *sql.Rows) ([]Issue, error) {
-	issues := []Issue{}
+// It also returns the bytes of the wide columns it read, for the list span.
+func scanIssueRows(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}) ([]domain.Issue, int, error) {
+	issues := []domain.Issue{}
+	var bytesRead int
 	for rows.Next() {
-		issue, err := scanIssue(rows)
+		issue, n, err := scanIssueSized(rows)
 		if err != nil {
-			return nil, wrapErr(err, "scan issue")
+			return nil, 0, wrapErr(err, "scan issue")
 		}
+		bytesRead += n
 		issues = append(issues, issue)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, wrapErr(err, "list issues")
+		return nil, 0, wrapErr(err, "list issues")
 	}
-	return issues, nil
+	return issues, bytesRead, nil
+}
+
+// leanIssueColumns are the three wide columns of the list query in their lean
+// form. The representative event is a full event, many kilobytes on overflow
+// pages, and the list reads one word from it, so the stored severity stands in.
+// COALESCE evaluates its arguments in order and stops at the first value, so
+// the event is only read for a row whose severity the backfill has not set.
+func leanIssueColumns() (material, explanation, representative string) {
+	return "''", "'[]'",
+		"json_object('severity', COALESCE(i.severity, json_extract(i.representative_event_json, '$.severity'), ''))"
 }
 
 // facetFilter is a single non-empty facet key/value constraint.
 type facetFilter struct{ k, v string }
 
 // collectFacetFilters returns the filter's non-empty facet key/value pairs.
-func collectFacetFilters(filter IssueFilter) []facetFilter {
+func collectFacetFilters(filter domain.IssueFilter) []facetFilter {
 	var facetFilters []facetFilter
 	for fk, fv := range filter.Facets {
 		if strings.TrimSpace(fk) != "" && strings.TrimSpace(fv) != "" {
@@ -181,7 +218,7 @@ func buildIssueFromClause(facetFilters []facetFilter, projectID int64) (string, 
 }
 
 // issueOrderBy maps the filter's sort/status to the ORDER BY clause.
-func issueOrderBy(filter IssueFilter) string {
+func issueOrderBy(filter domain.IssueFilter) string {
 	var orderBy string
 	switch filter.Sort {
 	case "first_seen":
@@ -200,7 +237,7 @@ func issueOrderBy(filter IssueFilter) string {
 // issueWhereConditions builds the WHERE conditions and their bound args from the
 // project/group scope and the filter's status/query.
 func issueWhereConditions(
-	filter IssueFilter, projectID int64, allProjects bool, groupIDs []int64, hasGroupFilter bool,
+	filter domain.IssueFilter, projectID int64, allProjects bool, groupIDs []int64, hasGroupFilter bool,
 ) (conditions []string, whereArgs []any) {
 	if hasGroupFilter {
 		placeholders := make([]string, len(groupIDs))
@@ -245,29 +282,29 @@ func issueWhereConditions(
 	return conditions, whereArgs
 }
 
-func (s *IssueStore) GetIssue(ctx context.Context, issueID string) (Issue, error) {
+func (s *IssueStore) GetIssue(ctx context.Context, issueID string) (domain.Issue, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.GetIssue")
 	defer span.End()
 	span.SetAttributes(attribute.String("issue_id", issueID))
 	rowID, err := s.IssueRowIDByDisplayID(ctx, issueID)
 	if err != nil {
-		return Issue{}, err
+		return domain.Issue{}, err
 	}
 	return s.issueByRowID(ctx, rowID)
 }
 
 // IssueByFingerprint loads the issue of a project that carries fingerprint.
-func (s *IssueStore) IssueByFingerprint(ctx context.Context, projectID int64, fingerprint string) (Issue, error) {
+func (s *IssueStore) IssueByFingerprint(ctx context.Context, projectID int64, fingerprint string) (domain.Issue, error) {
 	var rowID int64
 	err := s.readDB().QueryRowContext(ctx,
 		`SELECT id FROM issues WHERE project_id = ? AND fingerprint = ?`, projectID, fingerprint).Scan(&rowID)
 	if err != nil {
-		return Issue{}, wrapNotFound(err, "issue not found")
+		return domain.Issue{}, wrapNotFound(err, "issue not found")
 	}
 	return s.issueByRowID(ctx, rowID)
 }
 
-func (s *IssueStore) issueByRowID(ctx context.Context, rowID int64) (Issue, error) {
+func (s *IssueStore) issueByRowID(ctx context.Context, rowID int64) (domain.Issue, error) {
 	const sel = `
 SELECT
 	i.id,
@@ -299,18 +336,47 @@ WHERE i.id = ?`
 	row := s.readDB().QueryRowContext(ctx, sel, rowID)
 	issue, err := scanIssue(row)
 	if err != nil {
-		return Issue{}, wrapNotFound(err, "issue not found")
+		return domain.Issue{}, wrapNotFound(err, "issue not found")
 	}
 	issue.SampleRate = int(sampleRateFor(int64(issue.EventCount), s.sampleAfterFor(ctx, issue.ProjectID)))
 	return issue, nil
 }
 
+// parseIssueTimes fills the issue's time fields from their stored text. First
+// and last seen are required; the resolved, reopened and regressed times are
+// empty on an issue that never had them, so a parse failure leaves them zero.
+func parseIssueTimes(issue *domain.Issue, firstSeen, lastSeen, resolvedAt, reopenedAt, lastRegressedAt string) error {
+	parsedFirstSeen, err := parseTime(firstSeen)
+	if err != nil {
+		return err
+	}
+	parsedLastSeen, err := parseTime(lastSeen)
+	if err != nil {
+		return err
+	}
+	issue.FirstSeen = parsedFirstSeen
+	issue.LastSeen = parsedLastSeen
+	issue.ResolvedAt, _ = parseTime(resolvedAt)
+	issue.ReopenedAt, _ = parseTime(reopenedAt)
+	issue.LastRegressedAt, _ = parseTime(lastRegressedAt)
+	return nil
+}
+
 func scanIssue(scanner interface {
 	Scan(dest ...any) error
-}) (Issue, error) {
+}) (domain.Issue, error) {
+	issue, _, err := scanIssueSized(scanner)
+	return issue, err
+}
+
+// scanIssueSized is scanIssue that also reports the bytes of the wide columns
+// (fingerprint material, explanation and representative event) it read.
+func scanIssueSized(scanner interface {
+	Scan(dest ...any) error
+}) (domain.Issue, int, error) {
 	var (
 		id                int64
-		issue             Issue
+		issue             domain.Issue
 		representativeRaw []byte
 		explanationRaw    []byte
 		firstSeen         string
@@ -345,28 +411,18 @@ func scanIssue(scanner interface {
 		&issue.ProjectID,
 		&issue.FirstRelease,
 	); err != nil {
-		return Issue{}, err
+		return domain.Issue{}, 0, err
 	}
 	if err := unmarshalStringSlice(explanationRaw, &issue.FingerprintExplanation); err != nil {
-		return Issue{}, err
+		return domain.Issue{}, 0, err
 	}
 	if err := json.Unmarshal(representativeRaw, &issue.RepresentativeEvent); err != nil {
-		return Issue{}, err
+		return domain.Issue{}, 0, err
 	}
-	parsedFirstSeen, err := parseTime(firstSeen)
-	if err != nil {
-		return Issue{}, err
+	if err := parseIssueTimes(&issue, firstSeen, lastSeen, resolvedAt, reopenedAt, lastRegressedAt); err != nil {
+		return domain.Issue{}, 0, err
 	}
-	parsedLastSeen, err := parseTime(lastSeen)
-	if err != nil {
-		return Issue{}, err
-	}
-	issue.FirstSeen = parsedFirstSeen
-	issue.LastSeen = parsedLastSeen
-	issue.ResolvedAt, _ = parseTime(resolvedAt)
-	issue.ReopenedAt, _ = parseTime(reopenedAt)
-	issue.LastRegressedAt, _ = parseTime(lastRegressedAt)
 	issue.IssueNumber = issueNumber
 	issue.ID = displayIssueID(issuePrefix, issueNumber, id)
-	return issue, nil
+	return issue, len(representativeRaw) + len(explanationRaw) + len(issue.FingerprintMaterial), nil
 }

@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	funnelbarn "github.com/webwiebe/funnelbarn/sdks/go"
 
@@ -42,6 +43,19 @@ func recordIngestReceived(ctx context.Context, outcome string) {
 	ingestReceivedCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
 }
 
+// EventDrop classifies a normalize.Validate error: an empty event gets its own
+// reason so a sender that posts one shows up in the drop counts (#289).
+func EventDrop(err error) ingestresp.Drop {
+	if errors.Is(err, normalize.ErrEmptyEvent) {
+		return ingestresp.DropEmptyEvent
+	}
+	return ingestresp.DropMalformed
+}
+
+// RecordReceived counts one ingest request's outcome for callers outside this
+// package, such as the reader's forwarder.
+func RecordReceived(ctx context.Context, outcome string) { recordIngestReceived(ctx, outcome) }
+
 type Handler struct {
 	auth         *auth.Authorizer
 	spool        *spool.Spool
@@ -54,12 +68,20 @@ type Handler struct {
 	deniedMu sync.Mutex
 	deniedAt map[string]time.Time
 
+	// keyUseAt throttles the accepted-key log line: see observeKeyUse.
+	keyUseMu sync.Mutex
+	keyUseAt map[keyUseCaller]time.Time
+	// clientIP names a caller's address in that line; nil uses the remote address.
+	clientIP func(*http.Request) string
+
 	// funnelbarnLastFired throttles the "event_ingested" product event: see
 	// trackEventIngested.
 	funnelbarnLastFired sync.Map // map[int64]time.Time, keyed by project ID
 
 	// foreign measures bound keys that name another project (#235); nil disables it.
 	foreign *foreignProjectObserver
+	// foreignShip also sends the first sighting of each pair to the log store.
+	foreignShip func(msg string, attrs map[string]any)
 }
 
 // funnelbarnEventThrottle bounds how often the "event_ingested" product event
@@ -115,10 +137,11 @@ func NewHandler(authorizer *auth.Authorizer, eventSpool *spool.Spool, maxBodyByt
 		idFn:         generateIngestID,
 		logger:       slog.Default(),
 		deniedAt:     map[string]time.Time{},
+		keyUseAt:     map[keyUseCaller]time.Time{},
 	}
 }
 
-// Start blocks until ctx is cancelled. It exists for backwards compatibility
+// Start blocks until ctx is canceled. It exists for backwards compatibility
 // with callers that run it as a goroutine; the actual spool write now happens
 // synchronously inside ServeHTTP.
 func (h *Handler) Start(ctx context.Context) {
@@ -186,61 +209,76 @@ func (h *Handler) APIKeyProjectScope(r *http.Request) (projectID int64, scope st
 // auth.ErrKeyLookup. Callers answer that with a retryable status (503), because
 // a 401 makes an SDK drop the event or check-in for good.
 func (h *Handler) CheckAPIKey(r *http.Request) (projectID int64, scope string, ok bool, err error) {
+	id, ok, err := h.CheckKey(r)
+	return id.ProjectID, id.Scope, ok, err
+}
+
+// CheckKey is CheckAPIKey that returns everything known about the key, the
+// environment it is bound to included.
+func (h *Handler) CheckKey(r *http.Request) (id auth.KeyIdentity, ok bool, err error) {
 	if h == nil || h.auth == nil {
-		return 0, "full", true, nil
+		return auth.KeyIdentity{Scope: "full"}, true, nil
 	}
 	slug := r.Header.Get("x-bugbarn-project")
-	projectID, scope, ok, err = h.auth.CheckWithSetupFallback(r.Context(), r.Header.Get(auth.HeaderAPIKey), slug)
+	id, ok, err = h.auth.CheckIdentity(r.Context(), r.Header.Get(auth.HeaderAPIKey), slug)
 	switch {
 	case err != nil:
 		h.logger.WarnContext(r.Context(), "ingest api key lookup failed; answering retryable", "path", r.URL.Path, "error", err)
 	case !ok:
 		h.logDenied(r)
 	default:
-		h.observeProjectHeader(r.Context(), projectID, scope, slug)
+		h.observeProjectHeader(r.Context(), id.ProjectID, id.Scope, slug)
+		h.observeKeyUse(r, id)
 	}
-	return projectID, scope, ok, err
+	return id, ok, err
 }
 
 // authorize checks the request's API key. A nil deny means the key is good; a
 // key that is rejected denies with DropUnauthorized, and a key check that failed
 // in the store with the retryable DropUnavailable.
-func (h *Handler) authorize(r *http.Request) (projectID int64, scope string, deny *ingestresp.Drop) {
-	projectID, scope, ok, err := h.CheckAPIKey(r)
+func (h *Handler) authorize(r *http.Request) (id auth.KeyIdentity, deny *ingestresp.Drop) {
+	id, ok, err := h.CheckKey(r)
 	switch {
 	case err != nil:
-		return 0, "", &ingestresp.DropUnavailable
+		return auth.KeyIdentity{}, &ingestresp.DropUnavailable
 	case !ok:
-		return 0, "", &ingestresp.DropUnauthorized
+		return auth.KeyIdentity{}, &ingestresp.DropUnauthorized
 	}
-	return projectID, scope, nil
+	return id, nil
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx, span := tracing.Tracer().Start(r.Context(), "ingest.Receive")
-	defer span.End()
-	r = r.WithContext(ctx)
+// authorizedBody is a request body that passed the checks both ingest entry
+// points share, with the identity of its API key.
+type authorizedBody struct {
+	body []byte
+	key  auth.KeyIdentity
+}
 
+// readAuthorizedBody runs the protocol ServeHTTP and ServeAlertmanagerHTTP
+// share: the handler is wired, the method is POST, the API key is good and the
+// body fits the size limit. Each refusal records its outcome on the received
+// counter and the span and writes the response, and ok is false. The caller
+// records the outcome of everything after the read.
+func (h *Handler) readAuthorizedBody(w http.ResponseWriter, r *http.Request, span trace.Span) (req authorizedBody, ok bool) {
+	ctx := r.Context()
 	if h == nil || h.auth == nil || h.spool == nil {
 		recordIngestReceived(ctx, ingestresp.DropUnavailable.Reason)
 		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
-		return
+		return authorizedBody{}, false
 	}
 
-	switch r.Method {
-	case http.MethodPost:
-	default:
+	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+		return authorizedBody{}, false
 	}
 
-	projectID, scope, deny := h.authorize(r)
+	key, deny := h.authorize(r)
 	if deny != nil {
 		span.SetStatus(codes.Error, deny.Reason)
 		recordIngestReceived(ctx, deny.Reason)
 		ingestresp.WriteDropped(w, *deny)
-		return
+		return authorizedBody{}, false
 	}
 
 	defer func() { _ = r.Body.Close() }()
@@ -251,24 +289,48 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &maxBytesErr) {
 			recordIngestReceived(ctx, ingestresp.DropTooLarge.Reason)
 			ingestresp.WriteDropped(w, ingestresp.DropTooLarge)
-			return
+			return authorizedBody{}, false
 		}
 
 		recordIngestReceived(ctx, ingestresp.DropMalformed.Reason)
 		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
+		return authorizedBody{}, false
+	}
+	return authorizedBody{body: body, key: key}, true
+}
+
+// spoolDrop maps a failed spool append to its response: a full spool is
+// retryable backpressure, anything else is the ingest being unavailable.
+func spoolDrop(err error) ingestresp.Drop {
+	if errors.Is(err, spool.ErrFull) {
+		return ingestresp.DropSpoolFull
+	}
+	return ingestresp.DropUnavailable
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, span := tracing.Tracer().Start(r.Context(), "ingest.Receive")
+	defer span.End()
+	r = r.WithContext(ctx)
+
+	req, ok := h.readAuthorizedBody(w, r, span)
+	if !ok {
 		return
 	}
+	body := req.body
 
 	// Validate synchronously so a malformed event is dropped here with a clear
 	// 400 instead of being durably queued and then silently discarded by the
 	// worker. A body that passes this check will not fail to parse downstream,
 	// so the 202 below honestly means "accepted".
 	if err := normalize.Validate(body); err != nil {
-		span.SetStatus(codes.Error, "malformed payload")
-		recordIngestReceived(ctx, ingestresp.DropMalformed.Reason)
-		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
+		drop := EventDrop(err)
+		span.SetStatus(codes.Error, drop.Reason)
+		recordIngestReceived(ctx, drop.Reason)
+		ingestresp.WriteDropped(w, drop)
 		return
 	}
+	body = normalize.StampEnvironment(body, req.key.Environment)
 
 	record := spool.Record{
 		IngestID:      h.idFn(),
@@ -290,74 +352,58 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.spool.Append(record); err != nil {
 		spoolSpan.SetStatus(codes.Error, err.Error())
 		spoolSpan.End()
-		if errors.Is(err, spool.ErrFull) {
-			recordIngestReceived(ctx, ingestresp.DropSpoolFull.Reason)
-			ingestresp.WriteDropped(w, ingestresp.DropSpoolFull)
-			return
-		}
-		recordIngestReceived(ctx, ingestresp.DropUnavailable.Reason)
-		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
+		drop := spoolDrop(err)
+		recordIngestReceived(ctx, drop.Reason)
+		ingestresp.WriteDropped(w, drop)
 		return
 	}
 	spoolSpan.End()
 
 	recordIngestReceived(ctx, "accepted")
-	h.trackEventIngested(projectID, scope, record.ProjectSlug)
+	h.trackEventIngested(req.key.ProjectID, req.key.Scope, record.ProjectSlug)
 	ingestresp.WriteAccepted(w, record.IngestID)
 }
 
 // ServeAlertmanagerHTTP accepts an Alertmanager webhook envelope and appends
 // one native event record per alert in a single durable spool write.
 func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.auth == nil || h.spool == nil {
-		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
+	ctx, span := tracing.Tracer().Start(r.Context(), "ingest.ReceiveAlertmanager")
+	defer span.End()
+	r = r.WithContext(ctx)
+
+	req, ok := h.readAuthorizedBody(w, r, span)
+	if !ok {
 		return
 	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	projectID, scope, deny := h.authorize(r)
-	if deny != nil {
-		ingestresp.WriteDropped(w, *deny)
-		return
-	}
-	defer func() { _ = r.Body.Close() }()
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, h.maxBodyBytes))
+
+	payloads, err := AlertmanagerEvents(req.body)
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			ingestresp.WriteDropped(w, ingestresp.DropTooLarge)
-			return
-		}
-		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
-		return
-	}
-	payloads, err := AlertmanagerEvents(body)
-	if err != nil {
+		span.SetStatus(codes.Error, "malformed payload")
+		recordIngestReceived(ctx, ingestresp.DropMalformed.Reason)
 		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
 		return
 	}
 	now := h.now().UTC()
+	slug := r.Header.Get("x-bugbarn-project")
 	records := make([]spool.Record, 0, len(payloads))
 	for _, payload := range payloads {
+		payload = normalize.StampEnvironment(payload, req.key.Environment)
 		records = append(records, spool.Record{
 			IngestID: h.idFn(), ReceivedAt: now, ContentType: "application/json",
 			RemoteAddr: r.RemoteAddr, ContentLength: int64(len(payload)),
 			BodyBase64:  base64.StdEncoding.EncodeToString(payload),
-			ProjectSlug: r.Header.Get("x-bugbarn-project"),
+			ProjectSlug: slug,
 		})
 	}
 	if err := h.spool.AppendBatch(records); err != nil {
-		if errors.Is(err, spool.ErrFull) {
-			ingestresp.WriteDropped(w, ingestresp.DropSpoolFull)
-			return
-		}
-		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
+		span.SetStatus(codes.Error, err.Error())
+		drop := spoolDrop(err)
+		recordIngestReceived(ctx, drop.Reason)
+		ingestresp.WriteDropped(w, drop)
 		return
 	}
-	h.trackEventIngested(projectID, scope, r.Header.Get("x-bugbarn-project"))
+	recordIngestReceived(ctx, "accepted")
+	h.trackEventIngested(req.key.ProjectID, req.key.Scope, slug)
 	ingestresp.WriteAccepted(w, "")
 }
 

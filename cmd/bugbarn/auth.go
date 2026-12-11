@@ -6,44 +6,56 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/config"
+	"github.com/wiebe-xyz/bugbarn/internal/keytouch"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
 )
 
+// batchedKeyTouch gives the process that owns the write connection the same
+// coalescing the readers use: a request records the key use in memory and one
+// transaction per keytouch.FlushInterval writes it. One UPDATE per request kept
+// the single write connection busy about 3 times a second in production
+// (webwiebe/bugbarn#300). The final flush runs when ctx ends; wg tracks it.
+func batchedKeyTouch(ctx context.Context, store *storage.Store, wg *sync.WaitGroup, logger *slog.Logger) auth.DBKeyTouch {
+	b := keytouch.NewBatcher(store.TouchAPIKeysAt, logger)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		b.Run(ctx)
+	}()
+	return b.Touch
+}
+
 func buildOIDCClient(cfg config.Config, logger *slog.Logger) *auth.OIDCClient {
 	oc := auth.OIDCConfig{
-		Issuer:        cfg.OIDCIssuer,
-		ClientID:      cfg.OIDCClientID,
-		ClientSecret:  cfg.OIDCClientSecret,
-		RedirectURL:   cfg.OIDCRedirectURL,
-		RequiredGroup: cfg.OIDCRequiredGroup,
+		Issuer:                 cfg.OIDCIssuer,
+		ClientID:               cfg.OIDCClientID,
+		ClientSecret:           cfg.OIDCClientSecret,
+		RedirectURL:            cfg.OIDCRedirectURL,
+		RequiredOrganizationID: cfg.OIDCOrganizationID,
 	}
 	if !oc.Enabled() {
 		return nil
 	}
-	logger.Info("oidc: enabled", "issuer", oc.Issuer, "client_id", oc.ClientID, "required_group", oc.RequiredGroup)
-	return auth.NewOIDCClient(oc)
-}
-
-// ensureProductionAPIKeyAuth refuses to boot a production instance whose API
-// authorizer ended up with no mechanism at all — auth.Authorizer fails OPEN
-// per request when disabled (ValidWithProject returns success), so the guard
-// belongs at startup where a misconfiguration is loud instead of silently
-// exposing every keyed endpoint.
-func ensureProductionAPIKeyAuth(cfg config.Config, authorizer *auth.Authorizer) error {
-	if !cfg.IsProduction() || authorizer.Enabled() {
-		return nil
+	logger.Info("oidc: enabled", "issuer", oc.Issuer, "client_id", oc.ClientID,
+		"required_organization_id", oc.RequiredOrganizationID)
+	if oc.RequiredOrganizationID == "" {
+		logger.Error("oidc: BUGBARN_OIDC_ORGANIZATION_ID is not set, every OIDC sign-in will be refused")
 	}
-	return errors.New("refusing to start: BUGBARN_ENVIRONMENT=production requires an API-key mechanism " +
-		"(set BUGBARN_API_KEY or BUGBARN_API_KEY_SHA256, or wire the database key store)")
+	return auth.NewOIDCClient(oc)
 }
 
 // newAPIAuthorizer builds the ingest authorizer. touch records a key's last
 // use: the store itself where it can write, the reader's batcher where it cannot.
+//
+// The result always has the database key store, so it is always Enabled and
+// never fails open: auth.Authorizer accepts every key when it has no mechanism
+// at all, and a startup guard against that once sat in run and runReader but
+// could never fire. TestNewAPIAuthorizerIsAlwaysEnabled holds the invariant.
 func newAPIAuthorizer(cfg config.Config, store *storage.Store, touch auth.DBKeyTouch) (*auth.Authorizer, error) {
 	var base *auth.Authorizer
 	var err error
@@ -55,7 +67,7 @@ func newAPIAuthorizer(cfg config.Config, store *storage.Store, touch auth.DBKeyT
 	} else {
 		base = auth.New(cfg.APIKey)
 	}
-	base = base.WithDBLookup(store.ValidAPIKeySHA256, touch)
+	base = base.WithDBIdentityLookup(store.LookupAPIKeySHA256, touch)
 	if cfg.SessionSecret != "" {
 		verifier := withSetupKeyRevocation(newSetupKeyVerifier(cfg.SessionSecret), store.SetupKeyRevoked)
 		base = base.WithSetupKeyVerifier(withSetupKeyUsage(verifier, slog.Default()))

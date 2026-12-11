@@ -1,17 +1,18 @@
 // Settings view: settings/projects/groups/aliases/keys/system loading,
 // rendering, action wiring, and all the project/group/alias mutations.
-import { wireProjectList } from "./project-filter.js";
+import { restoreProjectList, snapshotProjectList, wireProjectList, type ProjectListSnapshot } from "./project-filter.js";
 import { renderSettingsViewMarkup } from "./components.js";
-import { fetchSystemHealth, normalizeList, normalizeObject } from "./data.js";
+import { fetchSystemHealth } from "./health-api.js";
+import { normalizeList, normalizeObject } from "./records.js";
 import { errorMessage, escapeHtml } from "./format.js";
-import type { ApiAlias, ApiApiKey, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings } from "./types.js";
+import type { ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings } from "./types.js";
 import { elements, liveWindowMinutes, setActiveView, setStatus, showFlash, state } from "./core.js";
 import { apiFetch, fetchJson, logout, postFormData, postJson } from "./http.js";
 import { checkPendingProjects, renderProjectSwitcher } from "./views-projects.js";
 
 export async function loadSettings(): Promise<void> {
   try {
-    const [settingsPayload, keysPayload, projectsPayload, groupsPayload, aliasesPayload, keyRequestsPayload] = await Promise.all([
+    const [settingsPayload, keysPayload, projectsPayload, groupsPayload, aliasesPayload, keyRequestsPayload, environmentsPayload] = await Promise.all([
       fetchJson("/api/v1/settings", true),
       fetchJson("/api/v1/apikeys", true).catch(() => null),
       // ?usage=true: the settings screen is the only view that renders the
@@ -21,7 +22,10 @@ export async function loadSettings(): Promise<void> {
       fetchJson("/api/v1/groups", true).catch(() => null),
       fetchJson("/api/v1/aliases", true).catch(() => null),
       fetchJson("/api/v1/key-requests", true).catch(() => null),
+      // The environments of the selected project; the API has no all-projects form.
+      state.currentProject === "__all" ? Promise.resolve(null) : fetchJson("/api/v1/environments", true).catch(() => null),
     ]);
+    state.environments = environmentsPayload ? ((environmentsPayload as Record<string, unknown>)["environments"] as ApiEnvironment[] ?? []) : [];
     state.settings = settingsPayload ? normalizeObject<ApiSettings>(settingsPayload, "settings") : null;
     state.apiKeys = keysPayload ? normalizeList<ApiApiKey>(keysPayload as Record<string, unknown>, "apiKeys") : [];
     if (projectsPayload) state.projects = normalizeList<ApiProject>(projectsPayload, "projects");
@@ -60,8 +64,7 @@ export function renderSettingsView(error: unknown = null): void {
   setActiveView("overview");
   elements.detailTitle.textContent = "Settings";
   elements.detailBody.innerHTML = "";
-  elements.overviewView.innerHTML = renderSettingsViewMarkup(state.settings, state.username, state.apiKeys, error, state.projects, state.groups, state.aliases, state.settingsTab, state.systemHealth, state.keyRequests);
-  wireSettingsActions();
+  renderSettingsBody(error);
   if (state.settingsTab === "system") {
     void loadSystemHealth();
   }
@@ -81,12 +84,20 @@ async function loadSystemHealth(): Promise<void> {
     systemHealthLoading = false;
   }
   if (state.currentRoute === "settings" && state.settingsTab === "system") {
-    elements.overviewView.innerHTML = renderSettingsViewMarkup(state.settings, state.username, state.apiKeys, null, state.projects, state.groups, state.aliases, state.settingsTab, state.systemHealth, state.keyRequests);
-    wireSettingsActions();
+    renderSettingsBody(null);
   }
 }
 
-function wireSettingsActions(): void {
+// renderSettingsBody replaces the Settings markup and keeps what the user set on
+// the project controls. The router renders Settings from cached state, and
+// loadSettings renders it again when its fetches land.
+function renderSettingsBody(error: unknown): void {
+  const kept = snapshotProjectList(elements.overviewView);
+  elements.overviewView.innerHTML = renderSettingsViewMarkup(state.settings, state.username, state.apiKeys, error, state.projects, state.groups, state.aliases, state.settingsTab, state.systemHealth, state.keyRequests, state.environments, state.currentProject);
+  wireSettingsActions(kept);
+}
+
+function wireSettingsActions(kept: ProjectListSnapshot | null): void {
   const settingsForm = elements.overviewView.querySelector<HTMLFormElement>("#settings-form");
   const sourceMapForm = elements.overviewView.querySelector<HTMLFormElement>("#source-map-form");
 
@@ -113,7 +124,7 @@ function wireSettingsActions(): void {
   const logoutBtn = elements.overviewView.querySelector<HTMLButtonElement>("#settings-logout");
   logoutBtn?.addEventListener("click", () => { void logout(); });
 
-  wireProjectListControls();
+  wireProjectListControls(kept);
 
   elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-approve-project]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -184,15 +195,17 @@ function wireSettingsActions(): void {
   });
 }
 
-function wireProjectListControls(): void {
+function wireProjectListControls(kept: ProjectListSnapshot | null): void {
   const list = elements.overviewView.querySelector<HTMLElement>("#project-list");
   if (!list) return;
-  wireProjectList({
+  const controls = {
     list,
     filter: elements.overviewView.querySelector<HTMLInputElement>("#project-filter"),
     sort: elements.overviewView.querySelector<HTMLSelectElement>("#project-sort"),
     status: elements.overviewView.querySelector<HTMLSelectElement>("#project-status-filter"),
-  });
+  };
+  wireProjectList(controls);
+  restoreProjectList(controls, kept);
 }
 
 async function approveProject(slug: string, btn?: HTMLButtonElement): Promise<void> {

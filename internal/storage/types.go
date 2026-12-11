@@ -1,10 +1,10 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
+	"sync"
 	"sync/atomic"
-
-	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
 // core holds the shared database state and the cross-domain write kernel
@@ -17,16 +17,16 @@ type core struct {
 	roDB             *sql.DB
 	defaultProjectID int64
 
-	// walPath is the main database's -wal file, read by the reader's
-	// SQLITE_READONLY_RECOVERY retry to put a failure next to the writer's
-	// checkpoints (#242).
-	walPath string
-
 	// mergeFingerprintCollisions lets the background fingerprint migration fold an
 	// issue into another one that already holds its recomputed fingerprint. Off by
 	// default: a merge deletes the folded issue, so its key stops resolving and
 	// its per-event facets and regression history cascade away.
 	mergeFingerprintCollisions bool
+
+	// bgCancel stops the background fingerprint migration and bg lets Close
+	// wait for it, so the databases are never closed under a running query.
+	bgCancel context.CancelFunc
+	bg       sync.WaitGroup
 
 	// sampleAfter is the deployment-wide event-sampling threshold: an issue
 	// stores every event until it has this many, and is sampled past it. 0
@@ -37,6 +37,16 @@ type core struct {
 	// limits caches per-project volume policy for the ingest path, which would
 	// otherwise query it once per event.
 	limits *limitsCache
+
+	// openOrderIndex is set once idx_issues_open_cover is seen in the schema.
+	// A reader can start before the writer has run the migration that adds it.
+	openOrderIndex atomic.Bool
+
+	// allListIndex is set once idx_issues_last_seen_cover (00032) is seen.
+	allListIndex atomic.Bool
+
+	// projectOpenIndex is set once idx_issues_project_open_cover (00033) is seen.
+	projectOpenIndex atomic.Bool
 
 	// logInsertCount counts log-entry insert batches so the retention trim can
 	// be amortized (run roughly once per logTrimInterval batches) instead of on
@@ -182,33 +192,6 @@ func (s *Store) Domains() Stores {
 		Monitors:       s.MonitorStore,
 	}
 }
-
-// Domain type aliases — storage consumers can keep using storage.Issue etc.
-// while the canonical definitions live in the domain package.
-type Issue = domain.Issue
-type IssueFilter = domain.IssueFilter
-type Event = domain.Event
-type Project = domain.Project
-type APIKey = domain.APIKey
-type Release = domain.Release
-type Alert = domain.Alert
-type LogEntry = domain.LogEntry
-type Setting = domain.Setting
-type User = domain.User
-type SourceMap = domain.SourceMap
-type SourceMapMeta = domain.SourceMapMeta
-type SourceMapUpload = domain.SourceMapUpload
-type DigestIssue = domain.DigestIssue
-type DigestData = domain.DigestData
-type ProjectGroup = domain.ProjectGroup
-type ProjectAlias = domain.ProjectAlias
-
-// Scope constants for API keys.
-const (
-	APIKeyScopeFull   = domain.APIKeyScopeFull
-	APIKeyScopeIngest = domain.APIKeyScopeIngest
-	APIKeyScopeRead   = domain.APIKeyScopeRead
-)
 
 // IssueHourlyCounts holds per-issue 24-hour event frequency data.
 type IssueHourlyCounts struct {

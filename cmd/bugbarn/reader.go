@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/wiebe-xyz/bugbarn/internal/writeforward"
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
 	"syscall"
 	"time"
@@ -18,10 +18,10 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/config"
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
+	"github.com/wiebe-xyz/bugbarn/internal/keytouch"
 	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
 	"github.com/wiebe-xyz/bugbarn/internal/selflog"
-	"github.com/wiebe-xyz/bugbarn/internal/keytouch"
 	"github.com/wiebe-xyz/bugbarn/internal/sessionstore"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
@@ -61,10 +61,10 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	}
 	defer store.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	forwarder := api.NewWriteForwarder(cfg.WriterURL)
+	forwarder := writeforward.NewProxy(cfg.WriterURL)
 
 	// The ingest spool is opt-in for readers: only enabled when BUGBARN_SPOOL_DIR
 	// is set explicitly in the environment (config.SpoolDir has a default that
@@ -74,7 +74,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	// write queue instead of forwarding to the writer over HTTP. The spool remains
 	// the durability anchor (cursor advances only after a successful publish), so
 	// the lazy queue client is fine — ingest keeps spooling even if Redis is down.
-	var ingestSpool *api.SpoolForwarder
+	var ingestSpool *writeforward.Spool
 	if os.Getenv("BUGBARN_SPOOL_DIR") != "" {
 		if cfg.RedisQueueURL != "" {
 			writeQueue, qerr := queue.NewRedisQueueLazy(cfg.RedisQueueURL)
@@ -82,10 +82,10 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 				return fmt.Errorf("open write queue: %w", qerr)
 			}
 			defer writeQueue.Close()
-			ingestSpool, err = api.NewRedisSpoolForwarder(cfg.SpoolDir, writeQueue, cfg.MaxBodyBytes, logger)
+			ingestSpool, err = writeforward.NewRedisSpool(cfg.SpoolDir, writeQueue, cfg.MaxBodyBytes, logger)
 			logger.Info("ingest spool draining to redis write queue", "url", cfg.RedisQueueURL)
 		} else {
-			ingestSpool, err = api.NewSpoolForwarder(cfg.SpoolDir, cfg.WriterURL, cfg.MaxBodyBytes, logger)
+			ingestSpool, err = writeforward.NewSpool(cfg.SpoolDir, cfg.WriterURL, cfg.MaxBodyBytes, logger)
 		}
 		if err != nil {
 			return fmt.Errorf("open ingest spool: %w", err)
@@ -104,9 +104,6 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	}
 	apiAuthorizer, err := newAPIAuthorizer(cfg, store, touch)
 	if err != nil {
-		return err
-	}
-	if err := ensureProductionAPIKeyAuth(cfg, apiAuthorizer); err != nil {
 		return err
 	}
 	// A project-scoped ingest key identifies its project without the caller
@@ -132,6 +129,10 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 			}
 			return proj.Slug, nil
 		})
+		ingestSpool.SetEnvironmentResolver(func(ctx context.Context, apiKey string) (string, error) {
+			key, _, err := apiAuthorizer.IdentityForKeyErr(ctx, apiKey)
+			return key.Environment, err
+		})
 	}
 	userAuth, err := newUserAuthenticator(cfg)
 	if err != nil {
@@ -151,6 +152,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 
 	handler := ingest.NewHandler(apiAuthorizer, nil, cfg.MaxBodyBytes)
 	handler.SetProjectSlugResolver(projectSlugResolver(store))
+	shipForeignHeaderLines(handler, cfg, "reader")
 
 	logHub := logstream.NewHub()
 	apiServer := api.NewServerWithAuth(handler, store, userAuth, sessionManager, cfg.AllowedOrigins, logger)
@@ -175,7 +177,10 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	apiServer.SetAutoApproveProjects(cfg.AutoApproveProjects)
 	apiServer.SetRetentionDays(cfg.EventRetentionDays)
 	apiServer.SetFunnelBarnConfig(cfg.FunnelBarnEndpoint, cfg.FunnelBarnAPIKey)
+	apiServer.SetBrandTraceSiteKey(cfg.BrandTraceSiteKey)
 	apiServer.SetFrontendTraces(cfg.FrontendTracesURL, cfg.FrontendTracesKey, "bugbarn-web")
+	apiServer.SetSpanBarnUIURL(cfg.SpanBarnUIURL)
+	shareSelfReportKey(context.Background(), apiServer, apiAuthorizer, cfg, logger)
 	if oidcClient != nil {
 		apiServer.SetOIDCClient(oidcClient)
 	}
@@ -219,10 +224,12 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 
 	select {
 	case <-ctx.Done():
+		// Held check-ins outlast the HTTP shutdown, so their bound starts here.
+		heldCtx, heldCancel := context.WithTimeout(context.Background(), heldForwardsTimeout)
+		defer heldCancel()
+
 		// 1. Stop accepting new HTTP traffic.
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		shutdownErr := server.Shutdown(shutdownCtx)
+		shutdownErr := shutdownHTTP(server, 10*time.Second, logger)
 
 		// 2. Drain whatever is left in the spool before exiting, so the next
 		//    reader version doesn't take over with our backlog still on disk.
@@ -230,31 +237,12 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 		if ingestSpool != nil {
 			drainCancel() // stop the background loop so DrainOnce has the spool to itself
 			<-drainDone
-			pending := ingestSpool.Pending()
-			if pending > 0 {
-				logger.Info("draining ingest spool before exit", "pending", pending)
-				drainDeadline, cancelDrain := context.WithTimeout(context.Background(), 45*time.Second)
-				for {
-					err := ingestSpool.DrainOnce(drainDeadline)
-					if err == nil {
-						logger.Info("ingest spool drained")
-						break
-					}
-					if drainDeadline.Err() != nil {
-						logger.Warn("ingest spool drain incomplete", "error", err, "remaining", ingestSpool.Pending())
-						break
-					}
-					// Transient error (e.g. writer restarting) — back off and retry.
-					select {
-					case <-drainDeadline.Done():
-						logger.Warn("ingest spool drain incomplete", "error", err, "remaining", ingestSpool.Pending())
-					case <-time.After(2 * time.Second):
-						continue
-					}
-					break
-				}
-				cancelDrain()
-			}
+			ingestSpool.FlushBeforeExit(45*time.Second, 2*time.Second)
+		}
+
+		// 3. Let the check-ins still waiting for a restarting writer land.
+		if err := forwarder.WaitDetached(heldCtx); err != nil {
+			logger.Warn("exiting with check-ins still waiting for the writer")
 		}
 
 		if selfReporting {

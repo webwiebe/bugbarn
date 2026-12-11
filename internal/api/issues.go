@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,8 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/mutqueue"
+	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 const mutateTimeout = 5 * time.Second
@@ -18,7 +24,9 @@ const mutateTimeout = 5 * time.Second
 // tryMutate races fn against a 5-second deadline.
 // Returns (issue, queued=false, err) on completion, or (zero, queued=true, nil) when
 // the deadline fires and the mutation was successfully queued for async application.
-func tryMutate(ctx context.Context, q *mutqueue.Queue, rec mutqueue.Record, fn func(context.Context) (domain.Issue, error)) (domain.Issue, bool, error) {
+func tryMutate(
+	ctx context.Context, q *mutqueue.Queue, rec mutqueue.Record, fn func(context.Context) (domain.Issue, error),
+) (domain.Issue, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
 	defer cancel()
 
@@ -42,26 +50,6 @@ func tryMutate(ctx context.Context, q *mutqueue.Queue, rec mutqueue.Record, fn f
 			}
 		}
 		return domain.Issue{}, true, nil
-	}
-}
-
-// serveIssueRoute handles /api/v1/issues/{id} and sub-paths.
-func (s *Server) serveIssueRoute(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case strings.HasSuffix(r.URL.Path, "/resolve") && r.Method == http.MethodPost:
-		s.resolveIssue(w, r)
-	case strings.HasSuffix(r.URL.Path, "/reopen") && r.Method == http.MethodPost:
-		s.reopenIssue(w, r)
-	case strings.HasSuffix(r.URL.Path, "/mute") && r.Method == http.MethodPatch:
-		s.muteIssue(w, r)
-	case strings.HasSuffix(r.URL.Path, "/unmute") && r.Method == http.MethodPatch:
-		s.unmuteIssue(w, r)
-	case strings.HasSuffix(r.URL.Path, "/events"):
-		s.listIssueEvents(w, r)
-	case strings.HasSuffix(r.URL.Path, "/releases") && r.Method == http.MethodGet:
-		s.listIssueReleases(w, r)
-	default:
-		s.getIssue(w, r)
 	}
 }
 
@@ -101,7 +89,23 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"issues": issues, "hasMore": hasMore}
 	s.addIssueTotals(r.Context(), resp, filter, len(issues))
-	writeJSON(w, resp)
+	// The encode span covers the JSON encoding alone (about 0.2 ms for a page of
+	// 101 lean rows). Encoding straight into the ResponseWriter made the span
+	// include the socket write, so a slow client read as 60 to 128 ms of encoding.
+	_, span := tracing.Tracer().Start(r.Context(), "api.issues.encode",
+		trace.WithAttributes(attribute.Int("count", len(issues))))
+	var body bytes.Buffer
+	err = json.NewEncoder(&body).Encode(resp)
+	span.SetAttributes(attribute.Int("bytes", body.Len()))
+	span.End()
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(body.Len()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body.Bytes())
 }
 
 // addIssueTotals adds the cached per-status counts for the request's scope, and
@@ -133,6 +137,7 @@ func buildIssueFilter(q url.Values) (domain.IssueFilter, int) {
 		Sort:   q.Get("sort"),
 		Status: q.Get("status"),
 		Query:  q.Get("q"),
+		Lean:   true,
 	}
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {
@@ -214,7 +219,7 @@ func (s *Server) issueSparklines(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getIssue(w http.ResponseWriter, r *http.Request) {
-	issueID := strings.TrimPrefix(r.URL.Path, "/api/v1/issues/")
+	issueID := r.PathValue("id")
 	issue, err := s.issues.Get(r.Context(), issueID)
 	if err != nil {
 		writeServiceError(w, err)
@@ -223,14 +228,24 @@ func (s *Server) getIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"issue": issue})
 }
 
-func (s *Server) resolveIssue(w http.ResponseWriter, r *http.Request) {
-	issueID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/issues/"), "/resolve")
-	issue, queued, err := tryMutate(r.Context(), s.mutQueue,
-		mutqueue.Record{Op: mutqueue.OpResolve, IssueID: issueID},
-		func(ctx context.Context) (domain.Issue, error) { return s.issues.Resolve(ctx, issueID) },
-	)
+// mutateIssue runs one admin mutation through the durable queue and writes the
+// answer: 202 with the queued marker when the store was too slow and the mutation
+// was queued, the mapped service error, or the updated issue.
+func (s *Server) mutateIssue(
+	w http.ResponseWriter, r *http.Request, rec mutqueue.Record,
+	apply func(ctx context.Context) (domain.Issue, error),
+) {
+	ctx := r.Context()
+	// Only a project the caller named confines the lookup. Without the header the
+	// context holds the default project, which says nothing about the issue (#232).
+	if r.Header.Get("X-BugBarn-Project") != "" {
+		if id, ok := domain.ProjectIDFromContext(ctx); ok && id > 0 {
+			ctx = domain.WithIssueProject(ctx, id)
+		}
+	}
+	issue, queued, err := tryMutate(ctx, s.mutQueue, rec, apply)
 	if queued {
-		writeJSONStatus(w, http.StatusAccepted, map[string]any{"queued": true, "issue_id": issueID})
+		writeJSONStatus(w, http.StatusAccepted, map[string]any{"queued": true, "issue_id": rec.IssueID})
 		return
 	}
 	if err != nil {
@@ -238,27 +253,22 @@ func (s *Server) resolveIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"issue": issue})
+}
+
+func (s *Server) resolveIssue(w http.ResponseWriter, r *http.Request) {
+	issueID := r.PathValue("id")
+	s.mutateIssue(w, r, mutqueue.Record{Op: mutqueue.OpResolve, IssueID: issueID},
+		func(ctx context.Context) (domain.Issue, error) { return s.issues.Resolve(ctx, issueID) })
 }
 
 func (s *Server) reopenIssue(w http.ResponseWriter, r *http.Request) {
-	issueID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/issues/"), "/reopen")
-	issue, queued, err := tryMutate(r.Context(), s.mutQueue,
-		mutqueue.Record{Op: mutqueue.OpReopen, IssueID: issueID},
-		func(ctx context.Context) (domain.Issue, error) { return s.issues.Reopen(ctx, issueID) },
-	)
-	if queued {
-		writeJSONStatus(w, http.StatusAccepted, map[string]any{"queued": true, "issue_id": issueID})
-		return
-	}
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"issue": issue})
+	issueID := r.PathValue("id")
+	s.mutateIssue(w, r, mutqueue.Record{Op: mutqueue.OpReopen, IssueID: issueID},
+		func(ctx context.Context) (domain.Issue, error) { return s.issues.Reopen(ctx, issueID) })
 }
 
 func (s *Server) muteIssue(w http.ResponseWriter, r *http.Request) {
-	issueID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/issues/"), "/mute")
+	issueID := r.PathValue("id")
 	var body struct {
 		MuteMode string `json:"mute_mode"`
 	}
@@ -266,34 +276,12 @@ func (s *Server) muteIssue(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid mute payload", http.StatusBadRequest)
 		return
 	}
-	issue, queued, err := tryMutate(r.Context(), s.mutQueue,
-		mutqueue.Record{Op: mutqueue.OpMute, IssueID: issueID, MuteMode: body.MuteMode},
-		func(ctx context.Context) (domain.Issue, error) { return s.issues.Mute(ctx, issueID, body.MuteMode) },
-	)
-	if queued {
-		writeJSONStatus(w, http.StatusAccepted, map[string]any{"queued": true, "issue_id": issueID})
-		return
-	}
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"issue": issue})
+	s.mutateIssue(w, r, mutqueue.Record{Op: mutqueue.OpMute, IssueID: issueID, MuteMode: body.MuteMode},
+		func(ctx context.Context) (domain.Issue, error) { return s.issues.Mute(ctx, issueID, body.MuteMode) })
 }
 
 func (s *Server) unmuteIssue(w http.ResponseWriter, r *http.Request) {
-	issueID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/issues/"), "/unmute")
-	issue, queued, err := tryMutate(r.Context(), s.mutQueue,
-		mutqueue.Record{Op: mutqueue.OpUnmute, IssueID: issueID},
-		func(ctx context.Context) (domain.Issue, error) { return s.issues.Unmute(ctx, issueID) },
-	)
-	if queued {
-		writeJSONStatus(w, http.StatusAccepted, map[string]any{"queued": true, "issue_id": issueID})
-		return
-	}
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"issue": issue})
+	issueID := r.PathValue("id")
+	s.mutateIssue(w, r, mutqueue.Record{Op: mutqueue.OpUnmute, IssueID: issueID},
+		func(ctx context.Context) (domain.Issue, error) { return s.issues.Unmute(ctx, issueID) })
 }

@@ -117,12 +117,12 @@ The reader validates auth/session **before** forwarding, rejecting invalid reque
 Reader pods forward writes to the writer via plain HTTP reverse proxy:
 
 ```go
-type WriteForwarder struct {
+type Proxy struct {
     writerURL string   // "http://bugbarn-writer:8080"
     client    *http.Client
 }
 
-func (f *WriteForwarder) Forward(w http.ResponseWriter, r *http.Request) {
+func (f *Proxy) Forward(w http.ResponseWriter, r *http.Request) {
     // Copy method, path, query, headers, body → upstream
     // Copy response status, headers, body → downstream
 }
@@ -146,6 +146,10 @@ func (f *WriteForwarder) Forward(w http.ResponseWriter, r *http.Request) {
 | Network partition | Same as writer down — 502, SDK retries |
 
 Ingest events are idempotent via `ingestId` so retries are safe. For mutations (resolve/mute), the UI can retry or show an error banner.
+
+### Check-ins during a writer restart
+
+The single writer is replaced on every deploy, and for that time it refuses connections. A monitor check-in is safe to apply late and twice, so a reader that cannot dial the writer keeps dialing once a second for up to 60 seconds and then answers as it did before. Only a failed dial is repeated, because the request never left the reader. At most 256 requests of at most 64 KiB each wait at once; others are answered at once. A caller may have hung up by then, and the check-in still lands. A reader that is itself replaced during that time waits for its held check-ins, up to 55 seconds after SIGTERM, before it exits. A request still running when its HTTP server gives up after 10 seconds, such as a live stream or a held check-in, is logged as a warning and is not a failed shutdown. Issues: [#294](https://github.com/webwiebe/bugbarn/issues/294). Tests: `internal/writeforward/forwarder_hold_test.go`, `cmd/bugbarn/reader_shutdown_test.go`.
 
 ## Reader SQLite Lifecycle
 
@@ -252,7 +256,7 @@ esac
 - Test that it refuses writes and serves reads
 
 ### Phase 3 — Write forwarder
-- Implement `internal/api/forwarder.go`
+- Implement `internal/writeforward/forwarder.go` (was `internal/api/forwarder.go`)
 - Plain HTTP reverse proxy, ~30 lines
 - Test with httptest
 
@@ -321,7 +325,7 @@ esac
 | Reader forwards events by HTTP | Event Forwarding | With a spool dir and a Redis URL the reader publishes to Redis (spec 007); sync forwarding stays for mutations |
 | Entrypoint runs `litestream restore` | Startup, Phase 6 | `deploy/docker/entrypoint.sh` documents that Litestream is gone |
 | Status Draft; acceptance boxes unchecked | Header | Production runs one writer and 2 to 6 HPA-scaled readers |
-| `internal/api/forwarder.go` | Phase 3 | Not established; forwarding tests live in `internal/api/server_forwarding_test.go` |
+| `internal/writeforward/forwarder.go` | Phase 3 | Not established; forwarding tests live in `internal/api/server_forwarding_test.go` |
 
 ## Proof contract
 

@@ -13,9 +13,12 @@ spec:
     - type: Resource
       resource:
         name: cpu
+        # An absolute target. The cluster rewrites CPU requests to 10m at pod
+        # admission (k3s-infra#40), so a percentage of the request pins the
+        # readers at maxReplicas (bugbarn#297).
         target:
-          type: Utilization
-          averageUtilization: 60
+          type: AverageValue
+          averageValue: 60m
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 30

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/digest"
+	"github.com/wiebe-xyz/bugbarn/internal/mail"
 )
 
 // Config holds all runtime configuration for the BugBarn server.
@@ -40,6 +41,7 @@ type Config struct {
 	// outgoing alert emails.
 	Environment     string
 	AdminAlertEmail string // BUGBARN_ADMIN_ALERT_EMAIL; per new issue/regression; defaults to BUGBARN_DIGEST_TO
+	MailDailyLimit  int    // BUGBARN_MAIL_DAILY_LIMIT; mails per Amsterdam day across every path
 	// IngestAlertWebhookURL and IngestAlertEmail are the out-of-band channels
 	// for ingest-health alerts. They exist because the normal path (self-report
 	// to our own ingest endpoint) cannot deliver an alert about ingest being
@@ -63,6 +65,13 @@ type Config struct {
 	// payloads are. Events were unbounded before this existed, which is what
 	// grew the production database past 3M rows.
 	EventRetentionDays int
+	// SilenceRules is BUGBARN_SILENCE_RULES: "dry-run" (default) logs what the
+	// revised silence rules would fire and files nothing; "file" also files one
+	// issue per silent project and rule; "off" disables them.
+	SilenceRules string
+	// SilenceProject is BUGBARN_SILENCE_PROJECT: the slug of the project that
+	// silence issues are filed into in file mode. Default "infra".
+	SilenceProject string
 	// EventSampleAfter is BUGBARN_EVENT_SAMPLE_AFTER — how many events an issue
 	// stores before it starts being sampled. Past it the write path keeps one
 	// event in K, K climbing a decade at a time, and records K on the row so
@@ -71,8 +80,10 @@ type Config struct {
 	// 1.8M events in production and nothing bounded it.
 	EventSampleAfter    int
 	FunnelBarnEndpoint  string // BUGBARN_FUNNELBARN_ENDPOINT
+	BrandTraceSiteKey   string // BUGBARN_BRANDTRACE_SITE_KEY (public, allow-listed per origin)
 	FunnelBarnAPIKey    string // BUGBARN_FUNNELBARN_API_KEY
 	FrontendTracesURL   string // BUGBARN_FRONTEND_TRACES_URL: SpanBarn base URL the browser spans are relayed to
+	SpanBarnUIURL       string // BUGBARN_SPANBARN_UI_URL: public SpanBarn URL the log explorer links trace ids to (empty: no link)
 	FrontendTracesKey   string // BUGBARN_FRONTEND_TRACES_API_KEY: project-scoped SpanBarn key, held server-side
 	AutoApproveProjects bool   // BUGBARN_AUTO_APPROVE_PROJECTS
 	Mode                string // BUGBARN_MODE: "", "writer", or "reader"
@@ -105,14 +116,16 @@ type Config struct {
 	RedisQueueURL string // BUGBARN_REDIS_QUEUE_URL: write-queue Redis URL; empty falls back to HTTP forwarding (spec 007)
 	// OIDCIssuer is BUGBARN_OIDC_ISSUER — when all four OIDC vars are set,
 	// OIDC login is offered alongside local auth.
-	OIDCIssuer        string
-	OIDCClientID      string        // BUGBARN_OIDC_CLIENT_ID
-	OIDCClientSecret  string        // BUGBARN_OIDC_CLIENT_SECRET
-	OIDCRedirectURL   string        // BUGBARN_OIDC_REDIRECT_URL
-	OIDCRequiredGroup string        // BUGBARN_OIDC_REQUIRED_GROUP — defaults to "bugbarn-users"
-	OIDCRefreshGrace  time.Duration // BUGBARN_OIDC_REFRESH_GRACE_SECONDS — bounded grace for transient refresh failures (default 1h)
-	Telemetry         Telemetry
-	Cloudflare        Cloudflare
+	OIDCIssuer       string
+	OIDCClientID     string        // BUGBARN_OIDC_CLIENT_ID
+	OIDCClientSecret string        // BUGBARN_OIDC_CLIENT_SECRET
+	OIDCRedirectURL  string        // BUGBARN_OIDC_REDIRECT_URL
+	OIDCRefreshGrace time.Duration // BUGBARN_OIDC_REFRESH_GRACE_SECONDS — bounded grace for transient refresh failures (default 1h)
+	// OIDCOrganizationID is BUGBARN_OIDC_ORGANIZATION_ID, the only IAMBarn
+	// organization that may sign in. Unset refuses every OIDC sign-in.
+	OIDCOrganizationID string
+	Telemetry          Telemetry
+	Cloudflare         Cloudflare
 }
 
 // IsProduction reports whether this instance runs in the production tier.
@@ -165,6 +178,7 @@ func Load() Config {
 		FunnelBarnEndpoint:  os.Getenv("BUGBARN_FUNNELBARN_ENDPOINT"),
 		FunnelBarnAPIKey:    os.Getenv("BUGBARN_FUNNELBARN_API_KEY"),
 		FrontendTracesURL:   os.Getenv("BUGBARN_FRONTEND_TRACES_URL"),
+		SpanBarnUIURL:       os.Getenv("BUGBARN_SPANBARN_UI_URL"),
 		FrontendTracesKey:   os.Getenv("BUGBARN_FRONTEND_TRACES_API_KEY"),
 		AutoApproveProjects: strings.EqualFold(os.Getenv("BUGBARN_AUTO_APPROVE_PROJECTS"), "true"),
 		Mode:                os.Getenv("BUGBARN_MODE"),
@@ -174,27 +188,34 @@ func Load() Config {
 		OIDCClientID:        os.Getenv("BUGBARN_OIDC_CLIENT_ID"),
 		OIDCClientSecret:    os.Getenv("BUGBARN_OIDC_CLIENT_SECRET"),
 		OIDCRedirectURL:     os.Getenv("BUGBARN_OIDC_REDIRECT_URL"),
-		OIDCRequiredGroup:   getenv("BUGBARN_OIDC_REQUIRED_GROUP", "bugbarn-users"),
+		OIDCOrganizationID:  os.Getenv("BUGBARN_OIDC_ORGANIZATION_ID"),
 	}
 
 	cfg.Digest = parseDigestConfig(cfg.PublicURL, cfg.Environment)
 	cfg.Telemetry = parseTelemetryConfig(cfg.DBPath)
 	cfg.Cloudflare = parseCloudflareConfig()
-	cfg.Compact = parseCompactConfig()
+	cfg.Compact, cfg.BrandTraceSiteKey = parseCompactConfig(), os.Getenv("BUGBARN_BRANDTRACE_SITE_KEY")
+	cfg.SilenceRules, cfg.SilenceProject = os.Getenv("BUGBARN_SILENCE_RULES"), getenv("BUGBARN_SILENCE_PROJECT", "infra")
 
-	// Global admin alert recipient. Every new issue and regression across all
-	// projects is emailed here. Falls back to the weekly-digest recipient so a
-	// single SMTP setup covers both without extra config.
-	cfg.AdminAlertEmail = os.Getenv("BUGBARN_ADMIN_ALERT_EMAIL")
-	if cfg.AdminAlertEmail == "" {
-		cfg.AdminAlertEmail = cfg.Digest.Mail.To
-	}
-
+	loadMail(&cfg)
 	loadIngestHealth(&cfg)
 	loadWebLogins(&cfg)
 
 	validateMode(cfg)
 	return cfg
+}
+
+// loadMail reads the admin recipient and the daily mail budget shared by every
+// mail path. It needs cfg.Digest.
+func loadMail(cfg *Config) {
+	// Global admin alert recipient. Production errors across all projects are
+	// mailed here, other new issues join the daily summary. Falls back to the
+	// weekly-digest recipient so a single SMTP setup covers both.
+	cfg.AdminAlertEmail = os.Getenv("BUGBARN_ADMIN_ALERT_EMAIL")
+	if cfg.AdminAlertEmail == "" {
+		cfg.AdminAlertEmail = cfg.Digest.Mail.To
+	}
+	cfg.MailDailyLimit = envIntPositive("BUGBARN_MAIL_DAILY_LIMIT", 10)
 }
 
 // loadWebLogins reads the admin login and the optional smoke login (both
@@ -234,7 +255,7 @@ func parseDigestConfig(publicURL, environment string) digest.Config {
 			"BUGBARN_DIGEST_GATHER_BUDGET_SECONDS", digest.DefaultGatherBudget),
 		ProjectBudget: envDurationSeconds(
 			"BUGBARN_DIGEST_PROJECT_BUDGET_SECONDS", digest.DefaultProjectBudget),
-		Mail: digest.MailConfig{
+		Mail: mail.Config{
 			Enabled:  os.Getenv("BUGBARN_DIGEST_ENABLED") == "true",
 			Host:     os.Getenv("SMTP_HOST"),
 			Port:     envIntPositive("SMTP_PORT", 587),
@@ -401,26 +422,37 @@ func applyConfigFile(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		idx := strings.IndexByte(line, '=')
-		if idx < 0 {
-			continue
-		}
-		key := strings.TrimSpace(line[:idx])
-		val := strings.TrimSpace(line[idx+1:])
-		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-			val = val[1 : len(val)-1]
-		}
-		if key != "" && os.Getenv(key) == "" {
+		key, val, ok := parseConfigLine(scanner.Text())
+		if ok && os.Getenv(key) == "" {
 			os.Setenv(key, val) //nolint:errcheck
 		}
 	}
 	return scanner.Err()
+}
+
+// parseConfigLine splits one config file line into its key and value. ok is
+// false for a blank line, a # comment, a line without '=' and an empty key.
+func parseConfigLine(raw string) (key, val string, ok bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	idx := strings.IndexByte(line, '=')
+	if idx < 0 {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	return key, unquoteConfigValue(strings.TrimSpace(line[idx+1:])), key != ""
+}
+
+// unquoteConfigValue strips one pair of matching single or double quotes.
+func unquoteConfigValue(val string) string {
+	if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+		return val[1 : len(val)-1]
+	}
+	return val
 }

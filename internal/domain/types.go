@@ -50,6 +50,11 @@ type IssueFilter struct {
 	Limit  int
 	Offset int
 
+	// Lean leaves out what a list row does not show: the fingerprint material and
+	// explanation come back empty and the representative event carries only its
+	// severity. The detail view loads the full issue.
+	Lean bool
+
 	// FirstSeenFrom and FirstSeenBefore bound issues.first_seen to the half-open
 	// range [FirstSeenFrom, FirstSeenBefore). A zero value leaves that side open.
 	FirstSeenFrom   time.Time
@@ -99,6 +104,10 @@ type Event struct {
 }
 
 // Project represents a project row.
+// ProjectStatusArchived marks a project that stopped receiving data. Its data
+// stays readable; nothing is purged.
+const ProjectStatusArchived = "archived"
+
 type Project struct {
 	ID           int64     `json:"id"`
 	Name         string    `json:"name"`
@@ -151,6 +160,9 @@ type APIKey struct {
 	Scope      string    `json:"scope"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
+	// Environment binds the key: what it sends is stored under this environment,
+	// whatever the payload names. "" binds nothing.
+	Environment string `json:"environment"`
 }
 
 // APIKeyTouch records that an API key authenticated a request at At. Readers
@@ -256,6 +268,17 @@ type SurfaceActivity struct {
 	Issues1d int    `json:"issues_24h"`
 	Issues7d int    `json:"issues_7d"`
 	Open     int    `json:"open"`
+}
+
+// EnvironmentActivity describes one value of the `environment` attribute in a
+// project: how many issues carry it, how many of those are open, and when one
+// of them was last seen. Facets are an issue-level set, so the numbers are
+// issues, not events.
+type EnvironmentActivity struct {
+	Environment string `json:"environment"`
+	Issues      int    `json:"issues"`
+	Open        int    `json:"open"`
+	LastSeen    string `json:"last_seen"`
 }
 
 // User represents an admin user stored in the database.

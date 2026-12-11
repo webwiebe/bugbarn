@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
@@ -35,6 +36,34 @@ func (f *fakeRepo) ListLogEntries(_ context.Context, _ int64, _ int, _ string, _
 		return nil, f.err
 	}
 	return f.entries, nil
+}
+
+func (f *fakeRepo) QueryLogEntries(_ context.Context, _ domain.LogQuery, _ int) ([]domain.LogEntry, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.entries, nil
+}
+
+func (f *fakeRepo) LogHistogram(_ context.Context, _ domain.LogQuery, _ time.Duration) (domain.LogHistogram, error) {
+	if f.err != nil {
+		return domain.LogHistogram{}, f.err
+	}
+	return domain.LogHistogram{BucketSeconds: 60}, nil
+}
+
+func (f *fakeRepo) LogAttributeKeys(_ context.Context, _ domain.LogQuery) (domain.LogFacets, error) {
+	if f.err != nil {
+		return domain.LogFacets{}, f.err
+	}
+	return domain.LogFacets{}, nil
+}
+
+func (f *fakeRepo) LogAttributeValues(_ context.Context, _ domain.LogQuery, _ string) (domain.LogFacets, error) {
+	if f.err != nil {
+		return domain.LogFacets{}, f.err
+	}
+	return domain.LogFacets{}, nil
 }
 
 func TestInsert_Happy(t *testing.T) {
@@ -179,5 +208,63 @@ func TestList_Happy(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Errorf("entries: got %d, want 2", len(got))
+	}
+}
+
+func TestExplorerReads_PassThroughAndFail(t *testing.T) {
+	t.Parallel()
+
+	ok := New(&fakeRepo{entries: []domain.LogEntry{{Message: "a"}}}, nil)
+	got, err := ok.Query(context.Background(), domain.LogQuery{ProjectID: 1}, 10)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Query: got %v, %v", got, err)
+	}
+	h, err := ok.Histogram(context.Background(), domain.LogQuery{ProjectID: 1}, time.Minute)
+	if err != nil || h.BucketSeconds != 60 {
+		t.Fatalf("Histogram: got %+v, %v", h, err)
+	}
+	if _, err := ok.Facets(context.Background(), domain.LogQuery{ProjectID: 1}, ""); err != nil {
+		t.Fatalf("Facets keys: %v", err)
+	}
+	if _, err := ok.Facets(context.Background(), domain.LogQuery{ProjectID: 1}, "user"); err != nil {
+		t.Fatalf("Facets values: %v", err)
+	}
+
+	boom := errors.New("boom")
+	bad := New(&fakeRepo{err: boom}, nil)
+	if _, err := bad.Query(context.Background(), domain.LogQuery{}, 10); err == nil {
+		t.Error("Query: want error")
+	}
+	if _, err := bad.Histogram(context.Background(), domain.LogQuery{}, time.Minute); err == nil {
+		t.Error("Histogram: want error")
+	}
+	if _, err := bad.Facets(context.Background(), domain.LogQuery{}, ""); err == nil {
+		t.Error("Facets: want error")
+	}
+}
+
+// The composition root can widen the retry rule. An error the default rule treats
+// as permanent is retried once the injected rule accepts it, and a nil rule keeps
+// the default.
+func TestInsert_WithTransientWidensRetryRule(t *testing.T) {
+	t.Parallel()
+
+	raw := errors.New("raw driver busy")
+	repo := &fakeRepo{err: raw, failures: 1}
+	svc := New(repo, nil, WithTransient(func(err error) bool { return errors.Is(err, raw) }))
+	if err := svc.Insert(context.Background(), []domain.LogEntry{{Message: "x"}}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if repo.calls != 2 {
+		t.Errorf("insert attempts: got %d, want 2", repo.calls)
+	}
+
+	permanent := &fakeRepo{err: raw}
+	kept := New(permanent, nil, WithTransient(nil))
+	if err := kept.Insert(context.Background(), []domain.LogEntry{{Message: "x"}}); !errors.Is(err, raw) {
+		t.Fatalf("expected the raw error, got %v", err)
+	}
+	if permanent.calls != 1 {
+		t.Errorf("default rule retried a permanent error: %d attempts", permanent.calls)
 	}
 }

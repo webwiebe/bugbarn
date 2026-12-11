@@ -39,6 +39,8 @@ BUGBARN_ALLOWED_ORIGINS=https://app.example.com,https://staging.example.com
 | `BUGBARN_MAX_SPOOL_BYTES` | `0` (unlimited) | No | Maximum total size of the spool directory in bytes. When set and exceeded, ingest requests return `429 Too Many Requests` with a `Retry-After` header. Set this to protect disk space on constrained nodes. |
 | `BUGBARN_PUBLIC_URL` | — | No | Base URL of the BugBarn instance (e.g., `https://bugbarn.example.com`). Used to build links in alert notifications and digest emails. |
 | `BUGBARN_EVENT_RETENTION_DAYS` | `30` | No | How long individual event rows are kept before the hourly retention sweep deletes them. Issues and their lifetime event counts are never expired — only the per-event payloads. Values `<= 0` fall back to the 30-day default, so retention cannot be switched off by misconfiguration, only widened. |
+| `BUGBARN_SILENCE_RULES` | `dry-run` | No | Silence rules (logs stop, events stop), evaluated hourly on the writer. `dry-run` writes one `silence rule would fire` line per project and rule to the log and to the self-report project (`BUGBARN_SELF_PROJECT`, visible in `bb logs`) and files nothing (the stopped-sender mail under [Mail budget](#mail-budget) goes out in dry run too); each hourly sweep also writes one `silence rules swept` line with the project count and the number of rules that would fire (no project name), so a sweep that fires nothing is visible. `file` also files one issue per silent project in `BUGBARN_SILENCE_PROJECT` and resolves it when the project reports again. `off` disables the rules. Staging and production set `file` in their writer manifests (#252); testing keeps the default. Any other value is treated as `off`. A project opts out with `PUT /api/v1/projects/:slug/silence-watch`. |
+| `BUGBARN_SILENCE_PROJECT` | `infra` | No | Project that receives the issues filed by `BUGBARN_SILENCE_RULES=file`. It must exist; a missing project is logged and nothing is filed. |
 | `BUGBARN_EVENT_SAMPLE_AFTER` | `1000` | No | How many events one issue stores before BugBarn starts sampling it. Past this threshold one event in K is stored, K climbing a decade at a time (1 in 10, then 1 in 100, and so on), and each stored event records how many occurrences it stands for so counts still report real volume. `0` disables sampling; individual projects can opt out or back in. |
 
 #### BUGBARN_MAX_SPOOL_BYTES
@@ -64,7 +66,7 @@ Only the writer sweeps. Readers open the database read-only and skip retention e
 | `BUGBARN_API_KEY_SHA256` | — | No | Static ingest API key pre-hashed as a hex-encoded SHA-256 digest. Use this instead of `BUGBARN_API_KEY` to avoid storing the plaintext value. |
 | `BUGBARN_ADMIN_USERNAME` | — | No | Username for the web UI admin account. |
 | `BUGBARN_ADMIN_PASSWORD` | — | No | Admin password in plaintext. BugBarn bcrypts it at startup. Mutually exclusive with `BUGBARN_ADMIN_PASSWORD_BCRYPT`. |
-| `BUGBARN_ADMIN_PASSWORD_BCRYPT` | — | No | Admin password pre-hashed as a bcrypt string. Use this to avoid storing the plaintext password. |
+| `BUGBARN_ADMIN_PASSWORD_BCRYPT` | — | No | Admin password pre-hashed as a bcrypt string. Use this to avoid storing the plaintext password. A value that is not a bcrypt hash stops startup with an error. |
 | `BUGBARN_SESSION_SECRET` | — | No | HMAC key used to sign session tokens. Must be a long, random string (at minimum 32 bytes of entropy). **If unset, a random key is generated at startup — sessions will not survive process restarts.** In production, always set this to a stable value so users are not logged out on redeploy. |
 | `BUGBARN_SESSION_TTL_SECONDS` | `43200` (12 h) | No | Session lifetime in seconds. After expiry the user must log in again. |
 
@@ -117,6 +119,22 @@ Store the result in your secrets manager and inject it as an environment variabl
 
 ---
 
+### Mail budget
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `BUGBARN_MAIL_DAILY_LIMIT` | `10` | No | Most mails the writer sends per Europe/Amsterdam day, counted across admin mails, project rule mails, stopped-sender mails, the weekly digest and ingest-stall alarms. |
+
+One slot a day is kept for the ingest-stall alarm, and one more for the weekly digest on its day, so with the default the other mails get 9. A mail over the budget is not sent.
+
+BugBarn mails only what needs a person now. The admin address (`BUGBARN_ADMIN_ALERT_EMAIL`, falling back to `BUGBARN_DIGEST_TO`) and project rules with an email address get a mail only for a new or regressed production issue at level error or fatal. Issues from other environments, warnings and event counts get no mail; they stay open in BugBarn. Webhook rules receive everything they match.
+
+The admin address also gets one mail when a project stops sending: it shipped logs all the time, has stopped, and its ingest key has not been used since. A project that only has fewer errors is never mailed. Only the production instance sends this mail, and `BUGBARN_SILENCE_RULES=off` turns it off.
+
+The metric `bugbarn.mail.messages` counts mails by `path` and `outcome` (`sent`, `over_budget`).
+
+---
+
 ### SMTP
 
 These variables do not use the `BUGBARN_` prefix, matching conventions used by other services (e.g., `rapid-root`).
@@ -141,12 +159,13 @@ BugBarn can report its own unhandled errors to a BugBarn instance (including its
 |---|---|---|---|
 | `BUGBARN_SELF_ENDPOINT` | — | No | URL of the BugBarn instance to report own errors to (e.g., `https://bugbarn.example.com`). |
 | `BUGBARN_SELF_API_KEY` | — | No | API key for the self-reporting instance. Both `BUGBARN_SELF_ENDPOINT` and `BUGBARN_SELF_API_KEY` must be set to enable self-reporting. |
+| `BUGBARN_SPANBARN_UI_URL` | — | No | Public SpanBarn address (e.g., `https://spanbarn.example.com`). The Logs view links a log entry's `trace_id` to `<url>/traces/<id>`. Unset shows the id as plain text. |
 
 ---
 
 ### Infrastructure Telemetry
 
-Security logs and host metrics live in their own SQLite files next to the main database (see `POST /api/v1/telemetry/*` in the API reference). Each file has a hard size cap: the writer evicts the oldest rows past 90% of it and refuses inserts at 100%.
+Security logs and host metrics live in their own SQLite files next to the main database (see `POST /api/v1/telemetry/*` in the API reference). Each file has a hard size cap: the writer evicts the oldest rows past 90% of it and refuses inserts at 100%. One maintenance pass has 20 seconds; a large eviction continues on the next pass and is logged with the rows it deleted and the bytes in use. It is a warning when a pass fails, deletes nothing before its time runs out, or the file is at its cap.
 
 | Variable | Default | Required | Description |
 |---|---|---|---|

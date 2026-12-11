@@ -135,6 +135,28 @@ final class ClientTest extends TestCase
         self::assertSame([], Client::eventAttributes([]));
     }
 
+    public function testEnvironmentFromInitBecomesAnAttribute(): void
+    {
+        Client::init('test-key', 'http://localhost:19999/api/v1/events', environment: 'staging');
+
+        self::assertSame(['environment' => 'staging'], Client::eventAttributes([]));
+        self::assertSame(['environment' => 'e2e'], Client::eventAttributes(['environment' => 'e2e']));
+
+        Client::shutdown();
+        self::assertSame([], Client::eventAttributes([]));
+    }
+
+    public function testEnvironmentDefaultsToTheVariable(): void
+    {
+        putenv('BUGBARN_ENVIRONMENT=testing');
+        try {
+            Client::init('test-key', 'http://localhost:19999/api/v1/events');
+            self::assertSame(['environment' => 'testing'], Client::eventAttributes([]));
+        } finally {
+            putenv('BUGBARN_ENVIRONMENT');
+        }
+    }
+
     public function testShutdownForgetsTheRelease(): void
     {
         Client::init('test-key', 'http://localhost:19999/api/v1/events', release: '1.4.2');

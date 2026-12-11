@@ -25,6 +25,8 @@ Client::init(
     endpoint:        'https://bugbarn.example.com/api/v1/events',
     projectSlug:     'my-app',    // optional -- route events to a specific project
     installHandlers: false,       // optional -- install exception and fatal error handlers
+    release:         '1.4.2',     // optional -- sent as attributes.release
+    environment:     'staging',   // optional -- defaults to BUGBARN_ENVIRONMENT
 );
 ```
 
@@ -38,6 +40,8 @@ A shutdown function is always registered to flush queued events when the script 
 | `endpoint` | `string` | required | BugBarn ingest URL (`/api/v1/events`) |
 | `projectSlug` | `string` | `''` | Project slug for event routing |
 | `installHandlers` | `bool` | `false` | Install exception handler and fatal error handler |
+| `release` | `string` | `''` | App version, sent as `attributes.release` |
+| `environment` | `string` | `BUGBARN_ENVIRONMENT` | Sent as `attributes.environment`. An API key bound to an environment overrides it |
 
 ## Capturing errors
 

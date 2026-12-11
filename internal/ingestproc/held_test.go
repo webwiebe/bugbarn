@@ -3,6 +3,7 @@ package ingestproc
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -13,7 +14,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
-	"github.com/wiebe-xyz/bugbarn/internal/service"
 	logsvc "github.com/wiebe-xyz/bugbarn/internal/service/logs"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
@@ -28,7 +28,7 @@ func pendingProcessor(t *testing.T) (*Processor, *storage.Store) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	pub := service.NewEventPublisher(&domainevents.Bus{})
+	pub := domainevents.NewIssuePublisher(&domainevents.Bus{})
 	return NewProcessor(store, pub, nil, false), store
 }
 
@@ -129,10 +129,7 @@ func TestConsumerHoldsAndReplaysLog(t *testing.T) {
 		t.Fatalf("miniredis: %v", err)
 	}
 	t.Cleanup(mr.Close)
-	q, err := queue.NewRedisQueue("redis://" + mr.Addr())
-	if err != nil {
-		t.Fatalf("queue: %v", err)
-	}
+	q := newTestQueue(t, mr.Addr())
 	t.Cleanup(func() { q.Close() })
 
 	proc, store := pendingProcessor(t)
@@ -155,22 +152,17 @@ func TestConsumerHoldsAndReplaysLog(t *testing.T) {
 	stop := runConsumer(t, c)
 
 	// Wait for the queue to drain into held_events (not log_entries).
-	var proj storage.Project
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var proj domain.Project
+	waitUntil(t, "log hold", func() (bool, string) {
 		n, _ := q.Len(ctx)
-		if p, err := store.ProjectBySlug(ctx, "pending-svc"); err == nil {
-			proj = p
-			held, _ := store.CountHeldByProject(ctx, proj.ID)
-			if n == 0 && held == 1 {
-				break
-			}
+		p, err := store.ProjectBySlug(ctx, "pending-svc")
+		if err != nil {
+			return false, fmt.Sprintf("queue_len=%d, project not created", n)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("consumer did not hold log: queue_len=%d", n)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		proj = p
+		held, _ := store.CountHeldByProject(ctx, proj.ID)
+		return n == 0 && held == 1, fmt.Sprintf("queue_len=%d held=%d", n, held)
+	})
 	stop()
 
 	// No log entries persisted while pending.

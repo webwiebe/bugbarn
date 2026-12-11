@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/wiebe-xyz/bugbarn/internal/writeforward"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,11 +39,11 @@ func newReaderHarness(t *testing.T) *readerHarness {
 	}
 	t.Cleanup(idp.Close)
 	oidcCfg := auth.OIDCConfig{
-		Issuer:        idp.Issuer(),
-		ClientID:      "bugbarn-test",
-		ClientSecret:  "sek",
-		RedirectURL:   "http://bugbarn.example.com/api/v1/oidc/callback",
-		RequiredGroup: "bugbarn-users",
+		Issuer:                 idp.Issuer(),
+		ClientID:               "bugbarn-test",
+		ClientSecret:           "sek",
+		RedirectURL:            "http://bugbarn.example.com/api/v1/oidc/callback",
+		RequiredOrganizationID: oidctest.OrganizationID,
 	}
 	userAuth, err := auth.NewUserAuthenticator("admin", "change-me", "")
 	if err != nil {
@@ -68,7 +69,7 @@ func newReaderHarness(t *testing.T) *readerHarness {
 	reader := NewServerWithAuth(nil, readerStore, userAuth, auth.NewSessionManager(secret, 12*time.Hour), nil, nil)
 	reader.SetOIDCClient(auth.NewOIDCClient(oidcCfg))
 	reader.SetSessionStore(sessionstore.NewRemote(readerStore, writerHTTP.URL, secret))
-	reader.SetWriteForwarder(NewWriteForwarder(writerHTTP.URL))
+	reader.SetWriteForwarder(writeforward.NewProxy(writerHTTP.URL))
 
 	return &readerHarness{writerStore: writerStore, writerHTTP: writerHTTP, reader: reader, idp: idp}
 }

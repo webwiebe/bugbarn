@@ -14,8 +14,8 @@ COREPACK_BIN := $(CURDIR)/.tools/corepack-bin
 export PATH := $(COREPACK_BIN):$(PATH)
 PNPM := $(COREPACK_BIN)/pnpm
 
-.PHONY: help setup test lint build dev docker-build spec-check \
-	lint-go check-file-length check-typed-boundaries coverage dup quality test-gates ts-budget secret-scan \
+.PHONY: help setup test lint build dev docker-build spec-check vulncheck \
+	lint-go check-file-length check-claude-layout check-typed-boundaries coverage dup quality test-gates secret-scan \
 	woodpecker-secrets-edit woodpecker-secrets-sync
 
 help:
@@ -26,10 +26,9 @@ help:
 		'  lint         run available linters and static checks' \
 		'  lint-go      golangci-lint: full-tree ratchet + diff-scoped run' \
 		'  check-file-length  fail on any source file over 500 lines' \
-		'  check-typed-boundaries  count raw DB errors and error-text matching outside their layer (report-only until 2026-10-31)' \
+		'  check-typed-boundaries  count raw DB errors and error-text matching outside their layer (enforcing since 2026-10-31)' \
 		'  coverage     measure Go coverage and ratchet against baseline' \
-		'  ts-budget    TypeScript size/complexity soak (needs web/node_modules)' \
-		'  secret-scan  gitleaks scan of the full git history (report-only until 2026-10-31)' \
+		'  secret-scan  gitleaks scan of the full git history (enforcing since 2026-11-16)' \
 		'  test-gates   run the tests for the gate scripts themselves' \
 		'  dup          scan the repo for cross-file duplication (jscpd)' \
 		'  quality      run every code-quality gate (needs `make setup` first)' \
@@ -163,21 +162,23 @@ lint: $(PNPM)
 	@sh scripts/check-file-length.sh
 
 # golangci-lint for every Go module (root + SDK). Same script CI runs: a
-# full-tree count ratcheted against scripts/golangci-baseline.txt, plus a
+# full-tree run that fails on any finding, plus a
 # diff-scoped run when a pull-request base exists.
 lint-go:
 	@set -eu; \
 	for dir in $(GOCACHE) $(GOMODCACHE); do mkdir -p "$$dir"; done; \
 	sh scripts/check-go-lint.sh
 
-# TypeScript size/complexity soak. Needs web/node_modules (make setup).
-ts-budget: $(PNPM)
-	@sh scripts/check-ts-budget.sh
+# govulncheck over the root module at the pinned version (#274).
+vulncheck:
+	@sh scripts/check-govulncheck.sh
 
 # Tests for the gate scripts themselves.
 test-gates:
 	@sh scripts/gates_test.sh
 	@bash scripts/ghcr-prune_test.sh
+	@bash scripts/version-and-tag_test.sh
+	@bash scripts/pin-images_test.sh
 	@sh scripts/diff-coverage_test.sh
 	@bash scripts/tests/secret-scan.test.sh
 
@@ -187,6 +188,9 @@ secret-scan:
 check-file-length:
 	@sh scripts/check-file-length.sh
 
+check-claude-layout:
+	@sh scripts/check-claude-layout.sh
+
 check-typed-boundaries:
 	@sh scripts/check-typed-boundaries.sh
 
@@ -195,8 +199,11 @@ coverage:
 	for dir in $(GOCACHE) $(GOMODCACHE); do mkdir -p "$$dir"; done; \
 	sh scripts/check-coverage.sh
 
+infracheck:
+	@go run ./scripts/infracheck
+
 dup: $(PNPM)
-	@pnpm dlx jscpd@latest .
+	@pnpm dlx jscpd@5.4.2 .
 
 $(PNPM):
 	@mkdir -p $(COREPACK_BIN)
@@ -205,7 +212,7 @@ $(PNPM):
 # Umbrella gate used by CI: every code-quality check in one target. The gate
 # scripts' own tests run first, so a gate that has stopped failing is reported
 # before the gates it protects are trusted.
-quality: test-gates check-file-length check-typed-boundaries lint-go coverage ts-budget dup
+quality: test-gates check-file-length check-claude-layout check-typed-boundaries lint-go vulncheck coverage dup
 
 build: $(PNPM)
 	@set -eu; \

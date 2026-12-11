@@ -13,7 +13,7 @@ and `cmd/bugbarn/reader.go` (reader).
   digest, analytics rollup, WAL checkpoint.
 - `"reader"` opens the store read-only and never writes SQLite. `BUGBARN_WRITER_URL` is
   required. Every non-GET request it cannot answer from the read store (issue mutations,
-  releases, login/logout, session writes) is proxied to the writer by `api.WriteForwarder`.
+  releases, login/logout, session writes) is proxied to the writer by `writeforward.Proxy`.
 
 Production runs one writer and several readers on the same PVC; see `deploy/CLAUDE.md`.
 
@@ -24,8 +24,8 @@ happens next is fixed at startup:
 
 | `BUGBARN_SPOOL_DIR` set? | `BUGBARN_REDIS_QUEUE_URL` set? | Path |
 |---|---|---|
-| no | any | Synchronous proxy to the writer (`WriteForwarder`, 30s). A writer outage returns a plain 502. |
-| yes | no | Append to the reader's `forward.ndjson`, reply 202, drain by POSTing to `BUGBARN_WRITER_URL` (`api.SpoolForwarder`). |
+| no | any | Synchronous proxy to the writer (`writeforward.Proxy`, 30s). A writer outage returns a plain 502. |
+| yes | no | Append to the reader's `forward.ndjson`, reply 202, drain by POSTing to `BUGBARN_WRITER_URL` (`writeforward.Spool`). |
 | yes | yes | Same append and 202, drain by `LPUSH` to the Redis list `bugbarn:write-queue` (`queue.Publish`). |
 
 The reader only gets a spool when `BUGBARN_SPOOL_DIR` is set explicitly in the
@@ -41,44 +41,69 @@ dropped with a warning.
 
 ## Writer side
 
-Two consumers persist events, and both go through `worker.ProcessRecord`
-(normalize, scrub, fingerprint), symbolication and `storage.PersistProcessedEvent`:
+Two consumers persist events. Both call `ingestproc.Processor.PersistRecord`: parse
+(`worker.ProcessRecordCtx`), project resolution, holding for a pending project,
+symbolication, `storage.PersistProcessedEvent` and the domain event. Each rule exists once
+there. The consumers keep only their delivery policy:
 
-- **Legacy file-spool worker** (`cmd/bugbarn/worker.go`, 1s tick). Drains
+- **Legacy file-spool worker** (`internal/worker/spool_worker.go`, 1s tick). Drains
   `internal/mutqueue` first, then `ingest.ndjson` from its cursor. Used by direct writer
-  ingest, HTTP-mode reader replays, Alertmanager and `POST /api/v1/releases`. Transient
-  lock errors retry forever; other failures retry 3 times, then go to
-  `deadletter.ndjson`. It creates projects with `EnsureProject` and never holds events.
-- **Redis consumer** (`internal/ingestproc`, spec 007). `BRPOP` batches, `PersistRecord`
-  with up to 5 retries on transient errors. Delivery is at-most-once: an item is popped
-  before it is persisted, and a non-transient failure drops it. On shutdown the
-  unfinished tail is pushed back. Honours pending projects: with
+  ingest, HTTP-mode reader replays, Alertmanager and `POST /api/v1/releases`. A transient
+  outcome (database busy or locked, or an expired deadline) stops the batch and retries on
+  the next tick without spending the retry budget; other failures retry 3 times, then go
+  to `deadletter.ndjson`. A held outcome advances the cursor like a success. Retries log at
+  WARN and only the dead letter logs at ERROR. It opens spans (`worker.ResolveProject`,
+  `worker.Symbolicate`, `worker.Persist`) through `Processor.SetTracer`; the Redis consumer sets none.
+- **Redis consumer** (`internal/ingestproc`, spec 007). `BLMOVE`s each entry into the
+  writer's processing list (`bugbarn:write-queue:processing:writer`), runs `PersistRecord`
+  with up to 5 retries on transient errors, and acks with `LREM` once every item has a
+  final disposition. A non-transient failure drops the item and acks. On start, and after
+  a failed read, it moves the processing list back to the write queue. Delivery is
+  at-least-once: a writer killed after its commit and before the ack stores that entry
+  again on the next start (bugbarn#257). On shutdown the unfinished tail is pushed back
+  and the entry acked; if that push fails, the whole entry replays. A failed queue call
+  logs at WARN, because the entry replays and nothing is lost, and the third failure in a
+  row logs one ERROR for the outage (`consumerErrorAfter`); a good read resets the count
+  (bugbarn#276, after one lossless BLMOVE timeout filed BS2-163). Honours pending projects: with
   `BUGBARN_AUTO_APPROVE_PROJECTS` off, events for an unapproved project are stored via
   `HoldEvent` and replayed by `ingestproc.Replayer` on approval.
 
-The two copies of the pipeline differ (project creation, held events, transient-error
-detection). They are meant to converge in spec 007 phase 5; until then a pipeline change
-usually has to land in both. The pipeline lives in `ingestproc` because `storage` imports
-`worker`, so `worker` cannot hold anything that needs `storage`.
+A change to what happens to a record belongs in `Processor.PersistRecord` and reaches both
+consumers. A change to retries, acks, the cursor or the dead letter belongs to one consumer.
+The pipeline lives in `ingestproc` because `storage` imports `worker`, so `worker` cannot
+hold anything that needs `storage`. The spool worker therefore takes the pipeline and the
+issue store as interfaces (`worker.RecordPersister`, `worker.IssueMutator`);
+`cmd/bugbarn/spool_worker.go` adapts `ingestproc.Processor` to the first, and `*storage.Store`
+satisfies the second. `cmd/bugbarn/worker_once.go` (`replayPending`) stays in `cmd` because it
+calls `ingestproc` directly and returns the CLI summary. `storage.IsTransient` is the one rule for a retryable
+write failure, by SQLite result code and not by error text.
 
 Direct log ingest on the writer skips the spool and inserts synchronously.
 `internal/logparse` parses pino-style bodies for both the HTTP endpoint and the consumer.
 
 `internal/mutqueue` (writer only) is the fallback for admin issue mutations: the handler
 tries the store for 5s, then appends to `mutations.ndjson` and returns 202
-`{"queued":true}`.
+`{"queued":true}`. `Drain` claims the file as `mutations.processing.ndjson` and writes a
+byte-offset cursor after each handled line, so a failed drain resumes after the last
+applied mutation. A line that does not parse goes to `mutations.deadletter.ndjson` with
+one ERROR log.
+
+A record with no project slug belongs to the default project. A record whose slug cannot
+be resolved (store error) is a failure, never filed under the default project: transient
+causes retry, others count as persist errors.
 
 ## Response contract (`ingestresp`)
 
 SDKs decide whether to retry from the status and body alone:
 
 - 202 `{"accepted":true,"ingestId"}` (empty id on readers)
-- permanent, do not retry: 400 `malformed_payload`, 401 `unauthorized`, 413 `payload_too_large`
+- permanent, do not retry: 400 `malformed_payload`, 401 `unauthorized`, 403 `forbidden`, 413 `payload_too_large`
 - transient, retry: 429 `spool_full`, 503 `ingest_unavailable`, with `Retry-After: 1`
 
 `ingest.Handler` runs `normalize.Validate` before replying, so a 202 means the payload
-will parse. Known exceptions still answer outside the contract: route-level API-key checks
-(plain 401), a reader log without a project (plain 400) and `WriteForwarder`. The forwarder
+will parse. The reader's spool forwarder does the same for events and for JSON log bodies
+(`logparse.DecodeJSONBody`: a `logs` array, #263). Known exceptions still answer outside the contract: route-level API-key checks
+(plain 401), a reader log without a project (plain 400) and `writeforward.Proxy`. The proxy
 answers 503 `ingest_unavailable` only when the dial failed (the writer cannot have seen the
 request) and a plain 502 for anything after a connection existed, so an SDK retry never
 duplicates an event. Each failure is logged at warn and tagged on the span with
@@ -89,9 +114,17 @@ Use `ingestresp` for any new ingest response.
 
 `CheckAPIKey` counts requests where a bound, non-full-scope key names another project in
 `X-BugBarn-Project` (`bugbarn.ingest.foreign_project_header`, plus one info log per
-key-project/header-project pair). Ingest still routes by the header; the counter is the
-evidence needed before binding ingest keys the way the authenticated routes already are
-(`internal/api/keybind.go`). Wired in both entrypoints through `SetProjectSlugResolver`.
+key-project/header-project pair). Wired in both entrypoints through `SetProjectSlugResolver`.
+The first sighting of each pair is also shipped to the self-report project's log store through
+`SetForeignHeaderShipper` (`selflog.LogShipper`, `cmd/bugbarn/selfship.go`), tagged with `pod` and
+`component`, so `bb logs --project bugbarn --query "another project"` counts hits over days and
+across rollouts. It needs `BUGBARN_SELF_ENDPOINT` and `BUGBARN_SELF_API_KEY`, and drops the line when
+the shipper is busy or the send fails.
+`requireIngestKey` (`internal/api/keycheck.go`) refuses those requests with 403 `forbidden`
+on events, logs, Alertmanager and check-ins, the way `internal/api/keybind.go` refuses them on
+the authenticated routes, release markers included. A slug no project has is refused too: a
+bound key never creates a project. Full-scope and unbound keys still route by the header. The
+counter keeps counting the refused requests.
 
 ## Setup keys
 
@@ -104,10 +137,15 @@ on every fallback request, and a failed read answers the retryable 503.
 ## Stall detection (`ingesthealth`)
 
 Runs in every role. Every 60s it samples `MAX(received_at)` of events, Redis `LLEN`
-(entries are batches of up to 500 items) and the WAL file size:
+(entries are batches of up to 500 items), the oldest queued entry (`LINDEX -1`) and the
+WAL file size:
 
 - stale last event with a known queue depth of 0 is idle and healthy
-- stale with depth > 0, or stale with no queue (monolith), is unhealthy
+- stale with depth > 0 is unhealthy only when the queue is not draining: the oldest entry
+  is the one the previous sample saw, or it has waited longer than the stale threshold
+  (FR-711 in spec 007). The queue also carries log, security and metrics batches, so
+  depth alone reads a quiet instance as stalled (#301)
+- stale with no queue (monolith) is unhealthy
 - depth above 50,000 is always unhealthy
 - writer spool backlog (`spool.ReadBacklog`: unprocessed bytes after the cursor, in the
   rotated segment being drained plus the active segment) with the cursor not moved for
@@ -125,10 +163,9 @@ shared volume through `BUGBARN_WRITER_SPOOL_DIR` (read-only) and skip the check 
 is unset or unreadable.
 
 A verdict only counts once it holds for 3 consecutive samples (`ConfirmSamples`); until
-then the sample logs at WARN and the snapshot stays healthy. The queue also carries
-logs, security and metrics batches, so it is briefly non-empty during every rollout
-(the writer restarts, the readers keep queueing), and production can go 30 minutes
-without an error event. One sample of that paged as BS2-107.
+then the sample logs at WARN and the snapshot stays healthy. The queue is briefly stuck
+during every rollout (the writer restarts, the readers keep queueing), and production can
+go 30 minutes without an error event. One sample of that paged as BS2-107.
 
 Unhealthy makes `/api/v1/health?detail=true` return 503, logs a throttled ERROR, and
 notifies out of band (`BUGBARN_INGEST_ALERT_WEBHOOK_URL`, `BUGBARN_INGEST_ALERT_EMAIL`).
@@ -137,3 +174,19 @@ stalled. Notifier failures log at WARN for the same reason.
 
 One recent event hides a large backlog from the staleness check. Judge a backlog by
 queue depth.
+
+## One receive path
+
+`ServeHTTP` and `ServeAlertmanagerHTTP` share `readAuthorizedBody` (wired handler, POST,
+API key, size limit). Each refusal there records its outcome on `bugbarn.ingest.received`
+and the span; the entry points record what happens after the read. A new ingest entry point
+calls it instead of copying the checks (#270).
+
+## Key environment (#282)
+
+A key bound to an environment overrides the payload's environment. Queue items carry no
+key, so the stamp has to happen where the key is checked: the ingest and log handlers
+(single process, and the writer on the HTTP replay path) and the reader's spool before it
+publishes to Redis (`writeforward/key_environment.go`). A new ingest path that accepts
+events or logs stamps there too. A failed key lookup on the reader keeps the record in
+the spool.

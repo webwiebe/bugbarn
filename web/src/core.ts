@@ -13,6 +13,7 @@ export const sidebarKey = "bugbarn_sidebar";
 export const projectKey = "bugbarn_project";
 export const envKey = "bugbarn_env";
 export const groupKey = "bugbarn_group";
+export const favouritesKey = "bugbarn_favourite_projects";
 export const notifiedRegressionKey = "bugbarn_notified_regressions";
 
 export type OIDCRuntime = {
@@ -38,6 +39,7 @@ export const state: AppState = {
   projects: [],
   groups: [],
   aliases: [],
+  environments: [],
   currentProject: (() => { const v = localStorage.getItem(projectKey); return (v && v !== "default") ? v : "__all"; })(),
   currentGroup: localStorage.getItem(groupKey) || null,
   settingsTab: "overview",
@@ -101,8 +103,8 @@ export const loginForm = document.getElementById("login-form") as HTMLFormElemen
 export const loginError = document.getElementById("login-error") as HTMLElement | null;
 export const userAvatarBtn = document.getElementById("user-avatar-btn") as HTMLButtonElement | null;
 export const bbMenu = document.getElementById("bb-menu") as HTMLElement | null;
-export const bbMenuUser = document.getElementById("bb-menu-user") as HTMLElement | null;
-export const userAvatarInitial = document.getElementById("user-avatar-initial") as HTMLElement | null;
+const bbMenuUser = document.getElementById("bb-menu-user") as HTMLElement | null;
+const userAvatarInitial = document.getElementById("user-avatar-initial") as HTMLElement | null;
 export const bbLogout = document.getElementById("bb-logout") as HTMLButtonElement | null;
 export const sidebarToggle = document.getElementById("sidebar-toggle") as HTMLButtonElement | null;
 export const envSelect = document.getElementById("env-select") as HTMLSelectElement | null;

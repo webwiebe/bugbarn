@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
 // logRetentionCap is the soft per-project cap on retained log entries.
@@ -28,7 +29,7 @@ const logTrimInterval = 32
 // shared with event ingestion, so if a client disconnects we must abandon the
 // insert promptly rather than hold the connection. A short ceiling also bounds
 // how long any one batch can occupy the writer.
-func (s *LogStore) InsertLogEntries(ctx context.Context, entries []LogEntry) error {
+func (s *LogStore) InsertLogEntries(ctx context.Context, entries []domain.LogEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -68,7 +69,7 @@ func (s *LogStore) InsertLogEntries(ctx context.Context, entries []LogEntry) err
 
 // insertLogChunk writes one multi-row INSERT for a slice of log entries that is
 // already sized within the bound-parameter limit.
-func insertLogChunk(ctx context.Context, tx *sql.Tx, chunk []LogEntry) error {
+func insertLogChunk(ctx context.Context, tx *sql.Tx, chunk []domain.LogEntry) error {
 	var sb strings.Builder
 	sb.WriteString(`INSERT INTO log_entries (project_id, received_at, level_num, level, message, data_json) VALUES `)
 	args := make([]any, 0, len(chunk)*6)
@@ -88,7 +89,7 @@ func insertLogChunk(ctx context.Context, tx *sql.Tx, chunk []LogEntry) error {
 		if receivedAt.IsZero() {
 			receivedAt = time.Now().UTC()
 		}
-		args = append(args, e.ProjectID, receivedAt.UTC().Format(time.RFC3339Nano), e.LevelNum, e.Level, e.Message, dataJSON)
+		args = append(args, e.ProjectID, formatTime(receivedAt), e.LevelNum, e.Level, e.Message, dataJSON)
 	}
 	if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
 		return err
@@ -117,76 +118,34 @@ func trimLogRetention(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	return nil
 }
 
+// scanLogEntry reads one log row. A received_at that does not parse leaves the
+// time zero, and data_json that does not decode leaves Data nil.
+func scanLogEntry(rows *sql.Rows) (domain.LogEntry, error) {
+	var e domain.LogEntry
+	var receivedAt string
+	var dataJSON string
+	if err := rows.Scan(&e.ID, &e.ProjectID, &receivedAt, &e.LevelNum, &e.Level, &e.Message, &dataJSON, &e.ProjectSlug); err != nil {
+		return domain.LogEntry{}, wrapErr(err, "scan log entry")
+	}
+	if t, err := time.Parse(time.RFC3339Nano, receivedAt); err == nil {
+		e.ReceivedAt = t
+	} else if t, err := time.Parse(time.RFC3339, receivedAt); err == nil {
+		e.ReceivedAt = t
+	}
+	if dataJSON != "" && dataJSON != "{}" {
+		var data map[string]any
+		if err := json.Unmarshal([]byte(dataJSON), &data); err == nil {
+			e.Data = data
+		}
+	}
+	return e, nil
+}
+
 // ListLogEntries returns up to limit entries for a project (or all projects when projectID=0), newest first.
 // Optional filters: levelMin (numeric pino level, 0 = no filter), q (substring match on message),
 // beforeID (cursor, 0 = no cursor).
 func (s *LogStore) ListLogEntries(
 	ctx context.Context, projectID int64, levelMin int, q string, limit int, beforeID int64,
-) ([]LogEntry, error) {
-	var args []any
-	var conditions []string
-
-	if projectID != 0 {
-		conditions = append(conditions, "le.project_id = ?")
-		args = append(args, projectID)
-	}
-	if levelMin > 0 {
-		conditions = append(conditions, "le.level_num >= ?")
-		args = append(args, levelMin)
-	}
-	if q != "" {
-		conditions = append(conditions, "le.message LIKE ?")
-		args = append(args, fmt.Sprintf("%%%s%%", q))
-	}
-	if beforeID > 0 {
-		conditions = append(conditions, "le.id < ?")
-		args = append(args, beforeID)
-	}
-
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = "WHERE " + strings.Join(conditions, " AND ")
-	}
-
-	query := fmt.Sprintf(`
-		SELECT le.id, le.project_id, le.received_at, le.level_num, le.level, le.message, le.data_json, COALESCE(p.slug, '') AS project_slug
-		FROM log_entries le
-		LEFT JOIN projects p ON p.id = le.project_id
-		%s
-		ORDER BY le.id DESC
-		LIMIT ?
-	`, whereClause)
-	args = append(args, limit)
-
-	rows, err := s.readDB().QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, wrapErr(err, "list log entries")
-	}
-	defer rows.Close()
-
-	var entries []LogEntry
-	for rows.Next() {
-		var e LogEntry
-		var receivedAt string
-		var dataJSON string
-		if err := rows.Scan(&e.ID, &e.ProjectID, &receivedAt, &e.LevelNum, &e.Level, &e.Message, &dataJSON, &e.ProjectSlug); err != nil {
-			return nil, wrapErr(err, "scan log entry")
-		}
-		if t, err := time.Parse(time.RFC3339Nano, receivedAt); err == nil {
-			e.ReceivedAt = t
-		} else if t, err := time.Parse(time.RFC3339, receivedAt); err == nil {
-			e.ReceivedAt = t
-		}
-		if dataJSON != "" && dataJSON != "{}" {
-			var data map[string]any
-			if err := json.Unmarshal([]byte(dataJSON), &data); err == nil {
-				e.Data = data
-			}
-		}
-		entries = append(entries, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, wrapErr(err, "list log entries")
-	}
-	return entries, nil
+) ([]domain.LogEntry, error) {
+	return s.QueryLogEntries(ctx, domain.LogQuery{ProjectID: projectID, LevelMin: levelMin, Q: q, BeforeID: beforeID}, limit)
 }

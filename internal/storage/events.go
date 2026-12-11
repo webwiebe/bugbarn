@@ -14,16 +14,42 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/event"
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
-	"github.com/wiebe-xyz/bugbarn/internal/worker"
 )
 
-func (s *EventStore) ListIssueEvents(ctx context.Context, issueID string, limit int, beforeID int64) ([]Event, bool, error) {
+const issueEventCols = `e.id, e.issue_id, e.fingerprint, e.fingerprint_material, e.fingerprint_explanation_json,
+       e.received_at, e.observed_at, e.severity, e.message, e.regressed, e.event_json,
+       i.issue_number, COALESCE(p.issue_prefix, '')`
+
+const issueEventJoin = ` FROM events e
+JOIN issues i ON i.id = e.issue_id
+JOIN projects p ON p.id = i.project_id`
+
+// issueEventsWhere builds the WHERE clause and arguments of ListIssueEvents:
+// the issue, the project when one is set, and events older than beforeID when
+// it is positive.
+func issueEventsWhere(projectID, issueRowID, beforeID int64) (string, []any) {
+	var conds []string
+	var args []any
+	if projectID != 0 {
+		conds = append(conds, "e.project_id = ?")
+		args = append(args, projectID)
+	}
+	conds = append(conds, "e.issue_id = ?")
+	args = append(args, issueRowID)
+	if beforeID > 0 {
+		conds = append(conds, "e.id < ?")
+		args = append(args, beforeID)
+	}
+	return "\nWHERE " + strings.Join(conds, " AND "), args
+}
+
+func (s *EventStore) ListIssueEvents(ctx context.Context, issueID string, limit int, beforeID int64) ([]domain.Event, bool, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.ListIssueEvents")
 	defer span.End()
 	span.SetAttributes(attribute.String("issue_id", issueID), attribute.Int("limit", limit))
 	rowID, err := s.IssueRowIDByDisplayID(ctx, issueID)
 	if err != nil {
-		return nil, false, err
+		return nil, false, wrapErr(err, "ListIssueEvents")
 	}
 
 	projectID, ok := domain.ProjectIDFromContext(ctx)
@@ -38,54 +64,24 @@ func (s *EventStore) ListIssueEvents(ctx context.Context, issueID string, limit 
 	// Fetch one extra row to know whether there are more pages.
 	fetch := limit + 1
 
-	const eventCols = `e.id, e.issue_id, e.fingerprint, e.fingerprint_material, e.fingerprint_explanation_json,
-       e.received_at, e.observed_at, e.severity, e.message, e.regressed, e.event_json,
-       i.issue_number, COALESCE(p.issue_prefix, '')`
-	const eventJoin = ` FROM events e
-JOIN issues i ON i.id = e.issue_id
-JOIN projects p ON p.id = i.project_id`
-
-	var rows *sql.Rows
-	if projectID != 0 {
-		if beforeID > 0 {
-			rows, err = s.readDB().QueryContext(ctx, `SELECT `+eventCols+eventJoin+`
-WHERE e.project_id = ? AND e.issue_id = ? AND e.id < ?
-ORDER BY e.id DESC LIMIT ?`,
-				projectID, rowID, beforeID, fetch)
-		} else {
-			rows, err = s.readDB().QueryContext(ctx, `SELECT `+eventCols+eventJoin+`
-WHERE e.project_id = ? AND e.issue_id = ?
-ORDER BY e.id DESC LIMIT ?`,
-				projectID, rowID, fetch)
-		}
-	} else {
-		if beforeID > 0 {
-			rows, err = s.readDB().QueryContext(ctx, `SELECT `+eventCols+eventJoin+`
-WHERE e.issue_id = ? AND e.id < ?
-ORDER BY e.id DESC LIMIT ?`,
-				rowID, beforeID, fetch)
-		} else {
-			rows, err = s.readDB().QueryContext(ctx, `SELECT `+eventCols+eventJoin+`
-WHERE e.issue_id = ?
-ORDER BY e.id DESC LIMIT ?`,
-				rowID, fetch)
-		}
-	}
+	where, args := issueEventsWhere(projectID, rowID, beforeID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT `+issueEventCols+issueEventJoin+where+`
+ORDER BY e.id DESC LIMIT ?`, append(args, fetch)...)
 	if err != nil {
-		return nil, false, err
+		return nil, false, wrapErr(err, "ListIssueEvents")
 	}
 	defer rows.Close()
 
-	events := []Event{}
+	events := []domain.Event{}
 	for rows.Next() {
 		entry, err := scanEvent(rows)
 		if err != nil {
-			return nil, false, err
+			return nil, false, wrapErr(err, "ListIssueEvents")
 		}
 		events = append(events, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, err
+		return nil, false, wrapErr(err, "ListIssueEvents")
 	}
 
 	hasMore := len(events) > limit
@@ -101,21 +97,9 @@ ORDER BY e.id DESC LIMIT ?`,
 	return events, hasMore, nil
 }
 
-func (s *EventStore) GetEvent(ctx context.Context, eventID string) (Event, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "storage.GetEvent")
-	defer span.End()
-	span.SetAttributes(attribute.String("event_id", eventID))
-	rowID, err := parseID(eventIDPrefix, eventID)
-	if err != nil {
-		return Event{}, err
-	}
-
-	projectID, ok := domain.ProjectIDFromContext(ctx)
-	if !ok {
-		projectID = s.defaultProjectID
-	}
-
-	const sel = `
+// eventSelect selects an event with its issue number and project prefix.
+// Callers append the WHERE clause.
+const eventSelect = `
 SELECT
 	e.id,
 	e.issue_id,
@@ -134,18 +118,32 @@ FROM events e
 JOIN issues i ON i.id = e.issue_id
 JOIN projects p ON p.id = i.project_id`
 
+func (s *EventStore) GetEvent(ctx context.Context, eventID string) (domain.Event, error) {
+	ctx, span := tracing.Tracer().Start(ctx, "storage.GetEvent")
+	defer span.End()
+	span.SetAttributes(attribute.String("event_id", eventID))
+	rowID, err := parseID(eventIDPrefix, eventID)
+	if err != nil {
+		return domain.Event{}, wrapErr(err, "GetEvent")
+	}
+
+	projectID, ok := domain.ProjectIDFromContext(ctx)
+	if !ok {
+		projectID = s.defaultProjectID
+	}
+
 	var row *sql.Row
 	if projectID != 0 {
-		row = s.readDB().QueryRowContext(ctx, sel+`
+		row = s.readDB().QueryRowContext(ctx, eventSelect+`
 WHERE e.project_id = ? AND e.id = ?`, projectID, rowID)
 	} else {
-		row = s.readDB().QueryRowContext(ctx, sel+`
+		row = s.readDB().QueryRowContext(ctx, eventSelect+`
 WHERE e.id = ?`, rowID)
 	}
 
 	evt, err := scanEvent(row)
 	if err != nil {
-		return Event{}, wrapNotFound(err, "event not found")
+		return domain.Event{}, wrapNotFound(err, "event not found")
 	}
 	return evt, nil
 }
@@ -169,7 +167,7 @@ func (s *EventStore) LastEventReceivedAt(ctx context.Context) (time.Time, error)
 	return parseTime(raw.String)
 }
 
-func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time.Time) ([]Event, error) {
+func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time.Time) ([]domain.Event, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.ListRecentEvents")
 	defer span.End()
 	if limit <= 0 || limit > 100 {
@@ -188,73 +186,39 @@ func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time
 		rows *sql.Rows
 		err  error
 	)
-	const recentSel = `
-SELECT
-	e.id,
-	e.issue_id,
-	e.fingerprint,
-	e.fingerprint_material,
-	e.fingerprint_explanation_json,
-	e.received_at,
-	e.observed_at,
-	e.severity,
-	e.message,
-	e.regressed,
-	e.event_json,
-	i.issue_number,
-	COALESCE(p.issue_prefix, '')
-FROM events e
-JOIN issues i ON i.id = e.issue_id
-JOIN projects p ON p.id = i.project_id`
 	sinceStr := formatTime(since.UTC())
 	if projectID != 0 {
-		rows, err = s.readDB().QueryContext(ctx, recentSel+`
+		rows, err = s.readDB().QueryContext(ctx, eventSelect+`
 WHERE e.project_id = ? AND e.received_at >= ?
 ORDER BY e.received_at DESC, e.id DESC
 LIMIT ?`, projectID, sinceStr, limit)
 	} else {
-		rows, err = s.readDB().QueryContext(ctx, recentSel+`
+		rows, err = s.readDB().QueryContext(ctx, eventSelect+`
 WHERE e.received_at >= ?
 ORDER BY e.received_at DESC, e.id DESC
 LIMIT ?`, sinceStr, limit)
 	}
 	if err != nil {
-		return nil, err
+		return nil, wrapErr(err, "ListRecentEvents")
 	}
 	defer rows.Close()
 
-	events := []Event{}
+	events := []domain.Event{}
 	for rows.Next() {
 		entry, err := scanEvent(rows)
 		if err != nil {
-			return nil, err
+			return nil, wrapErr(err, "ListRecentEvents")
 		}
 		events = append(events, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, wrapErr(err, "ListRecentEvents")
 	}
 	return events, nil
 }
 
-func (s *core) insertEvent(
-	ctx context.Context, projectID int64, issueID int64, issueDisplayID string,
-	regressed bool, sampleWeight int64, processed worker.ProcessedEvent,
-) (Event, error) {
-	payload, err := marshalEvent(processed.Event)
-	if err != nil {
-		return Event{}, err
-	}
-
-	receivedAt, observedAt := eventTimestamps(processed.Event)
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Event{}, err
-	}
-	defer tx.Rollback()
-
-	res, err := tx.ExecContext(ctx, `
+// insertEventSQL stores one event row; the arguments follow the column order.
+const insertEventSQL = `
 INSERT INTO events (
 	project_id,
 	issue_id,
@@ -268,7 +232,26 @@ INSERT INTO events (
 	regressed,
 	event_json,
 	sample_weight
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+func (s *core) insertEvent(
+	ctx context.Context, projectID int64, issueID int64, issueDisplayID string,
+	regressed bool, sampleWeight int64, processed event.ProcessedEvent,
+) (domain.Event, error) {
+	payload, err := marshalEvent(processed.Event)
+	if err != nil {
+		return domain.Event{}, wrapErr(err, "insertEvent")
+	}
+
+	receivedAt, observedAt := eventTimestamps(processed.Event)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Event{}, wrapErr(err, "insertEvent")
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, insertEventSQL,
 		projectID,
 		issueID,
 		processed.Fingerprint,
@@ -283,19 +266,19 @@ INSERT INTO events (
 		sampleWeight,
 	)
 	if err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "insertEvent")
 	}
 
 	eventRowID, err := res.LastInsertId()
 	if err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "insertEvent")
 	}
 
 	if err := tx.Commit(); err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "insertEvent")
 	}
 
-	return Event{
+	return domain.Event{
 		ID:                     formatID(eventIDPrefix, eventRowID),
 		IssueID:                issueDisplayID,
 		Fingerprint:            processed.Fingerprint,
@@ -317,7 +300,7 @@ INSERT INTO events (
 func (s *core) insertFacets(ctx context.Context, projectID int64, issueID int64, processed event.Event) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return wrapErr(err, "insertFacets")
 	}
 	defer tx.Rollback()
 
@@ -339,11 +322,35 @@ func (s *core) insertFacets(ctx context.Context, projectID int64, issueID int64,
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, insertIssueFacetSQL, projectID, issueID, row.key, row.value); err != nil {
-			return err
+			return wrapErr(err, "insertFacets")
 		}
 	}
 
 	return tx.Commit()
+}
+
+// facetScalar renders a leaf value as facet text. Blank strings and blank
+// Stringers, and nil, have no facet; every other scalar is rendered.
+func facetScalar(value any) (string, bool) {
+	switch typed := value.(type) {
+	case nil:
+		return "", false
+	case string:
+		return typed, strings.TrimSpace(typed) != ""
+	case fmt.Stringer:
+		text := typed.String()
+		return text, strings.TrimSpace(text) != ""
+	case bool:
+		return strconv.FormatBool(typed), true
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64), true
+	case int:
+		return strconv.Itoa(typed), true
+	case int64:
+		return strconv.FormatInt(typed, 10), true
+	default:
+		return fmt.Sprint(typed), true
+	}
 }
 
 func flattenFacets(out *[]facetRow, prefix string, value any) {
@@ -361,59 +368,22 @@ func flattenFacets(out *[]facetRow, prefix string, value any) {
 			next := fmt.Sprintf("%s[%d]", prefix, idx)
 			flattenFacets(out, next, nested)
 		}
-	case string:
-		if strings.TrimSpace(typed) == "" || strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: typed})
-	case fmt.Stringer:
-		value := typed.String()
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: value})
-	case bool:
-		if strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: strconv.FormatBool(typed)})
-	case float64:
-		if strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: strconv.FormatFloat(typed, 'f', -1, 64)})
-	case int:
-		if strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: strconv.Itoa(typed)})
-	case int64:
-		if strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: strconv.FormatInt(typed, 10)})
-	case json.Number:
-		if strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: typed.String()})
-	case nil:
-		return
 	default:
-		if strings.TrimSpace(prefix) == "" {
+		text, ok := facetScalar(value)
+		if !ok || strings.TrimSpace(prefix) == "" {
 			return
 		}
-		*out = append(*out, facetRow{key: prefix, value: fmt.Sprint(typed)})
+		*out = append(*out, facetRow{key: prefix, value: text})
 	}
 }
 
 func scanEvent(scanner interface {
 	Scan(dest ...any) error
-}) (Event, error) {
+}) (domain.Event, error) {
 	var (
 		id             int64
 		issueID        int64
-		entry          Event
+		entry          domain.Event
 		payload        []byte
 		explanationRaw []byte
 		receivedAt     string
@@ -437,21 +407,21 @@ func scanEvent(scanner interface {
 		&issueNumber,
 		&issuePrefix,
 	); err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "scanEvent")
 	}
 	if err := unmarshalStringSlice(explanationRaw, &entry.FingerprintExplanation); err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "scanEvent")
 	}
 	if err := json.Unmarshal(payload, &entry.Payload); err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "scanEvent")
 	}
 	parsedReceivedAt, err := parseTime(receivedAt)
 	if err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "scanEvent")
 	}
 	parsedObservedAt, err := parseTime(observedAt)
 	if err != nil {
-		return Event{}, err
+		return domain.Event{}, wrapErr(err, "scanEvent")
 	}
 	entry.ReceivedAt = parsedReceivedAt
 	entry.ObservedAt = parsedObservedAt

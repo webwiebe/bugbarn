@@ -11,7 +11,22 @@ import (
 
 const releaseIDPrefix = "release-"
 
-func (s *ReleaseStore) ListReleases(ctx context.Context) ([]Release, error) {
+// ListReleases returns every release of the scoped project, newest first.
+func (s *ReleaseStore) ListReleases(ctx context.Context) ([]domain.Release, error) {
+	return s.listReleases(ctx, -1)
+}
+
+// ListRecentReleases returns at most limit releases of the scoped project,
+// newest first.
+func (s *ReleaseStore) ListRecentReleases(ctx context.Context, limit int) ([]domain.Release, error) {
+	if limit <= 0 {
+		return nil, apperr.InvalidInput("release list limit must be positive", nil)
+	}
+	return s.listReleases(ctx, limit)
+}
+
+// listReleases lists the scoped project's releases; a negative limit lists all.
+func (s *ReleaseStore) listReleases(ctx context.Context, limit int) ([]domain.Release, error) {
 	projectID, ok := domain.ProjectIDFromContext(ctx)
 	if !ok || projectID <= 0 {
 		projectID = s.defaultProjectID
@@ -31,15 +46,16 @@ SELECT
 	created_at
 FROM releases
 WHERE project_id = ?
-ORDER BY observed_at DESC, id DESC`,
-		projectID,
+ORDER BY observed_at DESC, id DESC
+LIMIT ?`,
+		projectID, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var releases []Release
+	var releases []domain.Release
 	for rows.Next() {
 		item, err := scanRelease(rows)
 		if err != nil {
@@ -50,10 +66,10 @@ ORDER BY observed_at DESC, id DESC`,
 	return releases, rows.Err()
 }
 
-func (s *ReleaseStore) GetRelease(ctx context.Context, releaseID string) (Release, error) {
+func (s *ReleaseStore) GetRelease(ctx context.Context, releaseID string) (domain.Release, error) {
 	rowID, err := parseID(releaseIDPrefix, releaseID)
 	if err != nil {
-		return Release{}, apperr.InvalidInput("invalid release ID", err)
+		return domain.Release{}, err
 	}
 
 	projectID, ok := domain.ProjectIDFromContext(ctx)
@@ -80,18 +96,39 @@ WHERE project_id = ? AND id = ?`,
 	)
 	release, err := scanRelease(row)
 	if err != nil {
-		return Release{}, wrapNotFound(err, "release not found")
+		return domain.Release{}, wrapNotFound(err, "release not found")
 	}
 	return release, nil
 }
 
-func (s *ReleaseStore) CreateRelease(ctx context.Context, release Release) (Release, error) {
+// maxReleaseNotesRunes bounds what a marker stores in notes. Deploy pipelines send
+// a short line of under 40 characters; this leaves room for a short changelog.
+const maxReleaseNotesRunes = 2000
+
+// capReleaseNotes cuts notes to maxReleaseNotesRunes on a rune boundary.
+func capReleaseNotes(notes string) string {
+	if len(notes) <= maxReleaseNotesRunes {
+		return notes
+	}
+	count := 0
+	for i := range notes {
+		if count == maxReleaseNotesRunes {
+			return notes[:i]
+		}
+		count++
+	}
+	return notes
+}
+
+func (s *ReleaseStore) CreateRelease(ctx context.Context, release domain.Release) (domain.Release, error) {
 	if strings.TrimSpace(release.Name) == "" {
-		return Release{}, apperr.InvalidInput("release name is required", nil)
+		return domain.Release{}, apperr.InvalidInput("release name is required", nil)
 	}
 	if release.ObservedAt.IsZero() {
 		release.ObservedAt = time.Now().UTC()
 	}
+	release.Notes = capReleaseNotes(release.Notes)
+	createdAt := time.Now().UTC()
 
 	projectID, ok := domain.ProjectIDFromContext(ctx)
 	if !ok || projectID <= 0 {
@@ -108,8 +145,9 @@ INSERT INTO releases (
 	commit_sha,
 	url,
 	notes,
-	created_by
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	created_by,
+	created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		projectID,
 		release.Name,
 		release.Environment,
@@ -119,30 +157,32 @@ INSERT INTO releases (
 		release.URL,
 		release.Notes,
 		release.CreatedBy,
+		formatTime(createdAt),
 	)
 	if err != nil {
-		return Release{}, err
+		return domain.Release{}, err
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return Release{}, err
+		return domain.Release{}, err
 	}
 	release.ID = formatID(releaseIDPrefix, id)
-	release.CreatedAt = time.Now().UTC()
+	release.CreatedAt = createdAt
 	return release, nil
 }
 
-func (s *ReleaseStore) UpdateRelease(ctx context.Context, releaseID string, release Release) (Release, error) {
+func (s *ReleaseStore) UpdateRelease(ctx context.Context, releaseID string, release domain.Release) (domain.Release, error) {
 	rowID, err := parseID(releaseIDPrefix, releaseID)
 	if err != nil {
-		return Release{}, apperr.InvalidInput("invalid release ID", err)
+		return domain.Release{}, err
 	}
 	if strings.TrimSpace(release.Name) == "" {
-		return Release{}, apperr.InvalidInput("release name is required", nil)
+		return domain.Release{}, apperr.InvalidInput("release name is required", nil)
 	}
 	if release.ObservedAt.IsZero() {
 		release.ObservedAt = time.Now().UTC()
 	}
+	release.Notes = capReleaseNotes(release.Notes)
 
 	projectID, ok := domain.ProjectIDFromContext(ctx)
 	if !ok || projectID <= 0 {
@@ -164,7 +204,7 @@ WHERE project_id = ? AND id = ?`,
 		projectID,
 		rowID,
 	); err != nil {
-		return Release{}, err
+		return domain.Release{}, err
 	}
 
 	return s.GetRelease(ctx, releaseID)
@@ -180,15 +220,15 @@ func (s *ReleaseStore) DeleteRelease(ctx context.Context, releaseID string) erro
 		projectID = s.defaultProjectID
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM releases WHERE project_id = ? AND id = ?`, projectID, rowID)
-	return err
+	return wrapErr(err, "delete release")
 }
 
 func scanRelease(scanner interface {
 	Scan(dest ...any) error
-}) (Release, error) {
+}) (domain.Release, error) {
 	var (
 		id        int64
-		item      Release
+		item      domain.Release
 		observed  string
 		createdAt string
 	)
@@ -204,7 +244,7 @@ func scanRelease(scanner interface {
 		&item.CreatedBy,
 		&createdAt,
 	); err != nil {
-		return Release{}, err
+		return domain.Release{}, err
 	}
 	item.ID = formatID(releaseIDPrefix, id)
 	item.ObservedAt, _ = parseTime(observed)

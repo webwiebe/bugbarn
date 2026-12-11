@@ -15,7 +15,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
-	"github.com/wiebe-xyz/bugbarn/internal/service"
 	logsvc "github.com/wiebe-xyz/bugbarn/internal/service/logs"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
@@ -30,7 +29,7 @@ func newProcessor(t *testing.T) (*Processor, *storage.Store) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	pub := service.NewEventPublisher(&domainevents.Bus{})
+	pub := domainevents.NewIssuePublisher(&domainevents.Bus{})
 	// autoApprove=true: brand-new projects are created active so these tests
 	// exercise the persist path. The pending/hold path is covered in held_test.go.
 	return NewProcessor(store, pub, nil, true), store
@@ -122,10 +121,7 @@ func TestConsumerDrainsEventQueue(t *testing.T) {
 		t.Fatalf("miniredis: %v", err)
 	}
 	t.Cleanup(mr.Close)
-	q, err := queue.NewRedisQueue("redis://" + mr.Addr())
-	if err != nil {
-		t.Fatalf("queue: %v", err)
-	}
+	q := newTestQueue(t, mr.Addr())
 	t.Cleanup(func() { q.Close() })
 
 	proc, store := newProcessor(t)
@@ -145,23 +141,15 @@ func TestConsumerDrainsEventQueue(t *testing.T) {
 
 	runConsumer(t, c)
 
-	// Wait until the queue drains and the event is persisted.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitUntil(t, "event drain", func() (bool, string) {
 		n, _ := q.Len(ctx)
 		var issueCount int
 		if proj, err := store.ProjectBySlug(ctx, "test-svc"); err == nil {
 			issues, _ := store.ListIssues(domain.WithProjectID(ctx, proj.ID))
 			issueCount = len(issues)
 		}
-		if n == 0 && issueCount == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("consumer did not drain: queue_len=%d issues=%d", n, issueCount)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return n == 0 && issueCount == 1, fmt.Sprintf("queue_len=%d issues=%d", n, issueCount)
+	})
 }
 
 func TestConsumerDrainsLogQueue(t *testing.T) {
@@ -171,10 +159,7 @@ func TestConsumerDrainsLogQueue(t *testing.T) {
 		t.Fatalf("miniredis: %v", err)
 	}
 	t.Cleanup(mr.Close)
-	q, err := queue.NewRedisQueue("redis://" + mr.Addr())
-	if err != nil {
-		t.Fatalf("queue: %v", err)
-	}
+	q := newTestQueue(t, mr.Addr())
 	t.Cleanup(func() { q.Close() })
 
 	proc, store := newProcessor(t)
@@ -196,22 +181,15 @@ func TestConsumerDrainsLogQueue(t *testing.T) {
 
 	runConsumer(t, c)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitUntil(t, "log drain", func() (bool, string) {
 		n, _ := q.Len(ctx)
 		var logCount int
 		if proj, err := store.ProjectBySlug(ctx, "test-svc"); err == nil {
 			entries, _ := store.ListLogEntries(ctx, proj.ID, 0, "", 50, 0)
 			logCount = len(entries)
 		}
-		if n == 0 && logCount == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("log consumer did not drain: queue_len=%d logs=%d", n, logCount)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return n == 0 && logCount == 1, fmt.Sprintf("queue_len=%d logs=%d", n, logCount)
+	})
 }
 
 // Items are BRPOPped off the Redis list before they are persisted, so a
@@ -226,10 +204,7 @@ func TestConsumerRequeuesOnShutdown(t *testing.T) {
 		t.Fatalf("miniredis: %v", err)
 	}
 	t.Cleanup(mr.Close)
-	q, err := queue.NewRedisQueue("redis://" + mr.Addr())
-	if err != nil {
-		t.Fatalf("queue: %v", err)
-	}
+	q := newTestQueue(t, mr.Addr())
 	t.Cleanup(func() { q.Close() })
 
 	proc, store := newProcessor(t)
@@ -308,10 +283,7 @@ func TestResolveProjectSeparatesUnroutableFromTransient(t *testing.T) {
 		t.Fatalf("miniredis: %v", err)
 	}
 	t.Cleanup(mr.Close)
-	q, err := queue.NewRedisQueue("redis://" + mr.Addr())
-	if err != nil {
-		t.Fatalf("queue: %v", err)
-	}
+	q := newTestQueue(t, mr.Addr())
 	t.Cleanup(func() { q.Close() })
 
 	proc, store := newProcessor(t)

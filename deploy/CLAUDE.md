@@ -2,15 +2,18 @@
 
 Plain Kustomize, one directory per environment under `deploy/k8s/`. No Helm. Each
 `kustomization.yaml` maps images to `ghcr.io/webwiebe/bugbarn/{service,web}` with the
-placeholder tag `local`; the pipelines replace it with `kubectl set image` (by digest on
-staging and production). `deploy/README.md` predates the reader/writer split; trust the
+placeholder tag `local`. Testing and staging replace it after `apply -k` with
+`kubectl set image` (by digest on staging). Production pins the digests into the
+kustomization before `apply -k` (`deploy/scripts/pin-images.sh`) and refuses to apply a
+render that still holds `:local`, so the hourly snapshot CronJob never creates a run on
+the placeholder (#262). `deploy/README.md` predates the reader/writer split; trust the
 manifests and this file.
 
 ## Topology
 
 | | testing | staging | production |
 |---|---|---|---|
-| Host | k3s1 | k3s1 | layer7 (`layer7-prod`) |
+| Host | k3s1 | k3s1 | ssd2 for the data pods, layer7 (`layer7-prod`) for Redis and ingress |
 | Shape | monolith `deployment/bugbarn` | writer + readers + Redis | writer + readers + Redis |
 | Readers | none | 2, HPA to 5 | 2, HPA to 6 |
 | Reader spool | none | none (synchronous proxy) | `emptyDir` 512Mi at `BUGBARN_SPOOL_DIR` |
@@ -20,14 +23,25 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
 `internal/ingest/CLAUDE.md` for what each role runs.
 
 - **Writer** (`writer-deployment.yaml`): `replicas: 1`, `strategy: Recreate`, mounts PVC
-  `bugbarn-data` read-write. SQLite allows one writer and the PVC is `ReadWriteOnce`;
+  `bugbarn-data-ssd2` read-write. SQLite allows one writer and the PVC is `ReadWriteOnce`;
   a RollingUpdate would start a second writer against the same file. Keep it at 1 and
   Recreate. The startupProbe allows 600s because migrations on the production database
   (over 10 GB) take minutes, and the pipelines wait 600s on the writer rollout to match.
+- **Production volumes** (k3s-infra#213): the writer, readers, web and the settings-snapshot
+  CronJob mount `bugbarn-data-ssd2` and `bugbarn-packages-ssd2` (StorageClass `ssd2-local`,
+  Retain). k3s-infra owns the claims, so `kustomization.yaml` has no `pvc.yaml`. Every pod that
+  mounts them carries the toleration `node-role.wiebe.xyz/remote=true:NoSchedule` and the
+  selector `topology.wiebe.xyz/link: wan`; a pod without both stays Pending. The old
+  `bugbarn-data` and `bugbarn-packages` claims on layer7 stay untouched until the owner
+  deletes them. Redis keeps no volume and stays on layer7.
 - **Reader** (`reader-deployment.yaml`): RollingUpdate with `maxUnavailable: 0`, mounts
   the same PVC `readOnly`, forwards writes to `http://bugbarn-writer:8080`. The HPA
-  scales on 60% CPU. In production `terminationGracePeriodSeconds: 75` must stay above
+  scales on 60m average CPU per pod, an absolute value, because the cluster rewrites CPU
+  requests to 10m (k3s-infra#40). In production `terminationGracePeriodSeconds: 75` must stay above
   the reader's 45s spool drain on shutdown.
+- **CPU limits** in production are 2 for the writer and 1 per reader (staging and testing
+  keep 500m and 250m). The lower limits throttled both on normal traffic (#300). The
+  scheduler sees the rewritten 10m request, so a higher limit reserves nothing.
 - **Redis** (`redis-queue-deployment.yaml`): the write queue between readers and the
   writer. `noeviction` on purpose: a full Redis rejects publishes and the reader spools
   keep the events.
@@ -71,21 +85,26 @@ before the next poll, doubling up to 15 minutes.
 
 ## Pipeline chain (Woodpecker, `.woodpecker/`)
 
-1. Push to `main`: `ci` (tests and quality gates). `build-and-test` and `binary-release`
-   both `depends_on: ci`, so a red `ci` ships nothing.
-2. `build-and-test` builds `:$CI_COMMIT_SHA` images and deploys **testing**.
-3. `binary-release` bumps the patch version from `git describe` and pushes a
-   **lightweight** tag to Gitea and GitHub, then builds the debs, tarballs and Homebrew
-   formula. An annotated tag makes Woodpecker report the tag-object sha as
-   `CI_COMMIT_SHA` and breaks the retag.
+1. Push to `main`: `ci` (tests and quality gates). `build-images` waits for `ci`;
+   `build-and-test` waits for `ci` and `build-images`; `version-and-tag` waits for `ci`
+   and `build-and-test`; `binary-release` waits for `version-and-tag`. A red `ci` ships
+   nothing.
+2. `build-images` (`type: ssd2`) builds `:$CI_COMMIT_SHA` images; `build-and-test`
+   deploys **testing**. ssd2 agents cannot reach k3s1 (k3s-infra#229), so
+   deploy-testing stays on `type: build`.
+3. `version-and-tag` (`type: ssd2`) bumps the patch version from `git describe` and
+   pushes a **lightweight** tag to Gitea and GitHub; `binary-release` reads that tag
+   back from Gitea and builds the debs, tarballs and Homebrew formula. An annotated
+   tag makes Woodpecker report the tag-object sha as `CI_COMMIT_SHA` and breaks the
+   retag. Workflows do not share a workspace, so nothing but the tag crosses over.
 4. The tag runs `release`: wait for the `:SHA` images, retag to semver, deploy
    **staging** by digest.
 5. `deploy-production` (`depends_on: release`): preflight checks the semver images in
    GHCR, saves the running images, deploys **production** by digest. On failure
    `rollback-on-failure` restores the saved images, and exits without doing anything
-   when no snapshot was saved. `kubectl rollout undo` would land on the `:local`
-   revision that `apply -k` leaves behind, which is why the rollback sets images
-   explicitly.
+   when no snapshot was saved. `kubectl rollout undo` can land on a `:local`
+   revision that `apply -k` left behind before #262, which is why the rollback sets
+   images explicitly.
 
 `vector` deploys the Vector agents (`deploy/vector/`, namespace `vector`) to k3s1 and
 layer7 when `deploy/vector/**` changes on main, outside the release chain; see
@@ -102,6 +121,11 @@ specs against testing, and never on a PR. A red run shows as a failed `cron/e2e-
 status on main's head commit; fix a failure, no skips and no quarantine. It signs in as the e2e login (`BUGBARN_SMOKE_*` in the testing secret, password in the
 cron-only `e2e_testing_password`). A cron entry named `revocation-check` may remain from a
 one-off run: it matches no workflow and starts no pipeline.
+
+`secret-scan-nightly` is a cron that runs `scripts/secret-scan.sh history` over every commit on main. The
+`secret-scan` step in `ci.yaml` scans only the commits a push added (`push <before>`; a full scan took 10 to
+19 minutes per merge, all of it inside gitleaks) and the commits of a PR. A red nightly run is a leak or a
+scan that could not run; fix it like the ci step, no skips.
 
 `ghcr-prune` is a daily cron. `.github/workflows/` still holds mirrors; only `ci.yml` and
 `deploy-site.yml` are enabled on GitHub, and the deploy chain there is disabled.

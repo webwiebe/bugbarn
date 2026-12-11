@@ -4,24 +4,16 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/charmbracelet/lipgloss"
-
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 func cmdLogs(args []string) error {
@@ -32,6 +24,7 @@ func cmdLogs(args []string) error {
 	project := fs.String("project", "", "project slug")
 	group := fs.String("group", "", "group slug (shows logs from all projects in the group)")
 	query := fs.String("query", "", "search text")
+	env := fs.String("env", "", "only entries from this environment (production, staging, testing, ...)")
 	limit := fs.Int("limit", 50, "max entries (non-follow mode)")
 	noColor := fs.Bool("no-color", false, "disable colored output")
 	if err := fs.Parse(args); err != nil {
@@ -43,24 +36,28 @@ func cmdLogs(args []string) error {
 		return err
 	}
 
-	proj := ""
-	if g := resolveGroup(*group); g != "" && *project == "" {
-		client.group = g
-	} else {
-		proj = resolveProject(*project, client)
-		if proj != "" {
-			client.project = proj
-		}
+	if err := scopeClient(client, *project, *group); err != nil {
+		return err
 	}
 
 	if *follow {
-		return streamLogs(client, *level, proj, *noColor)
+		if *env != "" {
+			return errors.New("--env works without --follow")
+		}
+		return streamLogs(client, *level, client.project, *noColor)
 	}
-	return fetchLogs(client, *level, proj, *query, *limit, *noColor)
+	return fetchLogs(client, *level, client.project, logFilter{query: *query, env: *env}, *limit, *noColor)
 }
 
-func fetchLogs(client *Client, level, project, query string, limit int, noColor bool) error {
+// logFilter is what narrows a log fetch beyond level and project.
+type logFilter struct{ query, env string }
+
+func fetchLogs(client *Client, level, project string, filter logFilter, limit int, noColor bool) error {
+	query := filter.query
 	params := url.Values{}
+	if filter.env != "" {
+		params.Set("environment", filter.env)
+	}
 	if level != "" {
 		params.Set("level", level)
 	}
@@ -93,55 +90,18 @@ func fetchLogs(client *Client, level, project, query string, limit int, noColor 
 }
 
 func streamLogs(client *Client, level, project string, noColor bool) error {
-	path := "/api/v1/logs/stream"
-
-	ctx, span := tracing.Tracer().Start(context.Background(), "cli.Request",
-		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(
-			attribute.String("http.method", http.MethodGet),
-			attribute.String("http.target", path),
-		),
-	)
-	defer span.End()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.base+path, nil)
+	body, err := client.openStream(context.Background(), "/api/v1/logs/stream")
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return err
 	}
-
-	if client.project != "" {
-		req.Header.Set("X-BugBarn-Project", client.project)
-	}
-	switch client.config.Auth.Type {
-	case "apikey":
-		req.Header.Set("X-BugBarn-API-Key", client.config.Auth.APIKey)
-	case "session":
-		req.AddCookie(&http.Cookie{Name: "bugbarn_session", Value: client.config.Auth.SessionToken})
-	}
-
-	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
-
-	resp, err := client.http.Do(req)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return fmt.Errorf("stream connect: %w", err)
-	}
-	defer resp.Body.Close()
-
-	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
-
-	if resp.StatusCode != 200 {
-		span.SetStatus(codes.Error, fmt.Sprintf("HTTP %d", resp.StatusCode))
-		return fmt.Errorf("stream: HTTP %d", resp.StatusCode)
-	}
+	defer func() { _ = body.Close() }()
 
 	levelMin := levelNum(level)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt)
 
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(body)
 	for {
 		select {
 		case <-sigCh:
@@ -151,34 +111,36 @@ func streamLogs(client *Client, level, project string, noColor bool) error {
 
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
-				return fmt.Errorf("stream read: %w", err)
+				return fault(fmt.Errorf("stream read: %w", err))
 			}
 			return nil
 		}
 
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
+		printStreamLine(scanner.Text(), levelMin, project, noColor)
+	}
+}
 
-		raw := line[6:]
-		var entry logEntry
-		if err := json.Unmarshal([]byte(raw), &entry); err != nil {
-			continue
-		}
-
-		if levelMin > 0 && entry.LevelNum < levelMin {
-			continue
-		}
-		if project != "" && entry.ProjectSlug != project {
-			continue
-		}
-
-		if noColor {
-			fmt.Println(raw)
-		} else {
-			printLogEntry(entry, "")
-		}
+// printStreamLine prints one SSE line when it is a data line that passes the
+// level and project filters; every other line is skipped.
+func printStreamLine(line string, levelMin int, project string, noColor bool) {
+	raw, ok := strings.CutPrefix(line, "data: ")
+	if !ok {
+		return
+	}
+	var entry logEntry
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		return
+	}
+	if levelMin > 0 && entry.LevelNum < levelMin {
+		return
+	}
+	if project != "" && entry.ProjectSlug != project {
+		return
+	}
+	if noColor {
+		fmt.Println(raw)
+	} else {
+		printLogEntry(entry, "")
 	}
 }
 

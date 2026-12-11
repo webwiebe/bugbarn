@@ -8,7 +8,6 @@ import (
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
-	"github.com/wiebe-xyz/bugbarn/internal/storage"
 )
 
 type fakeRepo struct {
@@ -21,6 +20,25 @@ type fakeRepo struct {
 	limitsSampling  string
 
 	funnelSlug, funnelURL string
+
+	silenceSlug, silenceValue string
+
+	mergeDry             bool
+	mergeEnv             string
+	archived, unarchived string
+	archivedLast         time.Time
+}
+
+func (f *fakeRepo) UpdateProjectSilenceWatch(_ context.Context, slug, value string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.silenceSlug, f.silenceValue = slug, value
+	return nil
+}
+
+func (f *fakeRepo) ProjectSilenceWatch(context.Context, string) (string, error) {
+	return f.silenceValue, f.err
 }
 
 func (f *fakeRepo) UpdateProjectLimits(_ context.Context, slug string, retentionDays *int, sampling string) error {
@@ -119,6 +137,10 @@ func (f *fakeRepo) TouchAPIKey(_ context.Context, _ string) error {
 	return f.err
 }
 
+func (f *fakeRepo) SetAPIKeyEnvironment(context.Context, int64, string) error {
+	return f.err
+}
+
 func (f *fakeRepo) APIKeyByID(context.Context, int64) (domain.APIKey, error) {
 	return domain.APIKey{}, f.err
 }
@@ -163,6 +185,27 @@ func (f *fakeRepo) MergeProjects(_ context.Context, _, _ string) error {
 	return f.err
 }
 
+func (f *fakeRepo) MergeProjectsAs(_ context.Context, _, _, env string) error {
+	f.mergeEnv = env
+	return f.err
+}
+
+func (f *fakeRepo) MergeProjectsReport(_ context.Context, src, tgt, env string, dry bool) (domain.MergeReport, error) {
+	f.mergeEnv = env
+	f.mergeDry = dry
+	return domain.MergeReport{Source: src, Target: tgt, Environment: env, DryRun: dry}, f.err
+}
+
+func (f *fakeRepo) ArchiveProject(_ context.Context, slug string, _ time.Duration) (time.Time, error) {
+	f.archived = slug
+	return f.archivedLast, f.err
+}
+
+func (f *fakeRepo) UnarchiveProject(_ context.Context, slug string) error {
+	f.unarchived = slug
+	return f.err
+}
+
 func (f *fakeRepo) CreateGroup(_ context.Context, name, slug string) (domain.ProjectGroup, error) {
 	return domain.ProjectGroup{}, f.err
 }
@@ -187,7 +230,7 @@ func (f *fakeRepo) ListGroupProjects(_ context.Context, _ string) ([]domain.Proj
 	return nil, f.err
 }
 
-func (f *fakeRepo) ProjectUsageAll(_ context.Context) (map[int64]storage.ProjectUsage, error) {
+func (f *fakeRepo) ProjectUsageAll(_ context.Context) (map[int64]domain.ProjectUsage, error) {
 	return nil, f.err
 }
 

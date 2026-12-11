@@ -4,23 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/term"
-
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 func cmdLogin(args []string) error {
@@ -49,40 +42,8 @@ func cmdLogin(args []string) error {
 		cfg.Telemetry = &f
 	}
 
-	if *apiKey != "" {
-		cfg.Auth = AuthConfig{Type: "apikey", APIKey: *apiKey}
-		// Verify the key works.
-		client := &Client{
-			base:   cfg.URL,
-			http:   &http.Client{Timeout: 10 * time.Second},
-			config: cfg,
-		}
-		if _, err := client.get("/api/v1/issues?status=open"); err != nil {
-			return fmt.Errorf("authentication failed: %w", err)
-		}
-	} else if *username != "" {
-		if *password == "" {
-			fmt.Fprint(os.Stderr, "Password: ")
-			pw, err := term.ReadPassword(int(os.Stdin.Fd()))
-			fmt.Fprintln(os.Stderr)
-			if err != nil {
-				return fmt.Errorf("read password: %w", err)
-			}
-			*password = string(pw)
-		}
-		session, csrf, err := loginWithPassword(context.Background(), *urlFlag, *username, *password)
-		if err != nil {
-			return err
-		}
-		cfg.Auth = AuthConfig{
-			Type:         "session",
-			Username:     *username,
-			Password:     *password,
-			SessionToken: session,
-			CSRFToken:    csrf,
-		}
-	} else {
-		return fmt.Errorf("provide --api-key or --username to authenticate")
+	if err := authenticate(&cfg, *apiKey, *username, *password); err != nil {
+		return err
 	}
 
 	if err := saveConfig(cfg); err != nil {
@@ -93,50 +54,68 @@ func cmdLogin(args []string) error {
 	return nil
 }
 
+// authenticate fills cfg.Auth from an API key, which it verifies against the
+// server, or from a username and password, prompting for the password when it
+// is empty.
+func authenticate(cfg *Config, apiKey, username, password string) error {
+	switch {
+	case apiKey != "":
+		cfg.Auth = AuthConfig{Type: "apikey", APIKey: apiKey}
+		// Verify the key works.
+		client := &Client{
+			base:   cfg.URL,
+			http:   &http.Client{Timeout: 10 * time.Second},
+			config: *cfg,
+		}
+		if _, err := client.get("/api/v1/issues?status=open"); err != nil {
+			return fmt.Errorf("authentication failed: %w", err)
+		}
+	case username != "":
+		if password == "" {
+			fmt.Fprint(os.Stderr, "Password: ")
+			pw, err := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+			if err != nil {
+				return fmt.Errorf("read password: %w", err)
+			}
+			password = string(pw)
+		}
+		session, csrf, err := loginWithPassword(context.Background(), cfg.URL, username, password)
+		if err != nil {
+			return err
+		}
+		cfg.Auth = AuthConfig{
+			Type:         "session",
+			Username:     username,
+			Password:     password,
+			SessionToken: session,
+			CSRFToken:    csrf,
+		}
+	default:
+		return fmt.Errorf("provide --api-key or --username to authenticate")
+	}
+	return nil
+}
+
 func loginWithPassword(ctx context.Context, baseURL, username, password string) (session, csrf string, err error) {
-	ctx, span := tracing.Tracer().Start(ctx, "cli.Request",
-		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(
-			attribute.String("http.method", http.MethodPost),
-			attribute.String("http.target", "/api/v1/login"),
-		),
-	)
-	defer span.End()
-
-	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/login", bytes.NewReader(body))
+	c := &Client{base: baseURL, http: http.DefaultClient}
+	resp, err := c.roundTrip(ctx, http.MethodPost, "/api/v1/login", map[string]string{"username": username, "password": password})
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		return "", "", fmt.Errorf("login request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return "", "", fmt.Errorf("login request: %w", err)
+	if resp.status != http.StatusOK {
+		return "", "", statusError(resp.status, fmt.Errorf("login failed: HTTP %d", resp.status))
 	}
-	defer resp.Body.Close()
-	io.ReadAll(resp.Body)
-
-	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
-
-	if resp.StatusCode != 200 {
-		span.SetStatus(codes.Error, fmt.Sprintf("HTTP %d", resp.StatusCode))
-		return "", "", fmt.Errorf("login failed: HTTP %d", resp.StatusCode)
-	}
-
-	for _, c := range resp.Cookies() {
-		switch c.Name {
+	for _, ck := range resp.cookies {
+		switch ck.Name {
 		case "bugbarn_session":
-			session = c.Value
+			session = ck.Value
 		case "bugbarn_csrf":
-			csrf = c.Value
+			csrf = ck.Value
 		}
 	}
 	if session == "" {
-		return "", "", fmt.Errorf("no session cookie in response")
+		return "", "", fault(errors.New("no session cookie in response"))
 	}
 	return session, csrf, nil
 }
@@ -154,10 +133,8 @@ func cmdTUI(args []string) error {
 	if err != nil {
 		return err
 	}
-	if g := resolveGroup(*group); g != "" && *project == "" {
-		client.group = g
-	} else if p := resolveProject(*project, client); p != "" {
-		client.project = p
+	if err := scopeClient(client, *project, *group); err != nil {
+		return err
 	}
 	return runTUI(client, *status)
 }
@@ -184,7 +161,7 @@ func cmdIssues(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := scopeIssuesClient(client, *project, *group); err != nil {
+	if err := scopeClient(client, *project, *group); err != nil {
 		return err
 	}
 
@@ -216,40 +193,30 @@ func flagWasSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-// scopeIssuesClient scopes the client to a group or project.
-// Resolution order: explicit flag > .bugbarn.json group > .bugbarn.json project / global config.
-func scopeIssuesClient(client *Client, project, group string) error {
-	if group != "" && project != "" {
-		return fmt.Errorf("--group and --project are mutually exclusive")
+// issueArg parses the flags of a command that takes one issue id, written on
+// either side of the id, and returns the id.
+func issueArg(fs *flag.FlagSet, args []string, usage string) (string, error) {
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return "", err
 	}
-	resolvedGroup := resolveGroup(group)
-	if resolvedGroup != "" && project == "" {
-		if err := validateGroup(client, resolvedGroup); err != nil {
-			return err
-		}
-		client.group = resolvedGroup
-		return nil
+	if len(positional) != 1 {
+		return "", errors.New(usage)
 	}
-	projectSlug := resolveProject(project, client)
-	if projectSlug == "" {
-		return nil
-	}
-	if err := validateProject(client, projectSlug); err != nil {
-		return err
-	}
-	client.project = projectSlug
-	return nil
+	return positional[0], nil
 }
 
 func cmdIssue(args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: bb issue <issue-id>")
+	fs := flag.NewFlagSet("issue", flag.ContinueOnError)
+	id, err := issueArg(fs, args, "usage: bb issue <issue-id>")
+	if err != nil {
+		return err
 	}
 	client, err := newClient()
 	if err != nil {
 		return err
 	}
-	data, err := client.get("/api/v1/issues/" + args[0])
+	data, err := client.get("/api/v1/issues/" + id)
 	if err != nil {
 		return err
 	}
@@ -259,12 +226,9 @@ func cmdIssue(args []string) error {
 func cmdEvents(args []string) error {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	limit := fs.Int("limit", 25, "max events to return")
-	if err := fs.Parse(args); err != nil {
+	id, err := issueArg(fs, args, "usage: bb events <issue-id> [--limit N]")
+	if err != nil {
 		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb events <issue-id> [--limit N]")
 	}
 
 	client, err := newClient()
@@ -275,7 +239,7 @@ func cmdEvents(args []string) error {
 	params := url.Values{}
 	params.Set("limit", fmt.Sprintf("%d", *limit))
 
-	data, err := client.get("/api/v1/issues/" + remaining[0] + "/events?" + params.Encode())
+	data, err := client.get("/api/v1/issues/" + id + "/events?" + params.Encode())
 	if err != nil {
 		return err
 	}
@@ -285,21 +249,15 @@ func cmdEvents(args []string) error {
 func cmdResolve(args []string) error {
 	fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb resolve <issue-id> [--project SLUG]")
-	}
-	client, err := newClient()
+	id, err := issueArg(fs, args, "usage: bb resolve <issue-id> [--project SLUG]")
 	if err != nil {
 		return err
 	}
-	if p := resolveProject(*project, client); p != "" {
-		client.project = p
+	client, err := newProjectClient(*project)
+	if err != nil {
+		return err
 	}
-	data, err := client.post("/api/v1/issues/"+remaining[0]+"/resolve", nil)
+	data, err := client.post("/api/v1/issues/"+id+"/resolve", nil)
 	if err != nil {
 		return err
 	}
@@ -309,21 +267,15 @@ func cmdResolve(args []string) error {
 func cmdReopen(args []string) error {
 	fs := flag.NewFlagSet("reopen", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb reopen <issue-id> [--project SLUG]")
-	}
-	client, err := newClient()
+	id, err := issueArg(fs, args, "usage: bb reopen <issue-id> [--project SLUG]")
 	if err != nil {
 		return err
 	}
-	if p := resolveProject(*project, client); p != "" {
-		client.project = p
+	client, err := newProjectClient(*project)
+	if err != nil {
+		return err
 	}
-	data, err := client.post("/api/v1/issues/"+remaining[0]+"/reopen", nil)
+	data, err := client.post("/api/v1/issues/"+id+"/reopen", nil)
 	if err != nil {
 		return err
 	}
@@ -334,88 +286,56 @@ func cmdMute(args []string) error {
 	fs := flag.NewFlagSet("mute", flag.ContinueOnError)
 	mode := fs.String("mode", "until_regression", "until_regression|forever")
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb mute <issue-id> [--mode until_regression|forever] [--project SLUG]")
-	}
-
-	client, err := newClient()
+	id, err := issueArg(fs, args, "usage: bb mute <issue-id> [--mode until_regression|forever] [--project SLUG]")
 	if err != nil {
 		return err
 	}
-	if p := resolveProject(*project, client); p != "" {
-		client.project = p
+
+	client, err := newProjectClient(*project)
+	if err != nil {
+		return err
 	}
-	data, err := client.patch("/api/v1/issues/"+remaining[0]+"/mute", map[string]string{"mute_mode": *mode})
+	data, err := client.patch("/api/v1/issues/"+id+"/mute", map[string]string{"mute_mode": *mode})
 	if err != nil {
 		return err
 	}
 	if err := writeRaw(data); err != nil {
 		return err
 	}
-	return requireIssueStatus(data, remaining[0], "muted")
+	return requireIssueStatus(data, id, "muted")
 }
 
 func cmdUnmute(args []string) error {
 	fs := flag.NewFlagSet("unmute", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	remaining := fs.Args()
-	if len(remaining) < 1 {
-		return fmt.Errorf("usage: bb unmute <issue-id> [--project SLUG]")
-	}
-	client, err := newClient()
+	id, err := issueArg(fs, args, "usage: bb unmute <issue-id> [--project SLUG]")
 	if err != nil {
 		return err
 	}
-	if p := resolveProject(*project, client); p != "" {
-		client.project = p
+	client, err := newProjectClient(*project)
+	if err != nil {
+		return err
 	}
-	data, err := client.patch("/api/v1/issues/"+remaining[0]+"/unmute", nil)
+	data, err := client.patch("/api/v1/issues/"+id+"/unmute", nil)
 	if err != nil {
 		return err
 	}
 	if err := writeRaw(data); err != nil {
 		return err
 	}
-	return requireIssueStatus(data, remaining[0], "unresolved")
-}
-
-func resolveProject(flag string, c *Client) string {
-	if flag != "" {
-		return flag
-	}
-	if lc, ok := findLocalConfig(); ok && lc.Project != "" {
-		return lc.Project
-	}
-	return c.config.Project
-}
-
-func resolveGroup(flag string) string {
-	if flag != "" {
-		return flag
-	}
-	if lc, ok := findLocalConfig(); ok {
-		return lc.Group
-	}
-	return ""
+	return requireIssueStatus(data, id, "unresolved")
 }
 
 func writeOut(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	_ = enc.Encode(v)
 }
 
 func writeRaw(data json.RawMessage) error {
 	var buf bytes.Buffer
 	if err := json.Indent(&buf, data, "", "  "); err != nil {
-		os.Stdout.Write(data)
+		_, _ = os.Stdout.Write(data)
 		fmt.Println()
 		return nil
 	}

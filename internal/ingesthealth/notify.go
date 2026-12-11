@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wiebe-xyz/bugbarn/internal/digest"
+	"github.com/wiebe-xyz/bugbarn/internal/domain"
+	"github.com/wiebe-xyz/bugbarn/internal/mail"
 )
 
 // Notifier delivers an ingest-health alert over a channel that does not touch
@@ -97,21 +98,36 @@ func (n *WebhookNotifier) Notify(ctx context.Context, env string, snap Snapshot)
 	return nil
 }
 
-// EmailNotifier sends the alert over SMTP, reusing the digest mailer. SMTP is a
+// EmailNotifier sends the alert over SMTP, reusing the mail package. SMTP is a
 // separate process on a separate host, so it survives the pipeline being wedged.
 type EmailNotifier struct {
-	mail digest.MailConfig
-	to   string
+	mail   mail.Config
+	to     string
+	budget MailBudget
+}
+
+// MailBudget caps the mails of a day.
+type MailBudget interface {
+	Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error
+}
+
+// WithBudget counts the alert against the daily mail budget, which keeps a slot
+// free for it. It is safe on a nil notifier.
+func (n *EmailNotifier) WithBudget(b MailBudget) *EmailNotifier {
+	if n != nil {
+		n.budget = b
+	}
+	return n
 }
 
 // NewEmailNotifier builds a notifier mailing to. It yields nil when SMTP is not
 // configured or no recipient is set, so callers can wire it unconditionally.
-func NewEmailNotifier(mail digest.MailConfig, to string) *EmailNotifier {
+func NewEmailNotifier(cfg mail.Config, to string) *EmailNotifier {
 	to = strings.TrimSpace(to)
-	if to == "" || !mail.Enabled || mail.Host == "" {
+	if to == "" || !cfg.Enabled || cfg.Host == "" {
 		return nil
 	}
-	return &EmailNotifier{mail: mail, to: to}
+	return &EmailNotifier{mail: cfg, to: to}
 }
 
 // Name identifies the channel in logs.
@@ -123,7 +139,13 @@ func (n *EmailNotifier) Notify(ctx context.Context, env string, snap Snapshot) e
 	if env != "" {
 		subject = fmt.Sprintf("BugBarn [%s]: ingest pipeline unhealthy", env)
 	}
-	return digest.DeliverEmail(ctx, n.mail, n.to, subject, plainBody(env, snap), htmlBody(env, snap))
+	send := func(ctx context.Context) error {
+		return mail.Send(ctx, n.mail, n.to, subject, plainBody(env, snap), htmlBody(env, snap))
+	}
+	if n.budget == nil {
+		return send(ctx)
+	}
+	return n.budget.Send(ctx, domain.MailRecord{Path: domain.MailIngestHealth, Severity: "error", Title: subject}, send)
 }
 
 // alertLines are the facts an operator needs to confirm and triage a stall,

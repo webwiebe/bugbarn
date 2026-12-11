@@ -18,14 +18,15 @@ Pass the API key in the `X-BugBarn-Api-Key` request header:
 X-BugBarn-Api-Key: <your-api-key>
 ```
 
-API keys have one of two scopes:
+API keys have one of three scopes:
 
 | Scope | Access |
 |---|---|
-| `ingest` | May only call `POST /api/v1/events` and `POST /api/v1/logs`. |
+| `ingest` | May only call `POST /api/v1/events`, `POST /api/v1/logs` and `POST /api/v1/releases`. |
 | `full` | All protected endpoints, except approving or denying a key request, which takes a signed-in session. |
+| `read` | `GET` requests only, without the settings and API key endpoints. |
 
-Keys are created with `bugbarn apikey create` or via `POST /api/v1/apikeys`. The plaintext key is shown only once at creation time.
+Keys are created with `bugbarn apikey create --project <slug> --name <label> --scope full|ingest|read` on the server, or by approving a key request (`bb key-request`, `POST /api/v1/setup/{slug}/key-requests`). No API route creates a key directly. The plaintext key is shown only once.
 
 ### Session Cookie
 
@@ -58,7 +59,7 @@ Send the project slug in this header to scope the request to that project:
 X-BugBarn-Project: my-project
 ```
 
-If the slug does not exist, BugBarn creates the project automatically.
+If the slug does not exist, BugBarn creates the project automatically. A key bound to a project never creates one (see API Key Scoping).
 
 ### All-Projects Mode
 
@@ -66,7 +67,7 @@ Session-authenticated `GET` requests that omit the `X-BugBarn-Project` header re
 
 ### API Key Scoping
 
-When using an API key that was created for a specific project, that project is the implicit scope. The `X-BugBarn-Project` header takes precedence and overrides the key's project binding.
+When using an API key that was created for a specific project, that project is the implicit scope. A `full`-scope key may name another project in `X-BugBarn-Project`. Any other bound key may name only its own project. Another project, or a slug that does not exist, answers `403` on every route, the ingest endpoints (events, logs, Alertmanager, monitor check-ins, release markers) included. On the ingest endpoints the body is `{"accepted":false,"reason":"forbidden","retryable":false}`. Keys without a project, such as the instance key, route by the header.
 
 ---
 
@@ -78,7 +79,7 @@ All error responses use plain text bodies with standard HTTP status codes. Succe
 |---|---|
 | `400` | Bad request — malformed or missing payload. |
 | `401` | Unauthorized — no valid session or API key. |
-| `403` | Forbidden — ingest-only key on a protected endpoint, or missing/invalid CSRF token. |
+| `403` | Forbidden: an ingest-only key on a protected endpoint, a bound key that names another project, or a missing/invalid CSRF token. |
 | `404` | Not found. |
 | `405` | Method not allowed. |
 | `413` | Payload too large — body exceeds `BUGBARN_MAX_BODY_BYTES`. |
@@ -213,7 +214,7 @@ Ingest one or more log entries.
 }
 ```
 
-**Response:** `204 No Content` on success.
+**Response:** `204 No Content` on success, or `202 Accepted` from a reader that queues the batch for the writer. A JSON body without a `logs` array (the key missing, `null` or another type) answers `400`.
 
 A project must be determinable from either the API key or the `X-BugBarn-Project` header. Requests without a resolvable project are rejected with `400`.
 
@@ -235,7 +236,7 @@ Infrastructure telemetry from Vector agents: security log lines (Traefik access 
 
 A scheduled job or worker reports that it ran. A monitor that stays silent past its interval plus grace opens an issue; an `ok` check-in resolves it again.
 
-**Auth:** API key (`ingest` or `full` scope). The project comes from the key or the `X-BugBarn-Project` header.
+**Auth:** API key (`ingest` or `full` scope). The project is the key's own project. A key without a project names it in `X-BugBarn-Project`. A bound key that names another project gets `403`.
 
 **Slug:** 1 to 64 characters of `a-z`, `0-9`, `.`, `_`, `-`. At most 100 monitors per project.
 
@@ -574,7 +575,9 @@ List recent events (polling alternative to SSE).
 
 #### GET /api/v1/releases
 
-List all releases.
+List the scoped project's newest 200 releases, newest observed first. Each project keeps its newest 1000 release rows; the writer's hourly retention sweep deletes older ones.
+
+**Query parameters:** `environment` (optional) keeps only the releases whose environment equals it, chosen from those 200.
 
 **Response:**
 ```json
@@ -586,6 +589,8 @@ List all releases.
 #### POST /api/v1/releases
 
 Create a release.
+
+**Auth:** a session, or an API key of `ingest` or `full` scope. A bound `ingest` key posts markers for its own project only. When the project named in `X-BugBarn-Project` cannot be resolved, the marker is refused with a retryable `503` and nothing is stored. `notes` is cut to 2000 characters.
 
 **Request body:**
 ```json
@@ -742,7 +747,9 @@ Rule fields:
 
 Durations are strings like `"5m"` or a number of seconds.
 
-**Host roles.** The shipped rules cannot know your host names, so scope them per deployment with a stored override whose `match` holds a `host` condition:
+**Heartbeat rules and stalled ingest.** With three or more known hosts, heartbeat rules raise nothing while even the most recently heard host is older than half the shortest heartbeat window: telemetry is then not reaching BugBarn. When reports arrive again, silence counts from that moment, as after a writer restart.
+
+**Host roles.** The shipped rules skip this barn's laptops and CI minis (`MacBookPro.localdomain`, `MacBook-Pro-2.local`, `macbook-pro-2.ison-bass.ts.net`, `mini.localdomain`, `mini.local`, `e2e-check`) in `host-silent`, `load-high` and `disk-full`; the workstation data volume has `disk-full-ci-host` at 97.5%. For other host names, scope the rules per deployment with a stored override whose `match` holds a `host` condition:
 
 | Role | Examples | `host-silent` | `load-high` | `disk-full`, `memory-low` |
 |---|---|---|---|---|
@@ -793,6 +800,10 @@ Query stored log entries.
 | `q` | — | Full-text search query against log messages. |
 | `limit` | 200 | Maximum entries to return (capped at 500). |
 | `before` | — | Return entries with ID less than this value (pagination cursor). |
+| `from` | — | Only entries received at or after this RFC 3339 time. |
+| `to` | — | Only entries received before this RFC 3339 time. |
+| `attr` | — | Attribute filter `key=value`, repeatable; all filters must match (AND). `key` is a top-level attribute of the entry. |
+| `environment` | — | Only entries whose `environment` attribute equals this value (`production`, `staging`, `testing`, ...). The same as `attr=environment=<value>`. Entries without an `environment` attribute match no value. |
 
 **Response:**
 ```json
@@ -803,6 +814,36 @@ Query stored log entries.
 ```
 
 Pass `next_cursor` as `before` in the next request to page backwards through older entries.
+
+---
+
+#### GET /api/v1/logs/histogram
+
+Entry counts per time bucket and level over `from`..`to` (default: the last 24 hours), for the same filters as `GET /api/v1/logs` (`level`, `q`, `attr`, `environment`).
+
+| Parameter | Default | Description |
+|---|---|---|
+| `bucket_seconds` | derived from the range | Bucket width. At most 200 buckets over the range, else `400`. |
+
+**Response:**
+```json
+{"from": "...", "to": "...", "bucket_seconds": 300,
+ "buckets": [{"start": "...", "counts": {"info": 12, "error": 1}}],
+ "truncated": false}
+```
+
+`truncated` is true when the scan window (the newest 200000 log rows) starts after `from`, so older rows in the range are not counted.
+
+---
+
+#### GET /api/v1/logs/facets
+
+Without `key`: the attribute keys present in the matching entries, most common first (up to 50). With `key`: the top 10 values of that attribute with their counts. Takes the same filters and time range as the histogram.
+
+**Response:**
+```json
+{"key": "user", "items": [{"value": "u1", "count": 40}], "truncated": false}
+```
 
 ---
 
@@ -851,6 +892,17 @@ Issues seen per value of the `surface` event attribute (for example `wordpress`,
 
 ---
 
+#### GET /api/v1/environments
+
+The environments the current project has issues for, newest activity first. Each row carries the issue count, the open count (unresolved and regressed) and the newest `last_seen` among its issues. The environment is the `environment` attribute SDKs send (facet `attributes.environment`) or the OpenTelemetry `deployment.environment` attribute (facet `environment`); an issue that carries both counts once. Facets are an issue-level set, so the numbers count issues. Issues stored before an SDK sent the attribute carry no environment and are not listed.
+
+**Response:**
+```json
+{"environments": [{"environment": "production", "issues": 12, "open": 3, "last_seen": "2026-11-18T03:12:44Z"}]}
+```
+
+---
+
 ### Projects
 
 **Auth:** Session cookie or full-scope API key.
@@ -893,19 +945,43 @@ Each project also carries `funnelbarn_url`, the FunnelBarn page its "By surface"
 
 #### PUT /api/v1/projects/:slug/funnelbarn
 
-Set the FunnelBarn page the project's "By surface" rows link to. BugBarn only renders a link: it never calls FunnelBarn and stores no key for it. Send an empty `funnelbarn_url` to clear it. The value must be an absolute `http` or `https` URL without credentials, at most 2048 characters. `{surface}` in the URL is replaced by each row's surface name (URL-encoded); a URL without it is used as is for every row.
+Set the FunnelBarn page the project's "By surface" rows link to. BugBarn only renders a link: it never calls FunnelBarn and stores no key for it. Send an empty `funnelbarn_url` to clear it. The value must be an absolute `http` or `https` URL without credentials, at most 2048 characters. `{surface}` in the URL is replaced by each row's surface name (URL-encoded); a URL without it is used as is for every row. FunnelBarn's funnels page opens one group of a breakdown from `?funnel=<id>&breakdown=<property>&group=<value>`, so a row links to its own surface with `group={surface}`.
 
 **Request body:**
 ```json
-{"funnelbarn_url": "https://funnelbarn.example/p/profotograaf/funnels?surface={surface}"}
+{"funnelbarn_url": "https://funnelbarn.example/funnels/PROJECT_ID?funnel=FUNNEL_ID&breakdown=signup_surface&group={surface}"}
 ```
 
 **Response:**
 ```json
-{"ok": true, "funnelbarn_url": "https://funnelbarn.example/p/profotograaf/funnels?surface={surface}"}
+{"ok": true, "funnelbarn_url": "https://funnelbarn.example/funnels/PROJECT_ID?funnel=FUNNEL_ID&breakdown=signup_surface&group={surface}"}
 ```
 
 `400` for a value that is not an allowed URL, `404` for an unknown project.
+
+---
+
+#### GET /api/v1/projects/:slug/silence-watch
+
+Read whether the silence rules watch the project. The response is `{"silence_watch": ""}` for a watched project and `{"silence_watch": "off"}` for one that is opted out. `404` for an unknown project.
+
+---
+
+#### PUT /api/v1/projects/:slug/silence-watch
+
+Opt a project out of the silence rules, or back in. Use `off` for a project that was shut down on purpose or that only exists for tests; the rules then skip it and file nothing. An empty value watches it again.
+
+**Request body:**
+```json
+{"silence_watch": "off"}
+```
+
+**Response:**
+```json
+{"ok": true, "silence_watch": "off"}
+```
+
+`400` for any value other than `""` and `off`, `404` for an unknown project.
 
 ---
 
@@ -921,6 +997,86 @@ Create a project.
 **Response:**
 ```json
 {"project": {"id": 1, "name": "My App", "slug": "my-app"}}
+```
+
+A name or slug that ends in an environment (`-prod`, `-production`, `-staging`, `-test`, `-testing`, `-dev`, `-e2e`) is refused with `400` and a message pointing at the environment field. A project is one product; send the environment with each event (SDK option `environment`, or `deployment.environment`).
+
+---
+
+#### POST /api/v1/projects/:slug/merge
+
+Merge the project `:slug` into another project. The source project's data moves to the target, the source slug becomes an alias that still routes SDK traffic to the target, and the source project is deleted.
+
+**Request body:**
+```json
+{"target": "bugbarn", "environment": "staging"}
+```
+
+`environment` is optional. When it is set, the source rows that name no environment get it: issues receive the `attributes.environment` facet, releases the environment column and log entries the `environment` attribute. Rows that already name an environment keep it. Event payloads are not rewritten. The value is 1 to 64 letters, digits, dots, underscores or hyphens; anything else is refused with `400` and nothing merges.
+
+**Response:**
+```json
+{"ok": true}
+```
+
+---
+
+#### POST /api/v1/projects/:slug/archive
+
+Archive a project that stopped receiving data. The project must have received no event, log line or page view for 7 days; otherwise the call is refused with `409`. Archived data stays readable, and the project drops out of `GET /api/v1/projects` unless `include_archived=true` is passed.
+
+**Response:**
+```json
+{"ok": true, "last_event_at": "2026-11-01T10:00:00Z"}
+```
+
+`last_event_at` is the time of the project's last event, log line or page view (`null` when it never had one). The server logs it with the archive.
+
+#### POST /api/v1/projects/:slug/unarchive
+
+Return an archived project to active. Answers `404` when the project is not archived.
+
+---
+
+### Key Requests
+
+An agent that needs a key for an existing project asks for one, and an admin approves it. The two `setup` routes need no credentials and are rate limited per IP address (`429`).
+
+#### POST /api/v1/setup/{slug}/key-requests
+
+Open a request. The project must exist and be active (`404` otherwise).
+
+**Request:**
+```json
+{"label": "my-org/my-repo production"}
+```
+
+`label` is required, 1 to 100 printable characters, and is shown to the admin. A project holds at most 10 pending requests (`409`).
+
+**Response (`202`):**
+```json
+{"id": "...", "pollSecret": "...", "status": "pending", "expiresAt": "2026-01-02T00:00:00Z"}
+```
+
+#### GET /api/v1/setup/{slug}/key-requests/{id}
+
+Poll a request. Send `pollSecret` in the `X-BugBarn-Poll-Secret` header. A wrong secret, id or slug answers `404`.
+
+The answer is `{"status": "pending"}` or `{"status": "denied"}` while there is no key. The first poll after an approval answers `{"status": "approved", "apiKey": "..."}`; every later poll answers `{"status": "claimed"}`. A request expires 24 hours after it was opened and then answers `410` with `{"status": "expired"}`. The key has the `ingest` scope.
+
+#### GET /api/v1/key-requests
+
+**Auth:** Session cookie, or an API key of `full` or `read` scope.
+
+List the pending requests under `keyRequests` (`id`, `projectId`, `project`, `label`, `status`, `createdAt`, `expiresAt`).
+
+#### POST /api/v1/key-requests/{id}/approve and /deny
+
+**Auth:** Signed-in admin session. An API key of any scope is refused with `403`.
+
+**Response:**
+```json
+{"ok": true}
 ```
 
 ---
@@ -943,37 +1099,30 @@ List all API keys. The plaintext key value is never returned; only metadata is s
       "projectId": 1,
       "scope": "ingest",
       "createdAt": "2026-01-01T00:00:00Z",
-      "lastUsedAt": "2026-04-26T10:00:00Z"
+      "lastUsedAt": "2026-04-26T10:00:00Z",
+      "environment": "staging"
     }
   ]
 }
 ```
 
+`environment` is present only on a key that is bound to one.
+
 ---
 
-#### POST /api/v1/apikeys
+#### PUT /api/v1/apikeys/{id}/environment
 
-Create a new API key.
+Bind a key to an environment. Events and log lines sent with a bound key are stored with that environment, whatever the sender wrote. A key without one keeps the sender's value. Releases and page views keep what they send. The name is 1 to 64 letters, digits, dots, underscores or hyphens; an empty string releases the key. A project merge with an environment binds the source project's unbound keys.
 
-**Request body:**
+**Request:**
 ```json
-{"name": "my-key", "scope": "ingest", "project": "my-app"}
+{"environment": "staging"}
 ```
 
 **Response:**
 ```json
-{
-  "apiKey": {
-    "id": 2,
-    "name": "my-key",
-    "scope": "ingest",
-    "projectId": 1,
-    "key": "a3f1..."
-  }
-}
+{"id": 1, "environment": "staging"}
 ```
-
-> The `key` field is only present in the creation response. Store it securely — it cannot be retrieved again.
 
 ---
 

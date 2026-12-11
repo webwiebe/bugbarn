@@ -22,12 +22,20 @@ spec:
         app.kubernetes.io/component: reader
         app.kubernetes.io/environment: production
     spec:
+      # ssd2 holds the data volumes (k3s-infra#213). The node is tainted for
+      # remote workloads and labelled for the WAN link.
       nodeSelector:
-        kubernetes.io/hostname: layer7-prod
+        topology.wiebe.xyz/link: wan
+      tolerations:
+        - key: node-role.wiebe.xyz/remote
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
       imagePullSecrets:
         - name: ghcr-secret
-      # Give the pod time to drain its ingest spool to the writer on SIGTERM
-      # before kubelet hard-kills it. Must exceed DrainOnce's 45s deadline.
+      # Give the pod time to drain its ingest spool and held check-ins to the
+      # writer on SIGTERM before kubelet hard-kills it. Must exceed the 55s
+      # of cmd/bugbarn/reader_shutdown.go.
       terminationGracePeriodSeconds: 75
       containers:
         - name: bugbarn
@@ -122,6 +130,14 @@ spec:
                   name: bugbarn-secrets
                   key: BUGBARN_FUNNELBARN_API_KEY
                   optional: true
+            - name: BUGBARN_BRANDTRACE_SITE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bugbarn-secrets
+                  key: BUGBARN_BRANDTRACE_SITE_KEY
+                  optional: true
+            - name: BUGBARN_SPANBARN_UI_URL
+              value: https://spanbarn.wiebe.xyz
             - name: BUGBARN_FRONTEND_TRACES_URL
               valueFrom:
                 secretKeyRef:
@@ -158,12 +174,22 @@ spec:
                   name: bugbarn-secrets
                   key: BUGBARN_OIDC_REDIRECT_URL
                   optional: true
+            - name: BUGBARN_OIDC_ORGANIZATION_ID
+              valueFrom:
+                secretKeyRef:
+                  name: bugbarn-secrets
+                  key: BUGBARN_OIDC_ORGANIZATION_ID
+                  optional: true
           resources:
             requests:
-              cpu: 50m
+              # Admission rewrites this to 10m (k3s-infra#40). reader-hpa.yaml
+              # scales on an absolute CPU value for that reason.
+              cpu: 100m
               memory: 64Mi
             limits:
-              cpu: 250m
+              # At 250m the readers were throttled in 4 to 8% of their CPU
+              # periods on normal traffic (#300).
+              cpu: "1"
               memory: 128Mi
           livenessProbe:
             httpGet:
@@ -195,7 +221,7 @@ spec:
       volumes:
         - name: bugbarn-data
           persistentVolumeClaim:
-            claimName: bugbarn-data
+            claimName: bugbarn-data-ssd2
             readOnly: true
         - name: ingest-spool
           emptyDir:

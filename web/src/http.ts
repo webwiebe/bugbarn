@@ -1,7 +1,8 @@
 // HTTP layer: authenticated fetch helpers (CSRF retry, project/group headers),
 // session bootstrap, login/logout, and the login screen / OIDC redirect flow.
-import { normalizeObject, readString } from "./data.js";
+import { normalizeObject, readString } from "./records.js";
 import { errorMessage } from "./format.js";
+import { oidcDeniedLinks, oidcDeniedMessage } from "./oidc-denied.js";
 import type { RawRecord } from "./types.js";
 import {
   apiUrl,
@@ -84,7 +85,7 @@ export async function logout(): Promise<void> {
   renderLogin();
 }
 
-export async function fetchIAMBarnEndSessionURL(): Promise<string> {
+async function fetchIAMBarnEndSessionURL(): Promise<string> {
   try {
     const res = await fetch("/api/v1/runtime-config");
     if (!res.ok) return "";
@@ -145,12 +146,12 @@ export async function fetchJson(path: string, allowMissing = false, unscoped = f
   }
 }
 
-export function getCSRFToken(): string {
+function getCSRFToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)bugbarn_csrf=([^;]*)/);
   return match ? decodeURIComponent(match[1]) : "";
 }
 
-export async function refreshCSRFToken(): Promise<void> {
+async function refreshCSRFToken(): Promise<void> {
   await fetch(apiUrl("/api/v1/me"), { credentials: "include", headers: { Accept: "application/json" } });
 }
 
@@ -321,36 +322,29 @@ function readOIDCErrorFromURL(): { code: string; identity: string } | null {
 
 async function renderOIDCAccessDenied(err: { code: string; identity: string }): Promise<void> {
   let oc: OIDCRuntime | undefined;
+  let iambarnURL = "";
   try {
     const res = await fetch("/api/v1/runtime-config");
     if (res.ok) {
-      const cfg = await res.json() as { oidc?: OIDCRuntime };
+      const cfg = await res.json() as { oidc?: OIDCRuntime; iambarn?: { serverURL?: string } };
       oc = cfg?.oidc;
+      iambarnURL = cfg?.iambarn?.serverURL ?? "";
     }
   } catch {
     // Best-effort — we still render a useful message even without runtime config.
   }
   if (loginError) {
-    const who = err.identity ? ` as ${err.identity}` : "";
     loginError.hidden = false;
     loginError.textContent = "";
     const msg = document.createElement("div");
-    msg.textContent = `You're signed in to IAMBarn${who}, but that account doesn't have access to BugBarn.`;
+    msg.textContent = oidcDeniedMessage(err.code, err.identity);
     loginError.appendChild(msg);
     const actions = document.createElement("div");
     actions.className = "login-error-actions";
-    if (oc?.switchAccountURL ?? oc?.loginURL) {
+    for (const link of oidcDeniedLinks(err.code, oc, iambarnURL, window.location.origin)) {
       const a = document.createElement("a");
-      a.href = oc.switchAccountURL ?? oc.loginURL!;
-      a.textContent = "Switch account";
-      actions.appendChild(a);
-    }
-    if (oc?.endSessionURL) {
-      const a = document.createElement("a");
-      const ret = `${window.location.origin}/`;
-      const sep = oc.endSessionURL.includes("?") ? "&" : "?";
-      a.href = `${oc.endSessionURL}${sep}post_logout_redirect_uri=${encodeURIComponent(ret)}`;
-      a.textContent = "Sign out of IAMBarn";
+      a.href = link.href;
+      a.textContent = link.label;
       actions.appendChild(a);
     }
     if (actions.children.length) loginError.appendChild(actions);
@@ -361,7 +355,7 @@ async function renderOIDCAccessDenied(err: { code: string; identity: string }): 
 }
 
 let oidcRedirectStarted = false;
-export async function maybeRedirectToOIDC(): Promise<void> {
+async function maybeRedirectToOIDC(): Promise<void> {
   if (oidcRedirectStarted) return;
   try {
     const res = await fetch("/api/v1/runtime-config");

@@ -18,6 +18,7 @@ import (
 	funnelbarn "github.com/webwiebe/funnelbarn/sdks/go"
 
 	"github.com/wiebe-xyz/bugbarn/internal/config"
+	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
 )
 
@@ -80,7 +81,7 @@ func RunUser(cfg config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer store.Close()
+		defer func() { _ = store.Close() }()
 		if err := store.UpsertUser(context.Background(), *username, string(hash)); err != nil {
 			return fmt.Errorf("upsert user: %w", err)
 		}
@@ -95,7 +96,7 @@ func RunUser(cfg config.Config, args []string) error {
 // RunProject handles: bugbarn project create --name=X [--slug=Y]
 func RunProject(cfg config.Config, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: bugbarn project <create>")
+		return fmt.Errorf("usage: bugbarn project <create|renumber>")
 	}
 	switch args[0] {
 	case "create":
@@ -119,7 +120,7 @@ func RunProject(cfg config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer store.Close()
+		defer func() { _ = store.Close() }()
 		p, err := store.CreateProject(context.Background(), *name, *slug)
 		if err != nil {
 			return fmt.Errorf("create project: %w", err)
@@ -130,6 +131,8 @@ func RunProject(cfg config.Config, args []string) error {
 			"name": p.Name,
 			"slug": p.Slug,
 		})
+	case "renumber":
+		return renumberProjectIssues(cfg, args[1:])
 	default:
 		return fmt.Errorf("unknown project subcommand %q", args[0])
 	}
@@ -138,59 +141,67 @@ func RunProject(cfg config.Config, args []string) error {
 // RunAPIKey handles: bugbarn apikey create --project=default --name=my-app
 func RunAPIKey(cfg config.Config, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: bugbarn apikey <create>")
+		return fmt.Errorf("usage: bugbarn apikey <create|find|revoke>")
 	}
 	switch args[0] {
 	case "create":
-		fs := flag.NewFlagSet("apikey create", flag.ContinueOnError)
-		projectSlug := fs.String("project", "default", "project slug")
-		name := fs.String("name", "", "key name/label")
-		scope := fs.String("scope", storage.APIKeyScopeFull, "key scope: full, ingest, or read")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		*name = strings.TrimSpace(*name)
-		if *name == "" {
-			return fmt.Errorf("--name is required")
-		}
-		if *scope != storage.APIKeyScopeFull && *scope != storage.APIKeyScopeIngest && *scope != storage.APIKeyScopeRead {
-			return fmt.Errorf("--scope must be %q, %q, or %q", storage.APIKeyScopeFull, storage.APIKeyScopeIngest, storage.APIKeyScopeRead)
-		}
-		store, err := storage.Open(cfg.DBPath)
-		if err != nil {
-			return err
-		}
-		defer store.Close()
-		ctx := context.Background()
-		project, err := store.ProjectBySlug(ctx, *projectSlug)
-		if err != nil {
-			// Auto-create the project if it doesn't exist yet.
-			project, err = store.CreateProject(ctx, *projectSlug, *projectSlug)
-			if err != nil {
-				return fmt.Errorf("create project %q: %w", *projectSlug, err)
-			}
-			fmt.Printf("Project %q created automatically.\n", *projectSlug)
-		}
-		// Generate a 32-byte random key.
-		var raw [32]byte
-		if _, err := rand.Read(raw[:]); err != nil {
-			return fmt.Errorf("generate key: %w", err)
-		}
-		plaintext := hex.EncodeToString(raw[:])
-		sum := sha256.Sum256([]byte(plaintext))
-		keySHA256 := hex.EncodeToString(sum[:])
-
-		key, err := store.CreateAPIKey(ctx, *name, project.ID, keySHA256, *scope)
-		if err != nil {
-			return fmt.Errorf("create api key: %w", err)
-		}
-		trackCLIEvent(cfg, "api_key_created", map[string]any{"scope": key.Scope, "project_slug": project.Slug})
-		fmt.Printf("API key created (id=%d, project=%s, name=%s, scope=%s)\n", key.ID, project.Slug, key.Name, key.Scope)
-		fmt.Printf("Key (shown once, store securely): %s\n", plaintext)
-		return nil
+		return createAPIKey(cfg, args[1:])
+	case "find":
+		return findAPIKey(cfg, args[1:])
+	case "revoke":
+		return revokeAPIKey(cfg, args[1:])
 	default:
 		return fmt.Errorf("unknown apikey subcommand %q", args[0])
 	}
+}
+
+func createAPIKey(cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("apikey create", flag.ContinueOnError)
+	projectSlug := fs.String("project", "default", "project slug")
+	name := fs.String("name", "", "key name/label")
+	scope := fs.String("scope", domain.APIKeyScopeFull, "key scope: full, ingest, or read")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	*name = strings.TrimSpace(*name)
+	if *name == "" {
+		return fmt.Errorf("--name is required")
+	}
+	if *scope != domain.APIKeyScopeFull && *scope != domain.APIKeyScopeIngest && *scope != domain.APIKeyScopeRead {
+		return fmt.Errorf("--scope must be %q, %q, or %q", domain.APIKeyScopeFull, domain.APIKeyScopeIngest, domain.APIKeyScopeRead)
+	}
+	store, err := storage.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	ctx := context.Background()
+	project, err := store.ProjectBySlug(ctx, *projectSlug)
+	if err != nil {
+		// Auto-create the project if it doesn't exist yet.
+		project, err = store.CreateProject(ctx, *projectSlug, *projectSlug)
+		if err != nil {
+			return fmt.Errorf("create project %q: %w", *projectSlug, err)
+		}
+		fmt.Printf("Project %q created automatically.\n", *projectSlug)
+	}
+	// Generate a 32-byte random key.
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Errorf("generate key: %w", err)
+	}
+	plaintext := hex.EncodeToString(raw[:])
+	sum := sha256.Sum256([]byte(plaintext))
+	keySHA256 := hex.EncodeToString(sum[:])
+
+	key, err := store.CreateAPIKey(ctx, *name, project.ID, keySHA256, *scope)
+	if err != nil {
+		return fmt.Errorf("create api key: %w", err)
+	}
+	trackCLIEvent(cfg, "api_key_created", map[string]any{"scope": key.Scope, "project_slug": project.Slug})
+	fmt.Printf("API key created (id=%d, project=%s, name=%s, scope=%s)\n", key.ID, project.Slug, key.Name, key.Scope)
+	fmt.Printf("Key (shown once, store securely): %s\n", plaintext)
+	return nil
 }
 
 // toSlug converts a display name to a URL-safe slug.

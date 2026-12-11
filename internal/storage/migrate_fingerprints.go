@@ -20,58 +20,72 @@ type fingerprintUpdate struct {
 	newExplanation []string
 }
 
+// fingerprintIssueRow is one issue as the fingerprint migration reads it.
+type fingerprintIssueRow struct {
+	id          int64
+	projectID   int64
+	fingerprint string
+	material    string
+	eventJSON   []byte
+}
+
+// recomputeFingerprint returns the update for an issue whose stored
+// fingerprint differs from the one the current algorithm derives from its
+// representative event. It reports false for supplied fingerprints, events
+// that do not decode, and issues already up to date.
+func recomputeFingerprint(r fingerprintIssueRow) (fingerprintUpdate, bool) {
+	if !isComputedFingerprint(r.fingerprint, r.material) {
+		return fingerprintUpdate{}, false
+	}
+	var evt event.Event
+	if err := json.Unmarshal(r.eventJSON, &evt); err != nil {
+		return fingerprintUpdate{}, false
+	}
+	fp := fingerprint.Fingerprint(evt)
+	if fp == r.fingerprint {
+		return fingerprintUpdate{}, false
+	}
+	snap := fingerprint.SnapshotFor(evt)
+	return fingerprintUpdate{
+		id:             r.id,
+		projectID:      r.projectID,
+		newFingerprint: fp,
+		newMaterial:    snap.Material,
+		newExplanation: snap.Explanation,
+	}, true
+}
+
 func (s *core) migrateFingerprints(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `
+	// The scan reads every issue with its representative event, 3.8 s in
+	// production. It runs on the read pool so the single write connection stays
+	// free for the check-ins that arrive while the writer starts (#300).
+	rows, err := s.roDB.QueryContext(ctx, `
 		SELECT id, project_id, fingerprint, fingerprint_material, representative_event_json
 		FROM issues
 		WHERE fingerprint_material != ''`)
 	if err != nil {
-		return err
+		return wrapErr(err, "migrateFingerprints")
 	}
 
-	type issueRow struct {
-		id          int64
-		projectID   int64
-		fingerprint string
-		material    string
-		eventJSON   []byte
-	}
-
-	var issues []issueRow
+	var issues []fingerprintIssueRow
 	for rows.Next() {
-		var r issueRow
+		var r fingerprintIssueRow
 		if err := rows.Scan(&r.id, &r.projectID, &r.fingerprint, &r.material, &r.eventJSON); err != nil {
 			rows.Close()
-			return err
+			return wrapErr(err, "migrateFingerprints")
 		}
 		issues = append(issues, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return wrapErr(err, "migrateFingerprints")
 	}
 
 	var updates []fingerprintUpdate
 	for _, r := range issues {
-		if !isComputedFingerprint(r.fingerprint, r.material) {
-			continue
+		if u, ok := recomputeFingerprint(r); ok {
+			updates = append(updates, u)
 		}
-		var evt event.Event
-		if err := json.Unmarshal(r.eventJSON, &evt); err != nil {
-			continue
-		}
-		snap := fingerprint.SnapshotFor(evt)
-		fp := fingerprint.Fingerprint(evt)
-		if fp == r.fingerprint {
-			continue
-		}
-		updates = append(updates, fingerprintUpdate{
-			id:             r.id,
-			projectID:      r.projectID,
-			newFingerprint: fp,
-			newMaterial:    snap.Material,
-			newExplanation: snap.Explanation,
-		})
 	}
 
 	if len(updates) == 0 {
@@ -87,7 +101,7 @@ func (s *core) migrateFingerprints(ctx context.Context) error {
 			end = len(updates)
 		}
 		if err := s.applyFingerprintBatch(ctx, updates[start:end]); err != nil {
-			return err
+			return wrapErr(err, "migrateFingerprints")
 		}
 	}
 	return nil
@@ -111,7 +125,7 @@ func isComputedFingerprint(fp, material string) bool {
 func (s *core) applyFingerprintBatch(ctx context.Context, batch []fingerprintUpdate) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return wrapErr(err, "applyFingerprintBatch")
 	}
 	defer tx.Rollback()
 
@@ -132,11 +146,11 @@ func (s *core) applyFingerprintBatch(ctx context.Context, batch []fingerprintUpd
 				continue
 			}
 			if err := mergeIntoKeeper(ctx, tx, u, keeperID); err != nil {
-				return err
+				return wrapErr(err, "applyFingerprintBatch")
 			}
 		} else {
 			if err := rewriteFingerprint(ctx, tx, u, string(explanationJSON)); err != nil {
-				return err
+				return wrapErr(err, "applyFingerprintBatch")
 			}
 		}
 	}
@@ -150,7 +164,7 @@ func mergeIntoKeeper(ctx context.Context, tx *sql.Tx, u fingerprintUpdate, keepe
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE events SET issue_id = ? WHERE issue_id = ?`,
 		keeperID, u.id); err != nil {
-		return err
+		return wrapErr(err, "mergeIntoKeeper")
 	}
 	// Fold the facet set into the keeper's rather than reassigning it: both
 	// issues can already carry the same (key, value), and issue_facets is a
@@ -159,10 +173,10 @@ func mergeIntoKeeper(ctx context.Context, tx *sql.Tx, u fingerprintUpdate, keepe
 		INSERT OR IGNORE INTO issue_facets (project_id, issue_id, facet_key, facet_value)
 		SELECT project_id, ?, facet_key, facet_value FROM issue_facets WHERE issue_id = ?`,
 		keeperID, u.id); err != nil {
-		return err
+		return wrapErr(err, "mergeIntoKeeper")
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM issue_facets WHERE issue_id = ?`, u.id); err != nil {
-		return err
+		return wrapErr(err, "mergeIntoKeeper")
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE issues SET
@@ -172,10 +186,10 @@ func mergeIntoKeeper(ctx context.Context, tx *sql.Tx, u fingerprintUpdate, keepe
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		keeperID, keeperID, keeperID, keeperID); err != nil {
-		return err
+		return wrapErr(err, "mergeIntoKeeper")
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ?`, u.id); err != nil {
-		return err
+		return wrapErr(err, "mergeIntoKeeper")
 	}
 	slog.Info("merged issue", "from_id", u.id, "into_id", keeperID, "fingerprint", u.newFingerprint)
 	return nil
@@ -188,13 +202,13 @@ func rewriteFingerprint(ctx context.Context, tx *sql.Tx, u fingerprintUpdate, ex
 		UPDATE issues SET fingerprint = ?, fingerprint_material = ?, fingerprint_explanation_json = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		u.newFingerprint, u.newMaterial, explanationJSON, u.id); err != nil {
-		return err
+		return wrapErr(err, "rewriteFingerprint")
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE events SET fingerprint = ?, fingerprint_material = ?
 		WHERE issue_id = ?`,
 		u.newFingerprint, u.newMaterial, u.id); err != nil {
-		return err
+		return wrapErr(err, "rewriteFingerprint")
 	}
 	return nil
 }

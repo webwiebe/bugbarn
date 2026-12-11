@@ -1,9 +1,9 @@
 // Package ingesthealth watches the ingest write pipeline for liveness and makes
 // a stall loud instead of silent. The 2026-06-21 outage went unnoticed for ~5
 // days because reads kept serving a stale database while no events were being
-// persisted: the dashboard looked healthy. This monitor samples three signals —
-// how long since the last event was persisted, how deep the Redis write queue
-// is, and how large the SQLite WAL has grown — and surfaces them three ways:
+// persisted: the dashboard looked healthy. This monitor samples how long since
+// the last event was persisted, how deep the Redis write queue is and whether it
+// drains, the writer spool and the size of the SQLite WAL, and surfaces them:
 //
 //   - a Snapshot the detailed health endpoint folds in, so the external Health
 //     Check probe gets a 503 when ingest stalls (a channel that does not depend
@@ -32,116 +32,18 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
-
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
-
-// Config holds the monitor's sampling cadence and the thresholds that flip the
-// pipeline to unhealthy. Zero values fall back to the defaults in New.
-type Config struct {
-	// Interval is how often the monitor samples. Default 60s.
-	Interval time.Duration
-	// StaleAfter is the maximum age of the most recent persisted event before a
-	// backed-up queue is considered a stall. Default 30m; wired to
-	// BUGBARN_INGEST_STALE_AFTER_SECONDS so it can be raised on an environment
-	// whose quiet periods run long (e.g. an idle testing box that has no write
-	// queue to distinguish idle from stalled — see evaluate). Staleness alone
-	// never flips a queue-backed instance unhealthy; the queue depth must
-	// corroborate it.
-	StaleAfter time.Duration
-	// SpoolStallAfter is how long the writer spool may hold unprocessed bytes
-	// without the worker's cursor moving before the worker counts as stalled.
-	// Default 30m. Separate from StaleAfter, which idle instances raise; see
-	// spool.go.
-	SpoolStallAfter time.Duration
-	// MaxQueueDepth is the write-queue backlog (entries) above which ingest is
-	// considered backed up. Default 50_000. Zero disables the check.
-	MaxQueueDepth int64
-	// WarnWALBytes is the WAL size above which a warning is logged (the WAL not
-	// truncating is the leading indicator of checkpoint contention). It does not
-	// by itself mark the pipeline unhealthy. Default 256 MiB. Zero disables.
-	WarnWALBytes int64
-	// AlertEvery throttles repeated unhealthy logs for the same condition.
-	// Default 15m.
-	AlertEvery time.Duration
-	// NotifyTimeout bounds a single out-of-band delivery round. Default 30s.
-	NotifyTimeout time.Duration
-	// Environment (production/staging/testing) labels outgoing alerts so a
-	// recipient can tell which instance is stalled. Optional.
-	Environment string
-	// ConfirmSamples is how many consecutive samples must find the pipeline
-	// unhealthy before the snapshot reports it and the alert fires. Default 3
-	// (two minutes at the default interval). One sample is not enough: the
-	// write queue also carries logs, security and metrics batches, so it is
-	// briefly non-empty whenever the writer restarts during a rollout, and a
-	// production instance can go half an hour without an error event. A new
-	// pod's first sample then saw "events queued but not persisted" for a few
-	// seconds and paged (BS2-107). A real stall holds across samples.
-	ConfirmSamples int
-}
-
-func (c Config) withDefaults() Config {
-	if c.Interval <= 0 {
-		c.Interval = time.Minute
-	}
-	if c.StaleAfter <= 0 {
-		c.StaleAfter = 30 * time.Minute
-	}
-	if c.SpoolStallAfter <= 0 {
-		c.SpoolStallAfter = 30 * time.Minute
-	}
-	if c.MaxQueueDepth == 0 {
-		c.MaxQueueDepth = 50_000
-	}
-	if c.WarnWALBytes == 0 {
-		c.WarnWALBytes = 256 << 20
-	}
-	if c.AlertEvery <= 0 {
-		c.AlertEvery = 15 * time.Minute
-	}
-	if c.NotifyTimeout <= 0 {
-		c.NotifyTimeout = 30 * time.Second
-	}
-	if c.ConfirmSamples <= 0 {
-		c.ConfirmSamples = 3
-	}
-	return c
-}
-
-// Snapshot is the most recent sample. It is safe to read concurrently.
-type Snapshot struct {
-	// Sampled is false until the first sample completes.
-	Sampled             bool      `json:"sampled"`
-	Healthy             bool      `json:"healthy"`
-	Reasons             []string  `json:"reasons,omitempty"`
-	SampledAt           time.Time `json:"sampledAt"`
-	LastEventAt         time.Time `json:"lastEventAt"`
-	LastEventAgeSeconds float64   `json:"lastEventAgeSeconds"`
-	HasEvents           bool      `json:"hasEvents"`
-	QueueDepth          int64     `json:"queueDepth"`
-	QueueDepthKnown     bool      `json:"queueDepthKnown"`
-	WALSizeBytes        int64     `json:"walSizeBytes"`
-	// UnhealthySamples counts the consecutive samples, this one included,
-	// that found the pipeline unhealthy. Healthy turns false once it reaches
-	// Config.ConfirmSamples.
-	UnhealthySamples int `json:"unhealthySamples,omitempty"`
-	// SpoolBacklogBytes is what the writer's spool worker has not processed
-	// yet; SpoolStalledSeconds is how long that backlog has waited without the
-	// worker's cursor moving (0 when the spool is empty). See spool.go.
-	SpoolBacklogKnown   bool      `json:"spoolBacklogKnown"`
-	SpoolBacklogBytes   int64     `json:"spoolBacklogBytes"`
-	SpoolStalledSeconds float64   `json:"spoolStalledSeconds"`
-	SpoolLastAdvanceAt  time.Time `json:"spoolLastAdvanceAt"`
-}
 
 // Deps are the data sources the monitor samples. QueueDepth may be nil (e.g. a
 // writer not fronted by a Redis queue), in which case the backlog check is
-// skipped. dbPath, when non-empty, locates the SQLite file whose "-wal" sibling
+// skipped. QueueHead may be nil, in which case a non-empty queue behind a stale
+// last event counts as a stall on its depth alone. dbPath, when non-empty, locates the SQLite file whose "-wal" sibling
 // is measured. SpoolBacklog may be nil (no access to the writer's spool), in
 // which case the spool worker check is skipped.
 type Deps struct {
 	LastEventAt  func(ctx context.Context) (time.Time, error)
 	QueueDepth   func(ctx context.Context) (int64, error)
+	QueueHead    func(ctx context.Context) (QueueHead, error)
 	SpoolBacklog func(ctx context.Context) (SpoolBacklog, error)
 	DBPath       string
 }
@@ -163,9 +65,12 @@ type Monitor struct {
 	// spoolClearAt is the last sample that found the spool empty, or the
 	// first sample; only the sample loop touches it.
 	spoolClearAt time.Time
-	// lastEventFails and queueFails count consecutive failed reads; only the
-	// sample loop touches them.
-	lastEventFails, queueFails int
+	// lastHeadID is the oldest queue entry at the previous sample, empty when
+	// the queue was empty or unread; only the sample loop touches it.
+	lastHeadID string
+	// lastEventFails, queueFails and headFails count consecutive failed reads;
+	// only the sample loop touches them.
+	lastEventFails, queueFails, headFails int
 
 	notifiers []Notifier
 
@@ -192,7 +97,7 @@ func isNilNotifier(n Notifier) bool {
 		return true
 	}
 	v := reflect.ValueOf(n)
-	return v.Kind() == reflect.Ptr && v.IsNil()
+	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
 // New builds a monitor. logger may be nil. now may be nil (defaults to
@@ -217,7 +122,7 @@ func (m *Monitor) Snapshot() Snapshot {
 	return *m.snap.Load()
 }
 
-// Start registers gauges and runs the sample loop until ctx is cancelled. It
+// Start registers gauges and runs the sample loop until ctx is canceled. It
 // performs one sample immediately so the snapshot is populated before the first
 // tick. Safe to run as a goroutine.
 func (m *Monitor) Start(ctx context.Context) {
@@ -284,6 +189,7 @@ func (m *Monitor) sample(ctx context.Context) {
 		}
 	}
 
+	m.sampleQueueHead(ctx, &snap, now)
 	m.sampleSpool(ctx, &snap, now)
 
 	if m.deps.DBPath != "" {
@@ -311,16 +217,19 @@ func (m *Monitor) sample(ctx context.Context) {
 // the two non-prod boxes) while every one had queue_depth 0 and an empty WAL.
 //
 // So a stale last-event is only a stall when the write queue corroborates it
-// (depth > 0: events are queued but not being persisted), or when the queue
-// depth is unknown — a monolith with no queue to consult, where staleness is
-// the only signal available and the original silent-outage protection must be
-// preserved. A known-empty queue behind a stale last-event is idle, not stalled.
+// (it holds entries and is not draining, see queueNotDraining), or when the
+// queue depth is unknown — a monolith with no queue to consult, where staleness
+// is the only signal available and the original silent-outage protection must be
+// preserved. A known-empty queue behind a stale last-event is idle, and so is a
+// queue that held a different log or metrics batch at each sample.
 func (m *Monitor) evaluate(snap *Snapshot, now time.Time) {
 	if m.cfg.StaleAfter > 0 && snap.HasEvents {
 		if age := now.Sub(snap.LastEventAt); age > m.cfg.StaleAfter {
 			switch {
 			case snap.QueueDepthKnown && snap.QueueDepth == 0:
 				// Idle: nothing is waiting to be persisted. Not a stall.
+			case snap.QueueDepthKnown && !m.queueNotDraining(*snap):
+				// The consumer is taking entries; no error event is among them.
 			case snap.QueueDepthKnown:
 				snap.Healthy = false
 				snap.Reasons = append(snap.Reasons, fmt.Sprintf(
@@ -374,9 +283,8 @@ func (m *Monitor) confirm(snap *Snapshot) {
 		"unhealthy_samples", m.streak,
 		"confirm_samples", m.cfg.ConfirmSamples,
 		"last_event_age_seconds", snap.LastEventAgeSeconds,
-		"queue_depth", snap.QueueDepth,
-		"queue_depth_known", snap.QueueDepthKnown,
 	}
+	attrs = append(attrs, queueLogAttrs(*snap)...)
 	m.logger.Warn("ingest-health: unhealthy sample, waiting for confirmation",
 		append(attrs, spoolLogAttrs(*snap)...)...)
 	snap.Healthy = true
@@ -411,10 +319,9 @@ func (m *Monitor) maybeAlert(ctx context.Context, snap Snapshot) {
 		"unhealthy_samples", snap.UnhealthySamples,
 		"last_event_at", snap.LastEventAt,
 		"last_event_age_seconds", snap.LastEventAgeSeconds,
-		"queue_depth", snap.QueueDepth,
-		"queue_depth_known", snap.QueueDepthKnown,
 		"wal_bytes", snap.WALSizeBytes,
 	}
+	attrs = append(attrs, queueLogAttrs(snap)...)
 	m.logger.Error("ingest pipeline unhealthy", append(attrs, spoolLogAttrs(snap)...)...)
 	m.notify(ctx, snap)
 }
@@ -448,53 +355,4 @@ func (m *Monitor) notify(ctx context.Context, snap Snapshot) {
 		}(n)
 	}
 	wg.Wait()
-}
-
-func (m *Monitor) registerGauges() {
-	meter := tracing.Meter()
-	age, err1 := meter.Float64ObservableGauge(
-		"bugbarn.ingest.last_event_age_seconds",
-		metric.WithDescription("Seconds since the most recently persisted event."),
-	)
-	wal, err2 := meter.Int64ObservableGauge(
-		"bugbarn.ingest.wal_size_bytes",
-		metric.WithDescription("Size of the SQLite write-ahead log file."),
-	)
-	healthy, err3 := meter.Int64ObservableGauge(
-		"bugbarn.ingest.healthy",
-		metric.WithDescription("1 when the ingest pipeline is healthy, 0 otherwise."),
-	)
-	backlog, err4 := meter.Int64ObservableGauge(
-		"bugbarn.ingest.spool_backlog_bytes",
-		metric.WithDescription("Bytes in the writer spool the worker has not processed yet."),
-	)
-	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-		return
-	}
-	reg, err := meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
-		s := m.Snapshot()
-		if !s.Sampled {
-			return nil
-		}
-		o.ObserveFloat64(age, s.LastEventAgeSeconds)
-		o.ObserveInt64(wal, s.WALSizeBytes)
-		if s.SpoolBacklogKnown {
-			o.ObserveInt64(backlog, s.SpoolBacklogBytes)
-		}
-		if s.Healthy {
-			o.ObserveInt64(healthy, 1)
-		} else {
-			o.ObserveInt64(healthy, 0)
-		}
-		return nil
-	}, age, wal, healthy, backlog)
-	if err == nil {
-		m.reg = reg
-	}
-}
-
-func (m *Monitor) unregisterGauges() {
-	if m.reg != nil {
-		_ = m.reg.Unregister()
-	}
 }
