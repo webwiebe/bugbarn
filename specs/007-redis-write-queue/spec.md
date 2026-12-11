@@ -166,6 +166,7 @@ A single `*sync.Mutex` (or a small `writelock` type) passed to: the Redis consum
 - **FR-705**: Dashboard mutations MUST stay on the synchronous `writeforward.Proxy`. Issues: none found. Tests: `internal/api/server_forwarding_test.go::TestWriteForwarder_DeleteForwarded`.
 - **FR-706**: The consumer MUST push the unfinished tail of a batch back to the queue on shutdown. Issues: none found. Tests: `internal/ingestproc/ingestproc_test.go::TestConsumerRequeuesOnShutdown`.
 - **FR-710**: The writer MUST hold each entry in its processing list from the pop until the entry's items have a final disposition, and MUST move the processing list back to the write queue on start. A writer killed between pop and commit loses nothing. Issues: bugbarn#257. Tests: `internal/ingestproc/consumer_replay_test.go::TestWriterKilledBetweenPopAndCommitLosesNothing`, `::TestConsumerAcksAStoredEntry`, `internal/queue/processing_test.go::TestRecoverProcessingReplaysOldestFirst`, `::TestReserveDropsAnUndecodableEntry`.
+- **FR-711**: Ingest health MUST count a write-queue stall only when no error event was stored for the stale threshold (default 30m), the queue is not empty, and the queue is not draining: the oldest entry is the one the previous sample saw, or it has waited longer than the threshold. A queue that held a different entry at each sample is healthy, whatever kind its batches are. When the oldest entry cannot be read, a non-empty queue counts. A consumer that takes entries and drops them is reported by its own ERROR logs, not by this check. The verdict needs 3 samples in a row. Issues: bugbarn#301. Tests: `internal/ingesthealth/queuehead_test.go::TestQuietInstanceWithADifferentBatchAtEachSampleStaysHealthy`, `::TestUndrainedQueueAlerts`, `::TestQueueThatMovesButFallsBehindAlerts`, `::TestUnreadableQueueHeadCountsOnDepth`, `internal/queue/oldest_test.go::TestOldestNamesTheNextEntryWithoutTakingIt`.
 - **FR-707**: Events for an unapproved project MUST be held and replayed on approval. Issues: none found. Tests: `internal/ingestproc/held_test.go::TestPersistRecordHeldForPendingProject`, `::TestReplayHeldEventsOnApproval`.
 - **FR-708**: Large publishes MUST be split into bounded batches. Issues: none found. Tests: `internal/queue/queue_test.go::TestPublishBatchesLargeInput`.
 - **FR-709**: The producer MUST NOT block on the writer. [inferred] A Redis outage backs the reader spool up.
@@ -204,5 +205,5 @@ A single `*sync.Mutex` (or a small `writelock` type) passed to: the Redis consum
 
 ## Sources
 
-- `internal/queue/queue.go`, `internal/ingestproc/`, `internal/writeforward/spool_forwarder*.go`
+- `internal/queue/queue.go`, `internal/ingestproc/`, `internal/writeforward/spool_forwarder*.go`, `internal/ingesthealth/queuehead.go`
 - `internal/ingest/CLAUDE.md`, `deploy/CLAUDE.md`

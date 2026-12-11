@@ -21,6 +21,7 @@ func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *sto
 	if cfg.RedisQueueURL != "" {
 		if q, err := queue.NewRedisQueueLazy(cfg.RedisQueueURL); err == nil {
 			deps.QueueDepth = q.Len
+			deps.QueueHead = queueHeadSource(q)
 		} else {
 			logger.Warn("ingest-health: write-queue depth unavailable", "error", err)
 		}
@@ -47,6 +48,15 @@ func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *sto
 		}
 		monitor.Start(ctx)
 	}()
+}
+
+// queueHeadSource reads the oldest write-queue entry for the ingest-health
+// monitor, which uses it to tell a stuck queue from a busy one.
+func queueHeadSource(q *queue.RedisQueue) func(context.Context) (ingesthealth.QueueHead, error) {
+	return func(ctx context.Context) (ingesthealth.QueueHead, error) {
+		id, received, err := q.Oldest(ctx)
+		return ingesthealth.QueueHead{ID: id, ReceivedAt: received}, err
+	}
 }
 
 // spoolBacklogSource returns the reader of the writer spool's backlog for the

@@ -6,8 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
 
 	"github.com/wiebe-xyz/bugbarn/internal/config"
+	"github.com/wiebe-xyz/bugbarn/internal/queue"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
 )
 
@@ -49,5 +53,26 @@ func TestSpoolBacklogSourcePicksTheWriterSpool(t *testing.T) {
 				t.Fatalf("unexpected backlog: %+v", b)
 			}
 		})
+	}
+}
+
+func TestQueueHeadSourceReadsTheOldestEntry(t *testing.T) {
+	mr := miniredis.RunT(t)
+	q, err := queue.NewRedisQueueLazy("redis://" + mr.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	received := time.Date(2026, 12, 11, 7, 33, 0, 0, time.UTC)
+	if err := q.Publish(context.Background(), []queue.Item{{Kind: queue.KindLog, ReceivedAt: received}}); err != nil {
+		t.Fatal(err)
+	}
+
+	head, err := queueHeadSource(q)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head.ID == "" || !head.ReceivedAt.Equal(received) {
+		t.Fatalf("unexpected head: %+v", head)
 	}
 }

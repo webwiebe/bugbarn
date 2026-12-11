@@ -8,11 +8,12 @@ type Config struct {
 	// Interval is how often the monitor samples. Default 60s.
 	Interval time.Duration
 	// StaleAfter is the maximum age of the most recent persisted event before a
-	// backed-up queue is considered a stall. Default 30m; wired to
+	// queue that is not draining is considered a stall, and the longest the
+	// oldest queued entry may wait. Default 30m; wired to
 	// BUGBARN_INGEST_STALE_AFTER_SECONDS so it can be raised on an environment
 	// whose quiet periods run long (e.g. an idle testing box that has no write
 	// queue to distinguish idle from stalled — see evaluate). Staleness alone
-	// never flips a queue-backed instance unhealthy; the queue depth must
+	// never flips a queue-backed instance unhealthy; the queue must
 	// corroborate it.
 	StaleAfter time.Duration
 	// SpoolStallAfter is how long the writer spool may hold unprocessed bytes
@@ -86,7 +87,13 @@ type Snapshot struct {
 	HasEvents           bool      `json:"hasEvents"`
 	QueueDepth          int64     `json:"queueDepth"`
 	QueueDepthKnown     bool      `json:"queueDepthKnown"`
-	WALSizeBytes        int64     `json:"walSizeBytes"`
+	// QueueHeadKnown is true when the oldest queued entry was read.
+	// QueueHeadUnchanged means the previous sample saw that same entry;
+	// QueueHeadAgeSeconds is how long it has waited. See queuehead.go.
+	QueueHeadKnown      bool    `json:"queueHeadKnown"`
+	QueueHeadUnchanged  bool    `json:"queueHeadUnchanged"`
+	QueueHeadAgeSeconds float64 `json:"queueHeadAgeSeconds"`
+	WALSizeBytes        int64   `json:"walSizeBytes"`
 	// UnhealthySamples counts the consecutive samples, this one included,
 	// that found the pipeline unhealthy. Healthy turns false once it reaches
 	// Config.ConfirmSamples.

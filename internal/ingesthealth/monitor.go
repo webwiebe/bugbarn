@@ -1,9 +1,9 @@
 // Package ingesthealth watches the ingest write pipeline for liveness and makes
 // a stall loud instead of silent. The 2026-06-21 outage went unnoticed for ~5
 // days because reads kept serving a stale database while no events were being
-// persisted: the dashboard looked healthy. This monitor samples three signals —
-// how long since the last event was persisted, how deep the Redis write queue
-// is, and how large the SQLite WAL has grown — and surfaces them three ways:
+// persisted: the dashboard looked healthy. This monitor samples how long since
+// the last event was persisted, how deep the Redis write queue is and whether it
+// drains, the writer spool and the size of the SQLite WAL, and surfaces them:
 //
 //   - a Snapshot the detailed health endpoint folds in, so the external Health
 //     Check probe gets a 503 when ingest stalls (a channel that does not depend
@@ -36,12 +36,14 @@ import (
 
 // Deps are the data sources the monitor samples. QueueDepth may be nil (e.g. a
 // writer not fronted by a Redis queue), in which case the backlog check is
-// skipped. dbPath, when non-empty, locates the SQLite file whose "-wal" sibling
+// skipped. QueueHead may be nil, in which case a non-empty queue behind a stale
+// last event counts as a stall on its depth alone. dbPath, when non-empty, locates the SQLite file whose "-wal" sibling
 // is measured. SpoolBacklog may be nil (no access to the writer's spool), in
 // which case the spool worker check is skipped.
 type Deps struct {
 	LastEventAt  func(ctx context.Context) (time.Time, error)
 	QueueDepth   func(ctx context.Context) (int64, error)
+	QueueHead    func(ctx context.Context) (QueueHead, error)
 	SpoolBacklog func(ctx context.Context) (SpoolBacklog, error)
 	DBPath       string
 }
@@ -63,9 +65,12 @@ type Monitor struct {
 	// spoolClearAt is the last sample that found the spool empty, or the
 	// first sample; only the sample loop touches it.
 	spoolClearAt time.Time
-	// lastEventFails and queueFails count consecutive failed reads; only the
-	// sample loop touches them.
-	lastEventFails, queueFails int
+	// lastHeadID is the oldest queue entry at the previous sample, empty when
+	// the queue was empty or unread; only the sample loop touches it.
+	lastHeadID string
+	// lastEventFails, queueFails and headFails count consecutive failed reads;
+	// only the sample loop touches them.
+	lastEventFails, queueFails, headFails int
 
 	notifiers []Notifier
 
@@ -184,6 +189,7 @@ func (m *Monitor) sample(ctx context.Context) {
 		}
 	}
 
+	m.sampleQueueHead(ctx, &snap, now)
 	m.sampleSpool(ctx, &snap, now)
 
 	if m.deps.DBPath != "" {
@@ -211,16 +217,19 @@ func (m *Monitor) sample(ctx context.Context) {
 // the two non-prod boxes) while every one had queue_depth 0 and an empty WAL.
 //
 // So a stale last-event is only a stall when the write queue corroborates it
-// (depth > 0: events are queued but not being persisted), or when the queue
-// depth is unknown — a monolith with no queue to consult, where staleness is
-// the only signal available and the original silent-outage protection must be
-// preserved. A known-empty queue behind a stale last-event is idle, not stalled.
+// (it holds entries and is not draining, see queueNotDraining), or when the
+// queue depth is unknown — a monolith with no queue to consult, where staleness
+// is the only signal available and the original silent-outage protection must be
+// preserved. A known-empty queue behind a stale last-event is idle, and so is a
+// queue that held a different log or metrics batch at each sample.
 func (m *Monitor) evaluate(snap *Snapshot, now time.Time) {
 	if m.cfg.StaleAfter > 0 && snap.HasEvents {
 		if age := now.Sub(snap.LastEventAt); age > m.cfg.StaleAfter {
 			switch {
 			case snap.QueueDepthKnown && snap.QueueDepth == 0:
 				// Idle: nothing is waiting to be persisted. Not a stall.
+			case snap.QueueDepthKnown && !m.queueNotDraining(*snap):
+				// The consumer is taking entries; no error event is among them.
 			case snap.QueueDepthKnown:
 				snap.Healthy = false
 				snap.Reasons = append(snap.Reasons, fmt.Sprintf(
@@ -274,9 +283,8 @@ func (m *Monitor) confirm(snap *Snapshot) {
 		"unhealthy_samples", m.streak,
 		"confirm_samples", m.cfg.ConfirmSamples,
 		"last_event_age_seconds", snap.LastEventAgeSeconds,
-		"queue_depth", snap.QueueDepth,
-		"queue_depth_known", snap.QueueDepthKnown,
 	}
+	attrs = append(attrs, queueLogAttrs(*snap)...)
 	m.logger.Warn("ingest-health: unhealthy sample, waiting for confirmation",
 		append(attrs, spoolLogAttrs(*snap)...)...)
 	snap.Healthy = true
@@ -311,10 +319,9 @@ func (m *Monitor) maybeAlert(ctx context.Context, snap Snapshot) {
 		"unhealthy_samples", snap.UnhealthySamples,
 		"last_event_at", snap.LastEventAt,
 		"last_event_age_seconds", snap.LastEventAgeSeconds,
-		"queue_depth", snap.QueueDepth,
-		"queue_depth_known", snap.QueueDepthKnown,
 		"wal_bytes", snap.WALSizeBytes,
 	}
+	attrs = append(attrs, queueLogAttrs(snap)...)
 	m.logger.Error("ingest pipeline unhealthy", append(attrs, spoolLogAttrs(snap)...)...)
 	m.notify(ctx, snap)
 }
