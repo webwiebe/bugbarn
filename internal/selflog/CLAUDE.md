@@ -31,6 +31,10 @@ Records below ERROR do not pass through `Handler`. `LogShipper` (`logship.go`) s
 issue. Use it only for lines worth keeping across rollouts; today that is the foreign project header
 reading (#248).
 
+Records below ERROR do not pass through here. In production the layer7 Vector agent ships
+every line the writer and readers print, at any level, to the log store
+(`bb logs --project bugbarn`); see `deploy/vector/README.md`.
+
 ## Rules
 
 - An error path that does not go through `slog` at ERROR is invisible. `log.Printf`,
