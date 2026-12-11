@@ -45,6 +45,21 @@ func TestDeniedKeyLogsCallerWithoutTheKey(t *testing.T) {
 	}
 }
 
+func TestDeniedProbeKeyIsRefusedWithoutAWarning(t *testing.T) {
+	var buf bytes.Buffer
+	h := NewHandler(auth.New("secret"), mustSpool(t), 1024)
+	h.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+	if _, _, ok := h.APIKeyProjectScope(deniedRequest("key-probe-invalid")); ok {
+		t.Fatal("the probe key was accepted")
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "level=INFO") || strings.Contains(out, "level=WARN") {
+		t.Fatalf("log %q, want one INFO line and no warning", out)
+	}
+}
+
 func TestDeniedMissingKeyIsNamedMissing(t *testing.T) {
 	var buf bytes.Buffer
 	h := NewHandler(auth.New("secret"), mustSpool(t), 1024)
