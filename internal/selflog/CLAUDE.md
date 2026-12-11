@@ -33,7 +33,7 @@ reading (#248).
 
 Records below ERROR do not pass through here. In production the layer7 Vector agent ships
 every line the writer and readers print, at any level, to the log store
-(`bb logs --project bugbarn-service`); see `deploy/vector/README.md`.
+(`bb logs --project bugbarn`); see `deploy/vector/README.md`.
 
 ## Rules
 

@@ -1,6 +1,6 @@
 # BugBarn's own structured logs (writer and readers) to its log store, project
-# bugbarn-service, so they show in `bb logs --project bugbarn-service` and
-# outlive the pod. kubectl logs loses them when a deploy replaces the pod.
+# bugbarn, so they show in `bb logs --project bugbarn` and outlive the pod.
+# kubectl logs loses them when a deploy replaces the pod.
 #
 # Vector tails the node's container log files and keeps a disk buffer, so lines
 # written just before a pod stops still ship. The service logs nothing per log
@@ -50,7 +50,7 @@ sinks:
     request:
       headers:
         x-bugbarn-api-key: "SECRET[bugbarn.logs_api_key]"
-        x-bugbarn-project: bugbarn-service
+        x-bugbarn-project: bugbarn
         content-type: application/x-ndjson
       timeout_secs: 30
     # Below BugBarn's 1MiB ingest body limit.

@@ -34,20 +34,20 @@ them up once they exist. The agents drop Traefik lines for their own
 ## BugBarn's own logs
 
 `k8s/layer7/bugbarn-logs.yaml` ships the production writer's and readers' log
-lines to `POST /api/v1/logs` under project `bugbarn-service`, so
-`bb logs --project bugbarn-service` shows them after a deploy has replaced the
-pod. slog's JSON lines keep every field; `time` becomes epoch milliseconds,
-which is the only form the log endpoint reads, and `pod` and `component`
-(writer or reader) are added. A line that is no JSON, such as a panic trace,
-ships as its text at `warn` from stderr and `info` from stdout. ERROR records
-also still become issues through selflog. Testing and staging run no selflog
-and ship nothing here.
+lines to `POST /api/v1/logs` under project `bugbarn`, so
+`bb logs --project bugbarn` shows them after a deploy has replaced the pod.
+slog's JSON lines keep every field; `time` becomes epoch milliseconds, which is
+the only form the log endpoint reads, and `pod` and `component` (writer or
+reader) are added. A line that is no JSON, such as a panic trace, ships as its
+text at `warn` from stderr and `info` from stdout. ERROR records also still
+become issues through selflog. Testing and staging ship nothing here.
 
 The service writes no log line per log ingest request, so shipping does not
-feed itself. The sink uses its own ingest key bound to `bugbarn-service`,
-`logs_api_key` in the layer7 `secret.yaml`, which came through
-`bb key-request bugbarn-service`. The `api_key` there is bound to `infra`
-and would get 403 for the `bugbarn-service` project.
+feed itself. `logs_api_key` in the layer7 `secret.yaml` holds the same
+ingest-only key as `BUGBARN_SELF_API_KEY` in
+`deploy/k8s/production/secret.yaml`, which is bound to `bugbarn`. Rotating that
+key means writing both files. The `api_key` there is bound to `infra` and would
+get 403 for the `bugbarn` project.
 
 ## Overlays and keys
 
