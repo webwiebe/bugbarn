@@ -18,7 +18,7 @@ A full BugBarn deployment consists of the following Kubernetes resources:
 | CronJob | `bugbarn-settings-snapshot` | Hourly settings-only DR snapshot to R2 (production only) |
 | Secret | `smtp-secret` | SMTP credentials and digest configuration |
 
-**Placement (production).** The writer, the readers and the web pod run on ssd2: they select nodes with `topology.wiebe.xyz/link: wan` and tolerate `node-role.wiebe.xyz/remote`. The redis queue stays on layer7-prod. Testing runs the single-process monolith instead; see `deploy/CLAUDE.md` for the full chain.
+**Placement (production).** The writer, the readers, the web pod and the redis queue run on ssd2: they select nodes with `topology.wiebe.xyz/link: wan` and tolerate `node-role.wiebe.xyz/remote`. The redis queue has no volume, so replacing its pod loses whatever is still queued. Testing runs the single-process monolith instead; see `deploy/CLAUDE.md` for the full chain.
 
 All resources live in a dedicated namespace (e.g., `bugbarn-production`).
 
