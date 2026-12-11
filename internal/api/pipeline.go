@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
@@ -93,6 +94,11 @@ func (s *Server) authenticateAPIKey(
 	w http.ResponseWriter, r *http.Request, usingSession bool,
 ) (projectID int64, scope string, usingKey, proceed bool) {
 	if s.ingestHandler == nil {
+		return 0, "", false, true
+	}
+	// A signed-in request without a key has no key to check, and checking
+	// anyway logs it as a denied key.
+	if usingSession && r.Header.Get(auth.HeaderAPIKey) == "" {
 		return 0, "", false, true
 	}
 	pid, scope, ok, keyErr := s.ingestHandler.CheckAPIKey(r)
