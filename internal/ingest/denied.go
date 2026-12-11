@@ -3,6 +3,7 @@ package ingest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -14,6 +15,9 @@ const (
 	deniedLogEvery = time.Minute
 	// deniedLogMaxCallers bounds the throttle table; it resets when full.
 	deniedLogMaxCallers = 1000
+	// probeKey is the key a deploy check sends to prove that a bad key is
+	// still refused. Its refusal is expected, so it is logged at INFO.
+	probeKey = "key-probe-invalid"
 )
 
 // keyFingerprint names a presented API key without exposing it: the first six
@@ -26,22 +30,28 @@ func keyFingerprint(key string) string {
 	return hex.EncodeToString(sum[:])[:6]
 }
 
-// logDenied records a rejected API key at WARN so a burst of 401s can be traced
-// to its sender: key fingerprint, user agent, project header and path. The key
-// itself never reaches the log. Each caller is logged at most once per
+// logDenied records a rejected API key at WARN (INFO for probeKey) so a burst of
+// 401s can be traced to its sender: key fingerprint, user agent, Origin, project
+// header and path.
+// The key itself never reaches the log. Each caller is logged at most once per
 // deniedLogEvery, so a flood of denials stays one line per minute per sender.
 func (h *Handler) logDenied(r *http.Request) {
 	key := keyFingerprint(r.Header.Get(auth.HeaderAPIKey))
 	ua := r.Header.Get("User-Agent")
+	// A browser sends the page it runs on as Origin; a server sends none.
+	origin := r.Header.Get("Origin")
 	project := r.Header.Get("x-bugbarn-project")
 	if len(ua) > 120 {
 		ua = ua[:120]
+	}
+	if len(origin) > 120 {
+		origin = origin[:120]
 	}
 	if len(project) > 64 {
 		project = project[:64]
 	}
 
-	caller := key + "|" + ua + "|" + project
+	caller := key + "|" + ua + "|" + origin + "|" + project
 	now := h.now()
 	h.deniedMu.Lock()
 	if len(h.deniedAt) >= deniedLogMaxCallers {
@@ -57,5 +67,10 @@ func (h *Handler) logDenied(r *http.Request) {
 		return
 	}
 
-	h.logger.Warn("ingest api key denied", "key", key, "ua", ua, "project", project, "path", r.URL.Path)
+	level := slog.LevelWarn
+	if r.Header.Get(auth.HeaderAPIKey) == probeKey {
+		level = slog.LevelInfo
+	}
+	h.logger.Log(r.Context(), level, "ingest api key denied",
+		"key", key, "ua", ua, "origin", origin, "project", project, "path", r.URL.Path)
 }
