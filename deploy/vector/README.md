@@ -37,8 +37,8 @@ them up once they exist. The agents drop Traefik lines for their own
 lines to `POST /api/v1/logs` under project `bugbarn`, so
 `bb logs --project bugbarn` shows them after a deploy has replaced the pod.
 slog's JSON lines keep every field; `time` becomes epoch milliseconds, which is
-the only form the log endpoint reads, and `pod` and `component` (writer or
-reader) are added. A line that is no JSON, such as a panic trace, ships as its
+the only form the log endpoint reads, and `pod` and `role` (writer or reader)
+are added. A line that is no JSON, such as a panic trace, ships as its
 text at `warn` from stderr and `info` from stdout. ERROR records also still
 become issues through selflog. Testing and staging ship nothing here.
 
