@@ -136,8 +136,8 @@ Open your BugBarn dashboard. You should see a new issue appear within a few seco
 
 ## Next steps
 
-- **[Go SDK](/bugbarn/docs/sdks/go)** -- middleware, user context, release tagging
-- **[TypeScript SDK](/bugbarn/docs/sdks/typescript)** -- uncaught exception handling, source maps, breadcrumbs
-- **[Python SDK](/bugbarn/docs/sdks/python)** -- excepthook integration, breadcrumbs, user context
-- **[PHP SDK](/bugbarn/docs/sdks/php)** -- error handlers, breadcrumbs, user context
-- **[HTTP API](/bugbarn/docs/sdks/http)** -- send events from any language using plain HTTP
+- **[Go SDK](/docs/sdks/go)** -- middleware, user context, release tagging
+- **[TypeScript SDK](/docs/sdks/typescript)** -- uncaught exception handling, source maps, breadcrumbs
+- **[Python SDK](/docs/sdks/python)** -- excepthook integration, breadcrumbs, user context
+- **[PHP SDK](/docs/sdks/php)** -- error handlers, breadcrumbs, user context
+- **[HTTP API](/docs/sdks/http)** -- send events from any language using plain HTTP

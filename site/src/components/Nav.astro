@@ -1,5 +1,7 @@
 ---
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// The dashboard lives on bugbarn.wiebe.xyz only; a build under a base path is elsewhere.
+const dashboard = base ? 'https://bugbarn.wiebe.xyz/app/' : '/app/';
 ---
 <nav style="border-bottom: 1px solid #21262d; background-color: #0f1117;">
   <div class="max-w-5xl mx-auto px-4 sm:px-6 sm:h-14 flex flex-wrap sm:flex-nowrap items-center justify-between">
@@ -8,7 +10,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       <a href="#features" class="inline-flex items-center min-h-[44px] px-2 sm:px-0 hover:text-white transition-colors">Features</a>
       <a href="#install" class="inline-flex items-center min-h-[44px] px-2 sm:px-0 hover:text-white transition-colors">Install</a>
       <a href={`${base}/docs/`} class="inline-flex items-center min-h-[44px] px-2 sm:px-0 hover:text-white transition-colors">Docs</a>
-      <a href="/app/" class="inline-flex items-center min-h-[44px] px-2 sm:px-0 hover:text-white transition-colors" style="color: #d4a054;">Open dashboard →</a>
+      <a href={dashboard} class="inline-flex items-center min-h-[44px] px-2 sm:px-0 hover:text-white transition-colors" style="color: #d4a054;">Open dashboard →</a>
     </div>
     <a href="https://github.com/webwiebe/bugbarn" class="order-2 sm:order-3 sm:ml-6 hover:text-white transition-colors inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px]" style="color: #8b949e;" target="_blank" rel="noopener" aria-label="GitHub">
       <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

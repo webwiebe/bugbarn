@@ -3,6 +3,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
 const llmContext = `# BugBarn — LLM Integration Context
 
 ## What is BugBarn?
@@ -321,7 +323,7 @@ Multi-project support:
 
     <p class="mt-6 text-sm" style="color: #484f58;">
       This page is also available at
-      <a href="/llm" class="hover:text-white transition-colors" style="color: #8b949e;">bugbarn.webwiebe.nl/llm</a>
+      <a href={`${base}/llm`} class="hover:text-white transition-colors" style="color: #8b949e;">bugbarn.webwiebe.nl/llm</a>
       — you can share the URL directly with an AI assistant that supports web browsing.
     </p>
   </main>

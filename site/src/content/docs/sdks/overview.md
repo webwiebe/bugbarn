@@ -11,12 +11,12 @@ BugBarn provides official SDKs for four languages. Each SDK captures errors with
 
 | SDK | Package | Language | Min version |
 |---|---|---|---|
-| **[Go](/bugbarn/docs/sdks/go)** | `github.com/wiebe-xyz/bugbarn-go` | Go | 1.22+ |
-| **[TypeScript](/bugbarn/docs/sdks/typescript)** | `@bugbarn/typescript` | TypeScript / JavaScript | Node 22+ / any modern browser |
-| **[Python](/bugbarn/docs/sdks/python)** | source install (not on PyPI) | Python | 3.9+ |
-| **[PHP](/bugbarn/docs/sdks/php)** | `bugbarn/bugbarn-php` | PHP | 8.1+ |
+| **[Go](/docs/sdks/go)** | `github.com/wiebe-xyz/bugbarn-go` | Go | 1.22+ |
+| **[TypeScript](/docs/sdks/typescript)** | `@bugbarn/typescript` | TypeScript / JavaScript | Node 22+ / any modern browser |
+| **[Python](/docs/sdks/python)** | source install (not on PyPI) | Python | 3.9+ |
+| **[PHP](/docs/sdks/php)** | `bugbarn/bugbarn-php` | PHP | 8.1+ |
 
-All SDKs share the same ingest protocol. You can also send events using plain [HTTP requests](/bugbarn/docs/sdks/http) from any language.
+All SDKs share the same ingest protocol. You can also send events using plain [HTTP requests](/docs/sdks/http) from any language.
 
 ## Common features
 
