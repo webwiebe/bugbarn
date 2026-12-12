@@ -15,6 +15,15 @@ spec:
         app.kubernetes.io/name: bugbarn-redis-queue
         app.kubernetes.io/environment: production
     spec:
+      # ssd2, next to the writer and readers that use the queue (k3s-infra#213).
+      # Redis has no volume, so moving the pod loses whatever is still queued.
+      nodeSelector:
+        topology.wiebe.xyz/link: wan
+      tolerations:
+        - key: node-role.wiebe.xyz/remote
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
       containers:
         - name: redis
           image: redis:7-alpine

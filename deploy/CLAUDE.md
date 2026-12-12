@@ -13,7 +13,7 @@ manifests and this file.
 
 | | testing | staging | production |
 |---|---|---|---|
-| Host | k3s1 | k3s1 | ssd2 for the data pods, layer7 (`layer7-prod`) for Redis and ingress |
+| Host | k3s1 | k3s1 | ssd2 for all pods, layer7 (`layer7-prod`) for ingress |
 | Shape | monolith `deployment/bugbarn` | writer + readers + Redis | writer + readers + Redis |
 | Readers | none | 2, HPA to 5 | 2, HPA to 6 |
 | Reader spool | none | none (synchronous proxy) | `emptyDir` 512Mi at `BUGBARN_SPOOL_DIR` |
@@ -33,7 +33,8 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
   mounts them carries the toleration `node-role.wiebe.xyz/remote=true:NoSchedule` and the
   selector `topology.wiebe.xyz/link: wan`; a pod without both stays Pending. The old
   `bugbarn-data` and `bugbarn-packages` claims on layer7 stay untouched until the owner
-  deletes them. Redis keeps no volume and stays on layer7.
+  deletes them. Redis carries the same toleration and selector, so the queue sits next to its
+  writer and readers. It keeps no volume: replacing the pod loses whatever is still queued.
 - **Reader** (`reader-deployment.yaml`): RollingUpdate with `maxUnavailable: 0`, mounts
   the same PVC `readOnly`, forwards writes to `http://bugbarn-writer:8080`. The HPA
   scales on 60m average CPU per pod, an absolute value, because the cluster rewrites CPU
