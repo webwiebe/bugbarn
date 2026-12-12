@@ -19,6 +19,10 @@ spec:
         app.kubernetes.io/name: bugbarn-redis-queue
         app.kubernetes.io/environment: production
     spec:
+      # The volume directory is root:root 0755. fsGroup 1000 (the redis group in
+      # the image) makes it group-writable so Redis can write its AOF.
+      securityContext:
+        fsGroup: 1000
       # ssd2, next to the writer and readers that use the queue (k3s-infra#213).
       # The AOF lives on the ssd2-local volume, so a pod restart keeps whatever
       # is still queued (spec 007 FR-722).

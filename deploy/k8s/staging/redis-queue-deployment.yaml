@@ -19,6 +19,10 @@ spec:
         app.kubernetes.io/name: bugbarn-redis-queue
         app.kubernetes.io/environment: staging
     spec:
+      # The volume directory is root:root 0755. fsGroup 1000 (the redis group in
+      # the image) makes it group-writable so Redis can write its AOF.
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: redis
           image: redis:7-alpine
