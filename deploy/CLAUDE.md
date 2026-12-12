@@ -34,7 +34,7 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
   selector `topology.wiebe.xyz/link: wan`; a pod without both stays Pending. The old
   `bugbarn-data` and `bugbarn-packages` claims on layer7 stay untouched until the owner
   deletes them. Redis carries the same toleration and selector, so the queue sits next to its
-  writer and readers. It keeps no volume: replacing the pod loses whatever is still queued.
+  writer and readers.
 - **Reader** (`reader-deployment.yaml`): RollingUpdate with `maxUnavailable: 0`, mounts
   the same PVC `readOnly`, forwards writes to `http://bugbarn-writer:8080`. The HPA
   scales on 60m average CPU per pod, an absolute value, because the cluster rewrites CPU
@@ -45,7 +45,14 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
   scheduler sees the rewritten 10m request, so a higher limit reserves nothing.
 - **Redis** (`redis-queue-deployment.yaml`): the write queue between readers and the
   writer. `noeviction` on purpose: a full Redis rejects publishes and the reader spools
-  keep the events.
+  keep the events. It runs with `appendonly yes` (`everysec`) on a volume: claim
+  `bugbarn-redis-ssd2` in production (k3s-infra owns it, PV `ssd2-bugbarn-redis`), `bugbarn-redis`
+  in staging (`staging/pvc.yaml`). The strategy is `Recreate`, so a rollout that replaces the pod
+  keeps the queue, and the pod stays Pending until the claim exists. The queue's first rollout onto
+  the volume starts with an empty AOF; merge it with a queue depth of 0.
+- **Probes** tolerate a 5 s stall of the node's disk (the ssd2 node is cheap, spec 007 FR-720):
+  every probe has `timeoutSeconds: 5` and `failureThreshold` 3 or more (Redis liveness 6). Keep
+  both when you add or change a probe; `scripts/infracheck` does not check them.
 - **Services**: `bugbarn` selects reader pods only, `bugbarn-writer` the writer. Ingress
   sends `/api` to `bugbarn` and `/` to `bugbarn-web`.
 

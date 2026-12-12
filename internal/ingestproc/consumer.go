@@ -33,10 +33,13 @@ const (
 	// failure that reaches this count logs at ERROR, once per outage: Redis has
 	// stayed unreachable and ingest is stalled.
 	consumerErrorAfter = 3
-	// requeueTimeout bounds the shutdown requeue LPUSH and the ack LREM. Short:
-	// the process is already stopping, and an entry that misses it is replayed
-	// on the next start.
+	// requeueTimeout bounds the shutdown requeue LPUSH. Short: the process is
+	// already stopping, and an entry that misses it is replayed on the next start.
 	requeueTimeout = 5 * time.Second
+	// ackTimeout bounds the ack LREM, retries included. It outlasts a 5 s disk
+	// stall on the Redis node, so a stall does not turn into a replayed entry
+	// (stored twice, bugbarn#257). Requeue plus ack stay under the 30 s grace.
+	ackTimeout = 15 * time.Second
 )
 
 // Consumer drains the Redis write queue and persists each item through the
@@ -169,7 +172,7 @@ func (c *Consumer) consumeFailed(ctx context.Context, err error) {
 // nothing: the entry replays on the next start and its items are stored a
 // second time, the over-count bugbarn#257 accepts.
 func (c *Consumer) ack(ctx context.Context, d *queue.Delivery) {
-	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requeueTimeout)
+	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackTimeout)
 	defer cancel()
 	if err := c.queue.Ack(ackCtx, d); err != nil {
 		c.logger.Warn("ack write-queue entry failed; it replays on the next start",

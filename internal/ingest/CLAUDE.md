@@ -175,6 +175,17 @@ stalled. Notifier failures log at WARN for the same reason.
 One recent event hides a large backlog from the staleness check. Judge a backlog by
 queue depth.
 
+## Queue stalls (spec 007 FR-720 to FR-723)
+
+The Redis node's disk stalls now and then, up to 5 s. `internal/queue` retries every
+non-blocking command 4 times (2 s, 4 s, 8 s apart) on a transient error, with a 6 s client
+timeout. `Reserve` and `Consume` are not retried there: the consumer replays its processing
+list before it reserves again, and a retry would skip that. Each attempt feeds
+`bugbarn.queue.op.duration`, `.timeouts`, `.stalls` and `.retries` (`stall.go`); a process logs
+one ERROR an hour (`write queue stalls are out of hand`) when an attempt takes over 5 s or
+more than 10 time out within an hour.
+`queue.SetRetry(1)` turns the retry off for tests that count failures.
+
 ## One receive path
 
 `ServeHTTP` and `ServeAlertmanagerHTTP` share `readAuthorizedBody` (wired handler, POST,

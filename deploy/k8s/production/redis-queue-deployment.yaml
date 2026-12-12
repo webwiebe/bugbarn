@@ -5,6 +5,10 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  # The data volume is ReadWriteOnce and Redis holds an exclusive AOF: the old
+  # pod has to be gone before the new one starts.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: bugbarn-redis-queue
@@ -16,7 +20,8 @@ spec:
         app.kubernetes.io/environment: production
     spec:
       # ssd2, next to the writer and readers that use the queue (k3s-infra#213).
-      # Redis has no volume, so moving the pod loses whatever is still queued.
+      # The AOF lives on the ssd2-local volume, so a pod restart keeps whatever
+      # is still queued (spec 007 FR-722).
       nodeSelector:
         topology.wiebe.xyz/link: wan
       tolerations:
@@ -30,7 +35,23 @@ spec:
           # noeviction: never silently drop queued events/logs under memory
           # pressure. LPUSH fails when full, so the reader's on-disk spool
           # absorbs the overflow instead (spec 007 durability anchor).
-          args: ["--maxmemory", "768mb", "--maxmemory-policy", "noeviction"]
+          #
+          # appendonly: the queue survives a pod restart. everysec bounds the loss
+          # on a node crash to one second, and no-appendfsync-on-rewrite keeps a
+          # slow disk from blocking writes while the AOF is rewritten.
+          args:
+            - "--maxmemory"
+            - "768mb"
+            - "--maxmemory-policy"
+            - "noeviction"
+            - "--appendonly"
+            - "yes"
+            - "--appendfsync"
+            - "everysec"
+            - "--no-appendfsync-on-rewrite"
+            - "yes"
+            - "--dir"
+            - "/data"
           ports:
             - containerPort: 6379
               name: redis
@@ -40,9 +61,33 @@ spec:
               memory: 64Mi
             limits:
               cpu: 100m
-              memory: 900Mi
+              memory: 1Gi
+          # The disk of the node stalls now and then (up to 5 s). A probe must
+          # not flip the pod unready or restart it for one stall (FR-720).
+          # startupProbe covers the AOF load after a restart; liveness waits
+          # 60 s of failed pings.
+          startupProbe:
+            tcpSocket:
+              port: 6379
+            periodSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             exec:
               command: ["redis-cli", "ping"]
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: bugbarn-redis-ssd2
