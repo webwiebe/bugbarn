@@ -284,8 +284,7 @@ func (s *core) PersistProcessedEvent(
 
 	issue, issueID, regressed, err := s.upsertIssueTraced(ctx, projectID, processed)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return domain.Issue{}, domain.Event{}, false, false, wrapErr(err, "PersistProcessedEvent")
+		return persistFailed(span, err)
 	}
 
 	// The upsert works entirely from the numeric project id, so the returned
@@ -309,33 +308,42 @@ func (s *core) PersistProcessedEvent(
 	// issue also keeps representative_event_json, so there is always a full
 	// example payload to look at.
 	keep, weight := sampleFor(int64(issue.EventCount), s.sampleAfterFor(ctx, projectID))
-	if !keep {
-		span.SetAttributes(attribute.Bool("sampled_out", true))
-		if err := s.persistFacetsFor(ctx, projectID, issueID, processed.Event); err != nil {
-			span.SetStatus(codes.Error, err.Error())
-			return domain.Issue{}, domain.Event{}, false, false, wrapErr(err, "PersistProcessedEvent")
+	var eventRow domain.Event
+	if keep {
+		if eventRow, err = s.insertEventTraced(ctx, projectID, issueID, issue.ID, regressed, weight, processed); err != nil {
+			return persistFailed(span, err)
 		}
-		span.SetAttributes(attribute.Bool("is_new", isNew), attribute.Bool("regressed", regressed))
-		return issue, domain.Event{}, isNew, regressed, nil
+	} else {
+		span.SetAttributes(attribute.Bool("sampled_out", true))
 	}
-
-	_, insertSpan := tracing.Tracer().Start(ctx, "storage.InsertEvent")
-	eventRow, err := s.insertEvent(ctx, projectID, issueID, issue.ID, regressed, weight, processed)
-	if err != nil {
-		insertSpan.SetStatus(codes.Error, err.Error())
-		insertSpan.End()
-		span.SetStatus(codes.Error, err.Error())
-		return domain.Issue{}, domain.Event{}, false, false, wrapErr(err, "PersistProcessedEvent")
-	}
-	insertSpan.End()
 
 	if err := s.persistFacetsFor(ctx, projectID, issueID, processed.Event); err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return domain.Issue{}, domain.Event{}, false, false, wrapErr(err, "PersistProcessedEvent")
+		return persistFailed(span, err)
 	}
 
 	span.SetAttributes(attribute.Bool("is_new", isNew), attribute.Bool("regressed", regressed))
 	return issue, eventRow, isNew, regressed, nil
+}
+
+// persistFailed marks the span failed and returns PersistProcessedEvent's
+// error result: no issue, no event, and the error wrapped for the caller.
+func persistFailed(span trace.Span, err error) (domain.Issue, domain.Event, bool, bool, error) {
+	span.SetStatus(codes.Error, err.Error())
+	return domain.Issue{}, domain.Event{}, false, false, wrapErr(err, "PersistProcessedEvent")
+}
+
+// insertEventTraced runs insertEvent under its own span.
+func (s *core) insertEventTraced(
+	ctx context.Context, projectID, issueRowID int64, issueID string, regressed bool, weight int64,
+	processed event.ProcessedEvent,
+) (domain.Event, error) {
+	_, span := tracing.Tracer().Start(ctx, "storage.InsertEvent")
+	defer span.End()
+	row, err := s.insertEvent(ctx, projectID, issueRowID, issueID, regressed, weight, processed)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	return row, err
 }
 
 // upsertIssueTraced runs upsertIssue under its own span.

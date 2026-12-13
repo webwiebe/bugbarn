@@ -103,6 +103,15 @@ ORDER BY e.id DESC LIMIT ?`, append(args, fetch)...)
 const eventSelect = `
 SELECT ` + issueEventCols + issueEventJoin
 
+// eventsWhere builds the WHERE clause for an event query: the project clause
+// when the caller is scoped to a project, then cond with its args.
+func eventsWhere(projectID int64, cond string, args ...any) (string, []any) {
+	if projectID == 0 {
+		return "\nWHERE " + cond, args
+	}
+	return "\nWHERE e.project_id = ? AND " + cond, append([]any{projectID}, args...)
+}
+
 func (s *EventStore) GetEvent(ctx context.Context, eventID string) (domain.Event, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.GetEvent")
 	defer span.End()
@@ -117,16 +126,8 @@ func (s *EventStore) GetEvent(ctx context.Context, eventID string) (domain.Event
 		projectID = s.defaultProjectID
 	}
 
-	var row *sql.Row
-	if projectID != 0 {
-		row = s.readDB().QueryRowContext(ctx, eventSelect+`
-WHERE e.project_id = ? AND e.id = ?`, projectID, rowID)
-	} else {
-		row = s.readDB().QueryRowContext(ctx, eventSelect+`
-WHERE e.id = ?`, rowID)
-	}
-
-	evt, err := scanEvent(row)
+	where, args := eventsWhere(projectID, "e.id = ?", rowID)
+	evt, err := scanEvent(s.readDB().QueryRowContext(ctx, eventSelect+where, args...))
 	if err != nil {
 		return domain.Event{}, wrapNotFound(err, "event not found")
 	}
@@ -167,22 +168,10 @@ func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time
 		projectID = s.defaultProjectID
 	}
 
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	sinceStr := formatTime(since.UTC())
-	if projectID != 0 {
-		rows, err = s.readDB().QueryContext(ctx, eventSelect+`
-WHERE e.project_id = ? AND e.received_at >= ?
+	where, args := eventsWhere(projectID, "e.received_at >= ?", formatTime(since.UTC()))
+	rows, err := s.readDB().QueryContext(ctx, eventSelect+where+`
 ORDER BY e.received_at DESC, e.id DESC
-LIMIT ?`, projectID, sinceStr, limit)
-	} else {
-		rows, err = s.readDB().QueryContext(ctx, eventSelect+`
-WHERE e.received_at >= ?
-ORDER BY e.received_at DESC, e.id DESC
-LIMIT ?`, sinceStr, limit)
-	}
+LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, wrapErr(err, "ListRecentEvents")
 	}
