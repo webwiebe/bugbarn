@@ -41,7 +41,7 @@ run_full() {
 	set +e
 	(
 		cd "$_dir" &&
-			"$GCL" run --allow-parallel-runners --timeout=10m \
+			"$GCL" run --concurrency=2 --allow-parallel-runners --timeout=10m \
 				--max-issues-per-linter=0 --max-same-issues=0 \
 				--output.json.path="$_report" ./...
 	)
@@ -105,8 +105,8 @@ pull_request | pull_request_closed)
 		echo "FAIL: the merge base with origin/$base is HEAD itself, so a diff-scoped run would examine nothing"
 		exit 1
 	fi
-	"$GCL" run --allow-parallel-runners --timeout=10m --new-from-merge-base="origin/$base" ./...
-	(cd sdks/go && "$GCL" run --allow-parallel-runners --timeout=10m --new-from-merge-base="origin/$base" ./...)
+	"$GCL" run --concurrency=2 --allow-parallel-runners --timeout=10m --new-from-merge-base="origin/$base" ./...
+	(cd sdks/go && "$GCL" run --concurrency=2 --allow-parallel-runners --timeout=10m --new-from-merge-base="origin/$base" ./...)
 	echo "diff-scoped lint: OK (against origin/$base)"
 	;;
 *)

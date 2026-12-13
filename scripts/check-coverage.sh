@@ -52,7 +52,7 @@ test -n "$pkgs" || {
 	exit 1
 }
 # shellcheck disable=SC2086
-go test -covermode=atomic -coverprofile="$PROFILE" $pkgs
+go test -p 2 -covermode=atomic -coverprofile="$PROFILE" $pkgs
 
 total=$(go tool cover -func="$PROFILE" | awk '/^total:/ { gsub(/%/, "", $3); print $3 }')
 case "$total" in
@@ -99,7 +99,7 @@ for gomod in $(find . -name go.mod -not -path './go.mod' -not -path '*/node_modu
 	-not -path './.cache/*' -not -path '*/pkg/mod/*'); do
 	n=$((n + 1))
 	out="coverage/module-$n.out"
-	(cd "$(dirname "$gomod")" && go test -covermode=atomic -coverprofile="$ROOT/$out" ./...)
+	(cd "$(dirname "$gomod")" && go test -p 2 -covermode=atomic -coverprofile="$ROOT/$out" ./...)
 	PKG_PROFILES="$PKG_PROFILES $out"
 done
 

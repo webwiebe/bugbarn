@@ -9,6 +9,7 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: "deploy-smoke.spec.ts",
   timeout: 60_000,
+  workers: 2,
   retries: 0,
   reporter: [["list"]],
   use: { baseURL, ...devices["Desktop Chrome"], trace: "off" },
