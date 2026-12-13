@@ -47,28 +47,22 @@ func (s *Server) servePendingProjectCount(w http.ResponseWriter, r *http.Request
 // defaulted from a discarded error, which meant a failed usage query was
 // presented to the UI as "this project has no data".
 type projectWithUsage struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	Slug         string `json:"slug"`
-	Status       string `json:"status"`
-	IssuePrefix  string `json:"issue_prefix"`
-	IssueCounter int    `json:"issue_counter"`
-	GroupID      *int64 `json:"group_id"`
-	CreatedAt    string `json:"created_at"`
-	IssueCount   *int   `json:"issue_count,omitempty"`
-	EventCount   *int   `json:"event_count,omitempty"`
-	LogCount     *int   `json:"log_count,omitempty"`
+	// Project carries every domain field, so a field added to domain.Project
+	// reaches the API without a second edit here.
+	domain.Project
+	// CreatedAt shadows Project.CreatedAt to keep the list's second-resolution format.
+	CreatedAt  string `json:"created_at"`
+	IssueCount *int   `json:"issue_count,omitempty"`
+	EventCount *int   `json:"event_count,omitempty"`
+	LogCount   *int   `json:"log_count,omitempty"`
 
 	// IssueStatus splits IssueCount into open, regressed, resolved and muted.
 	IssueStatus *domain.IssueCounts `json:"issue_status,omitempty"`
+}
 
-	// Volume policy. RetentionDays is null when the project inherits the
-	// deployment window; SamplingMode is "" when it inherits the default.
-	RetentionDays *int   `json:"retention_days"`
-	SamplingMode  string `json:"sampling_mode"`
-
-	// FunnelBarnURL is the link target of the project's By surface rows.
-	FunnelBarnURL string `json:"funnelbarn_url"`
+// newProjectWithUsage is the list row of p, without usage counts.
+func newProjectWithUsage(p domain.Project) projectWithUsage {
+	return projectWithUsage{Project: p, CreatedAt: p.CreatedAt.Format("2006-01-02T15:04:05Z")}
 }
 
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
@@ -350,21 +344,7 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]projectWithUsage, len(projects))
 	for i, p := range projects {
-		out[i] = projectWithUsage{
-			ID:           p.ID,
-			Name:         p.Name,
-			Slug:         p.Slug,
-			Status:       p.Status,
-			IssuePrefix:  p.IssuePrefix,
-			IssueCounter: p.IssueCounter,
-			GroupID:      p.GroupID,
-			CreatedAt:    p.CreatedAt.Format("2006-01-02T15:04:05Z"),
-			// This struct is a whitelist, not a projection of domain.Project: a
-			// field missing here silently never reaches the UI.
-			RetentionDays: p.RetentionDays,
-			SamplingMode:  p.SamplingMode,
-			FunnelBarnURL: p.FunnelBarnURL,
-		}
+		out[i] = newProjectWithUsage(p)
 	}
 
 	// The defaults every project inherits unless it overrides them, so the UI can
