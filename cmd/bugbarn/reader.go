@@ -269,13 +269,10 @@ func newReaderServer(cfg config.Config, p readerParts) (*api.Server, func()) {
 
 	apiServer := api.NewServerWithAuth(handler, p.store, p.logins.users, p.logins.sessions, cfg.AllowedOrigins, p.logger)
 	apiServer.SetLogHub(logstream.NewHub())
-	apiServer.SetBuildInfo(Version, Commit, BuildTime)
+	apiServer.Apply(apiOptions(cfg))
 	// Readers authorize telemetry and forward it; the writer stores it.
 	apiServer.SetTelemetry(nil, cfg.Telemetry.Project)
 	closeViews := wireReaderTelemetryViews(apiServer, cfg.Telemetry)
-	apiServer.SetSetupConfig(cfg.SessionSecret, cfg.PublicURL)
-	apiServer.SetAuthEnvironment(cfg.Environment)
-	apiServer.SetOIDCRefreshGrace(cfg.OIDCRefreshGrace)
 	// Sessions: validate against the local read-only SQLite mount, delegate
 	// create/refresh/delete to the writer (single-writer refresh, no races).
 	apiServer.SetSessionStore(sessionstore.NewRemote(p.store, cfg.WriterURL, cfg.SessionSecret))
@@ -283,21 +280,9 @@ func newReaderServer(cfg config.Config, p readerParts) (*api.Server, func()) {
 	if p.spool != nil {
 		apiServer.SetIngestSpool(p.spool)
 	}
-	if len(cfg.TrustedProxies) > 0 {
-		apiServer.SetTrustedProxies(cfg.TrustedProxies)
-	}
-	apiServer.SetAutoApproveProjects(cfg.AutoApproveProjects)
-	apiServer.SetRetentionDays(cfg.EventRetentionDays)
-	apiServer.SetFunnelBarnConfig(cfg.FunnelBarnEndpoint, cfg.FunnelBarnAPIKey)
-	apiServer.SetBrandTraceSiteKey(cfg.BrandTraceSiteKey)
-	apiServer.SetFrontendTraces(cfg.FrontendTracesURL, cfg.FrontendTracesKey, "bugbarn-web")
-	apiServer.SetSpanBarnUIURL(cfg.SpanBarnUIURL)
 	shareSelfReportKey(context.Background(), apiServer, p.authorizer, cfg, p.logger)
 	if p.logins.oidc != nil {
 		apiServer.SetOIDCClient(p.logins.oidc)
-	}
-	if cfg.MaxSourceMapBytes > 0 {
-		apiServer.SetMaxSourceMapBytes(cfg.MaxSourceMapBytes)
 	}
 	return apiServer, closeViews
 }

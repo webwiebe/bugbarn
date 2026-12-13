@@ -296,14 +296,11 @@ func run() error {
 	logHub := logstream.NewHub()
 	apiServer := api.NewServerWithAuth(handler, store, userAuth, sessionManager, cfg.AllowedOrigins, logger)
 	apiServer.SetLogHub(logHub)
-	apiServer.SetBuildInfo(Version, Commit, BuildTime)
+	apiServer.Apply(apiOptions(cfg))
 	apiServer.SetTelemetry(telemetryIngester, cfg.Telemetry.Project)
 	wireWriterTelemetryViews(apiServer, telemetryIngester)
 	// Rule changes through the API (forwarded here by readers) reload the engine.
 	apiServer.DetectionRules().OnChange(engine.SetRules)
-	apiServer.SetSetupConfig(cfg.SessionSecret, cfg.PublicURL)
-	apiServer.SetAuthEnvironment(cfg.Environment)
-	apiServer.SetOIDCRefreshGrace(cfg.OIDCRefreshGrace)
 	// Writer-internal session endpoints for the CQRS readers. Registering them
 	// in single-process mode too is harmless — they answer only to requests
 	// HMAC-signed with the shared session secret.
@@ -312,25 +309,13 @@ func run() error {
 	sessionstore.StartPruner(ctx, store, logger, &bgWg)
 	apiServer.SetDigest(cfg.Digest, store)
 	apiServer.SetMutQueue(mutQueue)
-	if len(cfg.TrustedProxies) > 0 {
-		apiServer.SetTrustedProxies(cfg.TrustedProxies)
-	}
 	apiServer.SetDBPath(cfg.DBPath)
 	apiServer.SetWorkerStatus(workerStatus)
-	apiServer.SetAutoApproveProjects(cfg.AutoApproveProjects)
-	apiServer.SetRetentionDays(cfg.EventRetentionDays)
 	apiServer.SetHeldReplayer(heldReplayer)
 	apiServer.SetMonitorReporter(monitorReporter)
-	apiServer.SetFunnelBarnConfig(cfg.FunnelBarnEndpoint, cfg.FunnelBarnAPIKey)
-	apiServer.SetBrandTraceSiteKey(cfg.BrandTraceSiteKey)
-	apiServer.SetFrontendTraces(cfg.FrontendTracesURL, cfg.FrontendTracesKey, "bugbarn-web")
-	apiServer.SetSpanBarnUIURL(cfg.SpanBarnUIURL)
 	shareSelfReportKey(context.Background(), apiServer, apiAuthorizer, cfg, logger)
 	if oidcClient := buildOIDCClient(cfg, logger); oidcClient != nil {
 		apiServer.SetOIDCClient(oidcClient)
-	}
-	if cfg.MaxSourceMapBytes > 0 {
-		apiServer.SetMaxSourceMapBytes(cfg.MaxSourceMapBytes)
 	}
 	startIngestHealthMonitor(ctx, cfg, store, apiServer, logger, &bgWg)
 	apiServer.Start(ctx)
