@@ -95,16 +95,17 @@ before the next poll, doubling up to 15 minutes.
 
 1. Push to `main`: `ci` (tests and quality gates). `build-images` waits for `ci`;
    `build-and-test` waits for `ci` and `build-images`; `version-and-tag` waits for `ci`
-   and `build-and-test`; `binary-release` waits for `version-and-tag`. A red `ci` ships
-   nothing.
+   and `build-and-test`. A red `ci` ships nothing.
 2. `build-images` (`type: ssd2`) builds `:$CI_COMMIT_SHA` images; `build-and-test`
    deploys **testing**. ssd2 agents cannot reach k3s1 (k3s-infra#229), so
    deploy-testing stays on `type: build`.
 3. `version-and-tag` (`type: ssd2`) bumps the patch version from `git describe` and
-   pushes a **lightweight** tag to Gitea and GitHub; `binary-release` reads that tag
-   back from Gitea and builds the debs, tarballs and Homebrew formula. An annotated
-   tag makes Woodpecker report the tag-object sha as `CI_COMMIT_SHA` and breaks the
-   retag. Workflows do not share a workspace, so nothing but the tag crosses over.
+   pushes a **lightweight** tag to Gitea and GitHub. An annotated tag makes Woodpecker
+   report the tag-object sha as `CI_COMMIT_SHA` and breaks the retag. Workflows do not
+   share a workspace, so nothing but the tag crosses over. `binary-release` runs in the
+   tag pipeline (it reads `CI_COMMIT_TAG`) and builds the debs, tarballs and Homebrew
+   formula; it used to sit in the push pipeline, where the next merge cancelled it
+   before the Mac agent started it (v0.236.458 to .461 had no binaries).
 4. The tag runs `release`: wait for the `:SHA` images, retag to semver, deploy
    **staging** by digest.
 5. `deploy-production` (`depends_on: release`): preflight checks the semver images in
