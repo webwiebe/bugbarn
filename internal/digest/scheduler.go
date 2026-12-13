@@ -68,29 +68,52 @@ func due(cfg Config, now, lastFired time.Time) bool {
 	return lastFired.IsZero() || now.Sub(lastFired) >= 23*time.Hour
 }
 
+// retryDue reports whether a digest held back by the daily mail budget should
+// be offered again at now: the configured hour on a later day, at least 23
+// hours after the last attempt. The weekly slot itself is due's business.
+func retryDue(cfg Config, now, lastFired time.Time) bool {
+	now = now.UTC()
+	return now.Hour() == cfg.Hour && now.Sub(lastFired) >= 23*time.Hour
+}
+
 // runTicks fires the digest on each tick that is due, until ctx is canceled.
+// A channel the daily mail budget held back is tried again on each following
+// day, at the same hour, until it is delivered or the next weekly digest
+// replaces it.
 func runTicks(ctx context.Context, log *slog.Logger, cfg Config, store Store, notifiers []Notifier, ticks <-chan time.Time) {
 	var lastFired time.Time
+	var held []Notifier
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticks:
 			now = now.UTC()
-			if !due(cfg, now, lastFired) {
+			switch {
+			case due(cfg, now, lastFired):
+				held = fire(ctx, log, cfg, store, notifiers)
+			case len(held) > 0 && retryDue(cfg, now, lastFired):
+				held = fire(ctx, log, cfg, store, held)
+			default:
 				continue
 			}
 			lastFired = now
-			log.InfoContext(ctx, "sending weekly digest")
-			// Send owns its own gather/delivery budgets; ctx here only carries
-			// shutdown cancellation.
-			errs := Send(ctx, log, cfg, store, notifiers)
-			// Send already logged each failure at ERROR; this line only closes the run.
-			if len(errs) == 0 {
-				log.InfoContext(ctx, "digest sent")
-			} else {
-				log.InfoContext(ctx, "digest finished with failures", "failures", len(errs))
-			}
 		}
 	}
+}
+
+// fire sends the digest through notifiers and returns those the daily mail
+// budget held back.
+func fire(ctx context.Context, log *slog.Logger, cfg Config, store Store, notifiers []Notifier) []Notifier {
+	log.InfoContext(ctx, "sending weekly digest")
+	// Send owns its own gather/delivery budgets; ctx here only carries
+	// shutdown cancellation.
+	errs := Send(ctx, log, cfg, store, notifiers)
+	// Send already logged each failure; this line only closes the run.
+	if len(errs) == 0 {
+		log.InfoContext(ctx, "digest sent")
+	} else {
+		log.InfoContext(ctx, "digest finished with failures", "failures", len(errs))
+	}
+	return overBudget(notifiers, errs)
 }
