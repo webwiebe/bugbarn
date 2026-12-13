@@ -1,8 +1,7 @@
 # Pick the release version and push the tag, on an ssd2 agent.
 # Split out of binary-release.yaml (#293): the tag needs only git and tokens, so
-# it no longer queues behind the laptop agent. binary-release depends on this
-# workflow and reads the tag back from Gitea, because the workspace is not
-# shared between workflows and scripts/version-and-tag.sh writes .relver here.
+# it no longer queues behind the laptop agent. binary-release runs in the tag
+# pipeline this workflow's tag push starts, and reads CI_COMMIT_TAG.
 #
 # `depends_on: ci` is load-bearing, not tidiness. The vX.Y.Z tag push is what
 # fires release.yaml (staging) and then deploy-production.yaml, so it must not

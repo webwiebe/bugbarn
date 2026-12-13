@@ -22,7 +22,7 @@ node/python/php and the SSH deploy keys (`root@k3s1`, `deployer@layer7`) from th
 | `ghcr-prune.yaml` | cron `ghcr-prune` (daily) | new: deletes GHCR versions older than 7 days |
 | `e2e-nightly.yaml` | cron `e2e-nightly` (daily 01:00 UTC) | new: runs the `web/e2e` specs against testing |
 | `secret-scan-nightly.yaml` | cron `secret-scan-nightly` (daily) | new: gitleaks over all history; a push to main scans only the commits it added |
-| `binary-release.yaml` | push main, manual | `binary-release.yml` (GitHub Releases + Homebrew tap + rapid-root APT dispatch; waits for `version-and-tag`) |
+| `binary-release.yaml` | tag `v*`, manual | `binary-release.yml` (GitHub Releases + Homebrew tap + rapid-root APT dispatch; runs in the tag pipeline, which a later push to main does not cancel) |
 
 ### Still on GitHub Actions (intentionally)
 

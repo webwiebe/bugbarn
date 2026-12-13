@@ -11,21 +11,25 @@
 # Secrets: github_token (release_tag_pat — GitHub releases/tap/dispatch),
 # gitea_read_token (read the release tag back from Gitea),
 # r2_access_key/r2_secret_key/r2_endpoint/r2_bucket.
-# Release on every push to main that PASSES ci (validated on Woodpecker; the
-# GitHub binary-release workflow is disabled). Also runnable manually.
+# Release for every version tag (the GitHub binary-release workflow is disabled).
+# Also runnable manually.
 #
-# `depends_on: version-and-tag` is load-bearing, not tidiness. The tag is cut by
-# version-and-tag.yaml on an ssd2 agent (#293), which itself waits for ci and
-# build-and-test, so this workflow starts only for a commit that passed ci and
-# has its images and its tag. The first step here reads that tag back from Gitea
-# into .relver, because the workspace is not shared between workflows.
+# This workflow runs in the TAG pipeline. version-and-tag.yaml cuts the tag only
+# for a commit that passed ci and build-and-test, so a tag already means a passed
+# build. It used to run in the push-to-main pipeline behind
+# `depends_on: version-and-tag`. The repo cancels the previous push pipeline when
+# a newer push to main arrives, and the Mac agent queue is slow enough that the
+# next merge landed before this workflow started: v0.236.458 to .461 shipped
+# without CLI binaries, brew formula or deb. Tag pipelines are not cancelled by
+# a push (tag pipelines 1569, 1572 and 1578 finished while their push pipelines
+# were killed), and the tag event carries the version in CI_COMMIT_TAG.
+# There is no depends_on: release.yaml and deploy-production.yaml, the other
+# workflows of the tag pipeline, neither wait for this one nor does it wait for
+# them.
 when:
-  - event: push
-    branch: main
+  - event: tag
+    ref: refs/tags/v*
   - event: manual
-
-depends_on:
-  - version-and-tag
 
 labels:
   type: build
@@ -78,9 +82,9 @@ steps:
         git remote set-url origin "$URL"
         git log --oneline -1
 
-  # version-and-tag.yaml (ssd2, #293) cut the tag. The workspace is not shared
-  # between workflows, so recover .relver from the tag Gitea holds for this
-  # commit. Tags are lightweight, so ls-remote lists the commit sha directly.
+  # A tag run carries its version in CI_COMMIT_TAG. A manual run has no tag, so
+  # it recovers the version from the tag Gitea holds for the commit. Tags are
+  # lightweight, so ls-remote lists the commit sha directly.
   - name: read-version
     image: bash
     environment:
@@ -89,10 +93,15 @@ steps:
     commands:
       - |
         set -euo pipefail
-        URL="https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
-        VERSION=$(git ls-remote --tags "$URL" 'refs/tags/v*' | awk -v sha="$CI_COMMIT_SHA" '$1 == sha { sub("refs/tags/", "", $2); print $2 }' | sort -V | tail -n 1)
+        VERSION=""
+        if [ "$CI_PIPELINE_EVENT" = tag ]; then
+          VERSION="$CI_COMMIT_TAG"
+        else
+          URL="https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+          VERSION=$(git ls-remote --tags "$URL" 'refs/tags/v*' | awk -v sha="$CI_COMMIT_SHA" '$1 == sha { sub("refs/tags/", "", $2); print $2 }' | sort -V | tail -n 1)
+        fi
         if [ -z "$VERSION" ]; then
-          echo "no v* tag points at $CI_COMMIT_SHA; version-and-tag should have cut one" >&2
+          echo "no v* tag for $CI_COMMIT_SHA; version-and-tag should have cut one" >&2
           exit 1
         fi
         printf 'VERSION=%s\nVERSION_NUM=%s\n' "$VERSION" "$${VERSION#v}" > .relver
