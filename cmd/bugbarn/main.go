@@ -67,7 +67,10 @@ func main() {
 // run owns process wiring: it opens storage, starts the worker, and serves the API.
 func run() error {
 	Version = resolveVersion(Version, os.Getenv("BUGBARN_VERSION"))
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
 
 	logHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
