@@ -99,22 +99,13 @@ func (s *Server) buildRuntimeConfig() runtimeConfigBody {
 // addTelemetryConfig fills the analytics and self-reporting blocks the server
 // has switched on.
 func (s *Server) addTelemetryConfig(cfg *runtimeConfigBody) {
-	if s.funnelBarnEndpoint != "" {
-		cfg.FunnelBarn = funnelBarnConfig{
-			Enabled:  true,
-			Endpoint: s.funnelBarnEndpoint,
-			APIKey:   s.funnelBarnAPIKey,
-		}
+	if s.funnelBarn.Enabled {
+		cfg.FunnelBarn = s.funnelBarn
 	}
 	if s.brandTraceSiteKey != "" {
 		cfg.BrandTrace = brandTraceConfig{Enabled: true, SiteKey: s.brandTraceSiteKey}
 	}
-	if s.selfAPIKey != "" {
-		cfg.BugBarn = bugbarnSelfConfig{
-			Enabled:     true,
-			APIKey:      s.selfAPIKey,
-			Project:     s.selfProject,
-			Environment: s.selfEnvironment,
-		}
+	if s.bugbarnSelf.Enabled {
+		cfg.BugBarn = s.bugbarnSelf
 	}
 }
