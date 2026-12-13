@@ -38,7 +38,7 @@ func TestHTMLTmpl_NoRelativeLink(t *testing.T) {
 	t.Parallel()
 	data := alertMailData{AlertName: "Admin notifications", Title: "boom", Severity: "error"}
 	var buf bytes.Buffer
-	if err := alertHTMLTmpl.Execute(&buf, data.escaped()); err != nil {
+	if err := alertHTMLTmpl.Execute(&buf, data); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	if strings.Contains(buf.String(), "href=") {
@@ -57,7 +57,7 @@ func TestHTMLTmpl_RegressionSparkline(t *testing.T) {
 		Sparkline:  buildSparkline([24]int{0, 1, 3, 0, 5, 2}),
 	}
 	var buf bytes.Buffer
-	if err := alertHTMLTmpl.Execute(&buf, data.escaped()); err != nil {
+	if err := alertHTMLTmpl.Execute(&buf, data); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	out := buf.String()
@@ -81,7 +81,7 @@ func TestHTMLTmpl_EscapesUntrustedFields(t *testing.T) {
 		Condition: `<svg onload=alert(4)>`,
 	}
 	var buf bytes.Buffer
-	if err := alertHTMLTmpl.Execute(&buf, data.escaped()); err != nil {
+	if err := alertHTMLTmpl.Execute(&buf, data); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	out := buf.String()
@@ -167,7 +167,7 @@ func TestHTMLTmpl_ShowsOrigin(t *testing.T) {
 		Origin: "staging", Project: "qr", Title: "boom", Severity: "error",
 	}
 	var buf bytes.Buffer
-	if err := alertHTMLTmpl.Execute(&buf, data.escaped()); err != nil {
+	if err := alertHTMLTmpl.Execute(&buf, data); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	out := buf.String()
@@ -177,7 +177,7 @@ func TestHTMLTmpl_ShowsOrigin(t *testing.T) {
 	}
 	// No origin -> no badge.
 	var buf2 bytes.Buffer
-	_ = alertHTMLTmpl.Execute(&buf2, (alertMailData{AlertName: "x", Project: "qr", Title: "y"}).escaped())
+	_ = alertHTMLTmpl.Execute(&buf2, alertMailData{AlertName: "x", Project: "qr", Title: "y"})
 	if strings.Contains(buf2.String(), "</span>") {
 		t.Errorf("expected no origin badge when origin is unset:\n%s", buf2.String())
 	}
@@ -229,7 +229,7 @@ func TestTemplates_HeadingLeadsWithProject(t *testing.T) {
 		{"no project", ">Alert</h2>", noProject},
 	} {
 		var buf bytes.Buffer
-		if err := alertHTMLTmpl.Execute(&buf, tc.data.escaped()); err != nil {
+		if err := alertHTMLTmpl.Execute(&buf, tc.data); err != nil {
 			t.Fatalf("execute: %v", err)
 		}
 		out := buf.String()
@@ -339,7 +339,7 @@ func TestGenerateEmailPreview(t *testing.T) {
 
 	for name, d := range map[string]alertMailData{"new-issue": newIssue, "regression": regression} {
 		var buf bytes.Buffer
-		if err := alertHTMLTmpl.Execute(&buf, d.escaped()); err != nil {
+		if err := alertHTMLTmpl.Execute(&buf, d); err != nil {
 			t.Fatalf("render %s: %v", name, err)
 		}
 		path := filepath.Join(dir, "alert-"+name+".html")
@@ -347,5 +347,36 @@ func TestGenerateEmailPreview(t *testing.T) {
 			t.Fatalf("write %s: %v", name, err)
 		}
 		t.Logf("wrote %s", path)
+	}
+}
+
+// TestHTMLBodyEscapesQuoteAmpersandAndAngleBracket renders a message holding
+// a double quote, an apostrophe, an ampersand and a less-than sign through the
+// html/template body and checks that none of them reaches the HTML raw.
+func TestHTMLBodyEscapesQuoteAmpersandAndAngleBracket(t *testing.T) {
+	data := alertMailData{
+		AlertName: "rule \"1\" & <b>", Title: "T <script>alert(1)</script>", Severity: "error",
+		Project: "p&q", Message: "boom \"x\" & <y> 'z'", Location: "a.go:1 <f>",
+		IssueURL: "https://bb.example/issues/BUG-1?a=1&b=2", EventCount: 3,
+	}
+	var buf bytes.Buffer
+	if err := alertHTMLTmpl.Execute(&buf, data); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"boom &#34;x&#34; &amp; &lt;y&gt; &#39;z&#39;",
+		"T &lt;script&gt;alert(1)&lt;/script&gt;",
+		"p&amp;q",
+		`href="https://bb.example/issues/BUG-1?a=1&amp;b=2"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered mail lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"<script>", "<y>", "<f>", "<b>"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("rendered mail holds raw %q", bad)
+		}
 	}
 }
