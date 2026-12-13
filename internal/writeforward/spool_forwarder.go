@@ -113,6 +113,24 @@ var forwardedHeaders = []string{
 	"User-Agent",
 }
 
+// openSpool creates the spool directory and opens its append-only file.
+func openSpool(dir string) (file *os.File, path string, err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, "", fmt.Errorf("create spool dir: %w", err)
+	}
+	path = filepath.Join(dir, spoolFileName)
+	file, err = openSpoolFile(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("open spool file: %w", err)
+	}
+	return file, path, nil
+}
+
+// openSpoolFile opens the spool file for appending, creating it when missing.
+func openSpoolFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+}
+
 func NewSpool(dir, writerURL string, maxBodyBytes int64, logger *slog.Logger) (*Spool, error) {
 	if dir == "" {
 		return nil, errors.New("spool dir is required")
@@ -120,13 +138,9 @@ func NewSpool(dir, writerURL string, maxBodyBytes int64, logger *slog.Logger) (*
 	if writerURL == "" {
 		return nil, errors.New("writer url is required")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("create spool dir: %w", err)
-	}
-	path := filepath.Join(dir, spoolFileName)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	file, path, err := openSpool(dir)
 	if err != nil {
-		return nil, fmt.Errorf("open spool file: %w", err)
+		return nil, err
 	}
 	return &Spool{
 		dir:         dir,
@@ -151,13 +165,9 @@ func NewRedisSpool(dir string, q *queue.RedisQueue, maxBodyBytes int64, logger *
 	if q == nil {
 		return nil, errors.New("queue is required")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("create spool dir: %w", err)
-	}
-	path := filepath.Join(dir, spoolFileName)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	file, path, err := openSpool(dir)
 	if err != nil {
-		return nil, fmt.Errorf("open spool file: %w", err)
+		return nil, err
 	}
 	return &Spool{
 		dir:         dir,
@@ -303,21 +313,30 @@ func (s *Spool) drainStep(ctx context.Context) {
 	}
 }
 
-// forwardRecords forwards records in order and returns the offset after the last
-// one the writer took. It stops at the first failure, after a backoff, or when
-// the context ends.
-func (s *Spool) forwardRecords(ctx context.Context, records []spooledRequestAt, from int64) int64 {
-	ackedTo := from
-	for _, r := range records {
+// drainBatch forwards records in order and stops at the first failure. It
+// returns the offset after the last record the writer took and, when one
+// failed, that record's index and the error. Each forwarded record leaves the
+// pending count.
+func (s *Spool) drainBatch(ctx context.Context, records []spooledRequestAt, from int64) (ackedTo int64, failed int, err error) {
+	ackedTo = from
+	for i, r := range records {
 		if err := s.forwardOne(ctx, r.req); err != nil {
-			if ctx.Err() == nil {
-				s.logger.Warn("spool drain forward failed", "error", err, "path", r.req.Path)
-				sleepCtx(ctx, drainErrBackoff)
-			}
-			return ackedTo
+			return ackedTo, i, err
 		}
 		ackedTo = r.endOffset
 		s.pending.Add(-1)
+	}
+	return ackedTo, len(records), nil
+}
+
+// forwardRecords forwards a batch for the drain loop and returns the offset
+// after the last record the writer took. On a failure it backs off, unless the
+// context ended, and the next pass retries from the cursor.
+func (s *Spool) forwardRecords(ctx context.Context, records []spooledRequestAt, from int64) int64 {
+	ackedTo, failed, err := s.drainBatch(ctx, records, from)
+	if err != nil && ctx.Err() == nil {
+		s.logger.Warn("spool drain forward failed", "error", err, "path", records[failed].req.Path)
+		sleepCtx(ctx, drainErrBackoff)
 	}
 	return ackedTo
 }
@@ -341,13 +360,9 @@ func (s *Spool) DrainOnce(ctx context.Context) error {
 		if len(records) == 0 {
 			return nil
 		}
-		ackedTo := offset
-		for _, r := range records {
-			if err := s.forwardOne(ctx, r.req); err != nil {
-				return err
-			}
-			ackedTo = r.endOffset
-			s.pending.Add(-1)
+		ackedTo, _, err := s.drainBatch(ctx, records, offset)
+		if err != nil {
+			return err
 		}
 		if err := writeCursor(s.dir, ackedTo); err != nil {
 			return err
@@ -469,7 +484,7 @@ func (s *Spool) maybeRotateLocked(currentEnd int64) error {
 	if err := resetCursor(s.dir); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(s.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	file, err := openSpoolFile(s.path)
 	if err != nil {
 		return err
 	}
