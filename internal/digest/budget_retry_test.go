@@ -37,7 +37,7 @@ func (n *overBudgetNotifier) count() int {
 	return n.attempts
 }
 
-// A digest the daily mail budget held back is expected behaviour: one WARN, no
+// A digest the daily mail budget held back is expected behavior: one WARN, no
 // ERROR, and the failure still comes back to the caller.
 func TestOverBudgetDeliveryLogsWarnNotError(t *testing.T) {
 	log, rec := logtest.New()
