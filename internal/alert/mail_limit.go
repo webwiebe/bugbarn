@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -36,42 +37,54 @@ func init() {
 	)
 }
 
-// setMailLimits replaces the concurrency and queue bounds. Call before use.
-func (d *Deliverer) setMailLimits(concurrent, queued int) {
-	d.mailSlots = make(chan struct{}, concurrent)
-	d.mailQueue = int64(queued)
+// mailLimiter bounds the SMTP sends of one Deliverer: slots caps the sends in
+// flight, queue caps how many more may wait for a slot, and a send beyond both
+// is dropped.
+type mailLimiter struct {
+	slots   chan struct{}
+	queue   int64
+	waiting atomic.Int64
+	dropped atomic.Int64
 }
 
-// EmailDropped reports how many alert emails were dropped since start.
-func (d *Deliverer) EmailDropped() int64 { return d.emailDropped.Load() }
+// newMailLimiter allows concurrent sends at once and queued more waiting.
+func newMailLimiter(concurrent, queued int) *mailLimiter {
+	return &mailLimiter{slots: make(chan struct{}, concurrent), queue: int64(queued)}
+}
 
-// acquireMailSlot waits for a send slot. It returns a release func, or an
-// error wrapping ErrEmailDropped when the queue is full or ctx ends first.
-func (d *Deliverer) acquireMailSlot(ctx context.Context) (func(), error) {
-	release := func() { <-d.mailSlots }
+// Dropped reports how many sends were dropped since start.
+func (l *mailLimiter) Dropped() int64 { return l.dropped.Load() }
+
+// Acquire waits for a send slot. It returns a release func, or an error
+// wrapping ErrEmailDropped when the queue is full or ctx ends first.
+func (l *mailLimiter) Acquire(ctx context.Context) (func(), error) {
+	release := func() { <-l.slots }
 	select {
-	case d.mailSlots <- struct{}{}:
+	case l.slots <- struct{}{}:
 		return release, nil
 	default:
 	}
 
-	if d.emailWaiting.Add(1) > d.mailQueue {
-		d.emailWaiting.Add(-1)
-		d.countDropped(ctx, "queue_full")
+	if l.waiting.Add(1) > l.queue {
+		l.waiting.Add(-1)
+		l.countDropped(ctx, "queue_full")
 		return nil, fmt.Errorf("%w: queue full", ErrEmailDropped)
 	}
-	defer d.emailWaiting.Add(-1)
+	defer l.waiting.Add(-1)
 
 	select {
-	case d.mailSlots <- struct{}{}:
+	case l.slots <- struct{}{}:
 		return release, nil
 	case <-ctx.Done():
-		d.countDropped(ctx, "wait_aborted")
+		l.countDropped(ctx, "wait_aborted")
 		return nil, fmt.Errorf("%w: %w", ErrEmailDropped, ctx.Err())
 	}
 }
 
-func (d *Deliverer) countDropped(ctx context.Context, reason string) {
-	d.emailDropped.Add(1)
+func (l *mailLimiter) countDropped(ctx context.Context, reason string) {
+	l.dropped.Add(1)
 	emailDroppedCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
+
+// EmailDropped reports how many alert emails were dropped since start.
+func (d *Deliverer) EmailDropped() int64 { return d.limiter.Dropped() }

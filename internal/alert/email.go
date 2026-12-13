@@ -47,7 +47,7 @@ func (d *Deliverer) fireEmail(ctx context.Context, rule Rule, issue domain.Issue
 
 	subject := alertSubject(d.env, rule, issue)
 	send := func(ctx context.Context) error {
-		release, err := d.acquireMailSlot(ctx)
+		release, err := d.limiter.Acquire(ctx)
 		if err != nil {
 			return err
 		}

@@ -34,7 +34,7 @@ func TestDelivererBoundsEmailBurst(t *testing.T) {
 	const burst, concurrent, queued = 20, 2, 3
 
 	d := NewDeliverer(mail.Config{Enabled: true, Host: "mail.example.com"})
-	d.setMailLimits(concurrent, queued)
+	d.limiter = newMailLimiter(concurrent, queued)
 
 	release := make(chan struct{})
 	var inFlight, maxInFlight, sent atomic.Int64
@@ -88,7 +88,7 @@ func TestDelivererBoundsEmailBurst(t *testing.T) {
 // A send that waits for a slot past its deadline is lost too, so it is counted.
 func TestDelivererCountsEmailThatTimesOutWaiting(t *testing.T) {
 	d := NewDeliverer(mail.Config{Enabled: true, Host: "mail.example.com"})
-	d.setMailLimits(1, 1)
+	d.limiter = newMailLimiter(1, 1)
 
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
@@ -107,7 +107,7 @@ func TestDelivererCountsEmailThatTimesOutWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	waiter := make(chan error, 1)
 	go func() { waiter <- d.Fire(ctx, emailRule(), testIssue(), "https://bugbarn.example.com") }()
-	waitFor(t, "the second send to queue", func() bool { return d.emailWaiting.Load() == 1 })
+	waitFor(t, "the second send to queue", func() bool { return d.limiter.waiting.Load() == 1 })
 	cancel()
 
 	err := <-waiter
