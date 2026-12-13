@@ -98,12 +98,18 @@ func (s *stallTracker) observe(ctx context.Context, op string, d time.Duration, 
 	if report {
 		// One ERROR per hour per process is the out-of-hand alert; selflog files
 		// it as an issue. Everything below the thresholds stays a counter.
-		slog.ErrorContext(ctx, "write queue stalls are out of hand",
+		attrs := []any{
 			"reason", reason,
 			"op", op,
 			"attempt_seconds", d.Seconds(),
 			"timeouts_last_hour", recent,
-			"error", err)
+		}
+		if err != nil {
+			// A slow command that succeeded has no error; a nil value would title
+			// the issue "...: <nil>" (BUG-172).
+			attrs = append(attrs, "error", err)
+		}
+		slog.ErrorContext(ctx, "write queue stalls are out of hand", attrs...)
 	}
 }
 
