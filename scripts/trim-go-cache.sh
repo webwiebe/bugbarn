@@ -4,10 +4,10 @@
 # Usage:
 #   scripts/trim-go-cache.sh <dir> <max MiB>
 #       trim now, whoever else is using the cache
-#   scripts/trim-go-cache.sh --enter <dir> <max MiB> <id> <pid>
-#       trim if no other pipeline uses the cache, then register as a user
-#   scripts/trim-go-cache.sh --leave <dir> <max MiB> <id>
-#       unregister, then trim if no other pipeline uses the cache
+#   scripts/trim-go-cache.sh --enter <dir> <max MiB>
+#       trim if no other pipeline uses the cache, then hold a shared lock on fd 9
+#   scripts/trim-go-cache.sh --leave <dir> <max MiB>
+#       drop the shared lock, then trim if no other pipeline uses the cache
 #
 # The quality step keeps GOCACHE on the build host's /tmp (see ci.yaml). Go only
 # trims entries that have gone unused for five days, and that cache grew to 12G
@@ -18,17 +18,23 @@
 #
 # Pipelines on one host share the cache, and a trim that runs while another
 # pipeline builds deletes files that pipeline is about to open ("no such file"
-# build failures, pipeline 1262). So each pipeline registers in <dir>.users
-# (one file per id, holding the pid of its shell) and a trim runs only when no
-# other live user is registered. Registering and trimming both take the lock
-# <dir>.lock, so a trim never overlaps a pipeline that is starting. A marker
-# whose pid is gone, or older than three hours, is stale and ignored.
+# build failures, pipelines 1262, 1586, 1589 and 1596). The guard is a flock on
+# a lock file that the quality step opens on fd 9 (`exec 9>"$GOCACHE.lock"`) and
+# keeps open for the whole step: --enter takes it shared, and the kernel drops it
+# when the step's shell exits, however it exits. A trim needs the exclusive lock
+# and asks for it without waiting, so it never overlaps a running step; a step
+# that starts while a trim runs waits for the trim. Earlier versions kept a pid
+# file per pipeline and checked it with kill -0; that guard let a trim through
+# under a running build (bugbarn#310).
+#
+# Without flock or without fd 9 the script does not trim. A cache that is not
+# capped grows; a trim that runs unguarded fails builds.
 #
 # A failed trim prints a warning and exits 0: it must never turn a green build red.
 set -u
 
 usage() {
-	echo "usage: trim-go-cache.sh [--enter|--leave] <dir> <max MiB> [<id> [<pid>]]" >&2
+	echo "usage: trim-go-cache.sh [--enter|--leave] <dir> <max MiB>" >&2
 	exit 2
 }
 
@@ -39,13 +45,7 @@ case "${1:-}" in
 esac
 dir="${1:-}"
 max_mib="${2:-}"
-id="${3:-}"
-pid="${4:-}"
 [ -n "$dir" ] && [ -n "$max_mib" ] || usage
-[ "$mode" = trim ] || [ -n "$id" ] || usage
-[ "$mode" != enter ] || [ -n "$pid" ] || usage
-users="$dir.users"
-lock="$dir.lock"
 
 # trim_cache deletes the least recently used files until the cache is at 80% of
 # the cap. It returns 0 whatever happens.
@@ -83,69 +83,35 @@ trim_cache() {
 	return 0
 }
 
-# other_users prints how many live users other than $id are registered, and
-# drops the stale markers it finds.
-other_users() {
-	n=0
-	if [ -d "$users" ]; then
-		for m in "$users"/*; do
-			[ -f "$m" ] || continue
-			mpid="$(cat "$m" 2>/dev/null || true)"
-			if [ -z "$mpid" ] || ! kill -0 "$mpid" 2>/dev/null || [ -n "$(find "$m" -mmin +180 2>/dev/null)" ]; then
-				rm -f "$m"
-				continue
-			fi
-			[ "$(basename "$m")" = "$id" ] && continue
-			n=$((n + 1))
-		done
-	fi
-	echo "$n"
+# lock_ready reports whether the guard can work: flock exists and fd 9 is open.
+lock_ready() {
+	command -v flock >/dev/null 2>&1 || { echo "warning: trim-go-cache: no flock, not trimming" >&2; return 1; }
+	( : >&9 ) 2>/dev/null || { echo "warning: trim-go-cache: fd 9 is not open, not trimming" >&2; return 1; }
 }
 
-# take_lock waits up to two minutes for the lock and returns 1 if it never got
-# it. A lock older than ten minutes belongs to a process that died.
-take_lock() {
-	i=0
-	while ! mkdir "$lock" 2>/dev/null; do
-		[ -z "$(find "$lock" -maxdepth 0 -mmin +10 2>/dev/null)" ] || rmdir "$lock" 2>/dev/null || true
-		i=$((i + 1))
-		[ "$i" -le 240 ] || return 1
-		sleep 0.5
-	done
-}
-drop_lock() { rmdir "$lock" 2>/dev/null || true; }
-
+# trim_if_alone trims when the exclusive lock is free, which means no other
+# pipeline holds a shared one. It does not wait for the lock.
 trim_if_alone() {
-	others="$(other_users)"
-	if [ "$others" -eq 0 ]; then
+	if flock -n -x 9; then
 		trim_cache
 	else
-		echo "go cache $dir: trim skipped, $others other pipeline(s) are using it"
+		echo "go cache $dir: trim skipped, another pipeline is using it"
 	fi
 }
 
 case "$mode" in
 trim) trim_cache ;;
 enter)
-	mkdir -p "$users" 2>/dev/null || { echo "warning: trim-go-cache: cannot create $users" >&2; exit 0; }
-	if take_lock; then
-		trim_if_alone
-		printf '%s\n' "$pid" >"$users/$id"
-		drop_lock
-	else
-		echo "warning: trim-go-cache: lock busy, registering without a trim" >&2
-		printf '%s\n' "$pid" >"$users/$id"
-	fi
+	lock_ready || exit 0
+	trim_if_alone
+	# Converting the exclusive lock to a shared one, or taking a shared one while
+	# a trim runs, waits for that trim. Ten minutes is far past any trim.
+	flock -w 600 -s 9 || echo "warning: trim-go-cache: no shared lock after 600s, continuing" >&2
 	;;
 leave)
-	if take_lock; then
-		rm -f "$users/$id"
-		trim_if_alone
-		drop_lock
-	else
-		rm -f "$users/$id"
-		echo "warning: trim-go-cache: lock busy, no trim" >&2
-	fi
+	lock_ready || exit 0
+	flock -u 9
+	trim_if_alone
+	flock -u 9
 	;;
 esac
-exit 0
