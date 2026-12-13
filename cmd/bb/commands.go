@@ -246,10 +246,18 @@ func cmdEvents(args []string) error {
 	return writeRaw(data)
 }
 
-func cmdResolve(args []string) error {
-	fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
+// issueCall sends the request of one issue command for the issue id.
+type issueCall func(c *Client, id string) (json.RawMessage, error)
+
+// runIssueCommand is the body the issue state commands share: parse the flags
+// and the issue id, build the project client, send the request, print the
+// answer and, when wantStatus is set, require the issue to be in that status.
+// setup registers the command's own flags and returns the request.
+func runIssueCommand(name, usage, wantStatus string, args []string, setup func(fs *flag.FlagSet) issueCall) error {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
-	id, err := issueArg(fs, args, "usage: bb resolve <issue-id> [--project SLUG]")
+	call := setup(fs)
+	id, err := issueArg(fs, args, usage)
 	if err != nil {
 		return err
 	}
@@ -257,73 +265,54 @@ func cmdResolve(args []string) error {
 	if err != nil {
 		return err
 	}
-	data, err := client.post("/api/v1/issues/"+id+"/resolve", nil)
+	data, err := call(client, id)
 	if err != nil {
 		return err
 	}
-	return writeRaw(data)
+	if err := writeRaw(data); err != nil {
+		return err
+	}
+	if wantStatus == "" {
+		return nil
+	}
+	return requireIssueStatus(data, id, wantStatus)
+}
+
+func cmdResolve(args []string) error {
+	return runIssueCommand("resolve", "usage: bb resolve <issue-id> [--project SLUG]", "", args,
+		func(*flag.FlagSet) issueCall {
+			return func(c *Client, id string) (json.RawMessage, error) {
+				return c.post("/api/v1/issues/"+id+"/resolve", nil)
+			}
+		})
 }
 
 func cmdReopen(args []string) error {
-	fs := flag.NewFlagSet("reopen", flag.ContinueOnError)
-	project := fs.String("project", "", "project slug")
-	id, err := issueArg(fs, args, "usage: bb reopen <issue-id> [--project SLUG]")
-	if err != nil {
-		return err
-	}
-	client, err := newProjectClient(*project)
-	if err != nil {
-		return err
-	}
-	data, err := client.post("/api/v1/issues/"+id+"/reopen", nil)
-	if err != nil {
-		return err
-	}
-	return writeRaw(data)
+	return runIssueCommand("reopen", "usage: bb reopen <issue-id> [--project SLUG]", "", args,
+		func(*flag.FlagSet) issueCall {
+			return func(c *Client, id string) (json.RawMessage, error) {
+				return c.post("/api/v1/issues/"+id+"/reopen", nil)
+			}
+		})
 }
 
 func cmdMute(args []string) error {
-	fs := flag.NewFlagSet("mute", flag.ContinueOnError)
-	mode := fs.String("mode", "until_regression", "until_regression|forever")
-	project := fs.String("project", "", "project slug")
-	id, err := issueArg(fs, args, "usage: bb mute <issue-id> [--mode until_regression|forever] [--project SLUG]")
-	if err != nil {
-		return err
-	}
-
-	client, err := newProjectClient(*project)
-	if err != nil {
-		return err
-	}
-	data, err := client.patch("/api/v1/issues/"+id+"/mute", map[string]string{"mute_mode": *mode})
-	if err != nil {
-		return err
-	}
-	if err := writeRaw(data); err != nil {
-		return err
-	}
-	return requireIssueStatus(data, id, "muted")
+	return runIssueCommand("mute", "usage: bb mute <issue-id> [--mode until_regression|forever] [--project SLUG]", "muted", args,
+		func(fs *flag.FlagSet) issueCall {
+			mode := fs.String("mode", "until_regression", "until_regression|forever")
+			return func(c *Client, id string) (json.RawMessage, error) {
+				return c.patch("/api/v1/issues/"+id+"/mute", map[string]string{"mute_mode": *mode})
+			}
+		})
 }
 
 func cmdUnmute(args []string) error {
-	fs := flag.NewFlagSet("unmute", flag.ContinueOnError)
-	project := fs.String("project", "", "project slug")
-	id, err := issueArg(fs, args, "usage: bb unmute <issue-id> [--project SLUG]")
-	if err != nil {
-		return err
-	}
-	client, err := newProjectClient(*project)
-	if err != nil {
-		return err
-	}
-	data, err := client.patch("/api/v1/issues/"+id+"/unmute", nil)
-	if err != nil {
-		return err
-	}
-	if err := writeRaw(data); err != nil {
-		return err
-	}
-	return requireIssueStatus(data, id, "unresolved")
+	return runIssueCommand("unmute", "usage: bb unmute <issue-id> [--project SLUG]", "unresolved", args,
+		func(*flag.FlagSet) issueCall {
+			return func(c *Client, id string) (json.RawMessage, error) {
+				return c.patch("/api/v1/issues/"+id+"/unmute", nil)
+			}
+		})
 }
 
 func writeOut(v any) {
