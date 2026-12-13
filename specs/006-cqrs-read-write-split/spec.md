@@ -299,7 +299,7 @@ esac
 
 ### Functional Requirements
 
-- **FR-601**: `BUGBARN_MODE` MUST accept `""`, `writer` and `reader` and abort startup on any other value. Issues: none found. [inferred] `validateMode` in `internal/config/config.go`; no test names it.
+- **FR-601**: `BUGBARN_MODE` MUST accept `""`, `writer` and `reader` and abort startup on any other value. Issues: none found. `Config.validate` in `internal/config/config.go` returns the error and `run` in `cmd/bugbarn/main.go` exits on it; `TestLoadRejectsAnInvalidMode` covers it.
 - **FR-602**: A reader MUST open the database read-only and fail every write method. Issues: none found. Tests: `internal/storage/readonly_test.go::TestOpenReadOnly_PersistProcessedEventFails`, `::TestOpenReadOnlyReadsExistingData`.
 - **FR-603**: A reader MUST forward non-GET requests it cannot answer to the writer. Issues: none found. Tests: `internal/api/server_forwarding_test.go::TestWriteForwarder_AuthenticatedPOSTForwarded`, `::TestWriteForwarder_DeleteForwarded`.
 - **FR-604**: A reader MUST serve GET requests from its local store. Issues: none found. Tests: `internal/api/server_forwarding_test.go::TestWriteForwarder_GETNotForwarded`.
