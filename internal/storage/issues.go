@@ -97,16 +97,15 @@ func (s *core) annotateSampleRates(ctx context.Context, issues []domain.Issue) {
 	}
 }
 
-// buildIssueListQuery assembles the SELECT/FROM/WHERE/ORDER BY/LIMIT SQL for the
-// issue list query from the already-built FROM clause, WHERE conditions, and
-// ORDER BY expression.
-func buildIssueListQuery(fromClause string, conditions []string, orderBy string, filter domain.IssueFilter) string {
+// issueSelectColumns is the column list scanIssue reads, in scan order. The
+// lean form swaps the three heavy columns for cheap stand-ins; see
+// leanIssueColumns.
+func issueSelectColumns(lean bool) string {
 	material, explanation, representative := "i.fingerprint_material", "i.fingerprint_explanation_json", "i.representative_event_json"
-	if filter.Lean {
+	if lean {
 		material, explanation, representative = leanIssueColumns()
 	}
-	sqlQuery := `
-SELECT
+	return `
 	i.id,
 	i.fingerprint,
 	` + material + `,
@@ -129,6 +128,15 @@ SELECT
 	COALESCE(p.issue_prefix, '') AS issue_prefix,
 	i.project_id,
 	i.first_release
+`
+}
+
+// buildIssueListQuery assembles the SELECT/FROM/WHERE/ORDER BY/LIMIT SQL for the
+// issue list query from the already-built FROM clause, WHERE conditions, and
+// ORDER BY expression.
+func buildIssueListQuery(fromClause string, conditions []string, orderBy string, filter domain.IssueFilter) string {
+	sqlQuery := `
+SELECT` + issueSelectColumns(filter.Lean) + `
 FROM ` + fromClause
 	if len(conditions) > 0 {
 		sqlQuery += `
@@ -305,30 +313,8 @@ func (s *IssueStore) IssueByFingerprint(ctx context.Context, projectID int64, fi
 }
 
 func (s *IssueStore) issueByRowID(ctx context.Context, rowID int64) (domain.Issue, error) {
-	const sel = `
-SELECT
-	i.id,
-	i.fingerprint,
-	i.fingerprint_material,
-	i.fingerprint_explanation_json,
-	i.title,
-	i.normalized_title,
-	i.exception_type,
-	i.status,
-	i.mute_mode,
-	i.resolved_at,
-	i.reopened_at,
-	i.last_regressed_at,
-	i.regression_count,
-	i.first_seen,
-	i.last_seen,
-	i.event_count,
-	i.representative_event_json,
-	COALESCE(p.slug, '') AS project_slug,
-	i.issue_number,
-	COALESCE(p.issue_prefix, '') AS issue_prefix,
-	i.project_id,
-	i.first_release
+	sel := `
+SELECT` + issueSelectColumns(false) + `
 FROM issues i
 LEFT JOIN projects p ON p.id = i.project_id
 WHERE i.id = ?`
