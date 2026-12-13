@@ -90,6 +90,7 @@ function measure(webDir) {
       "--clean",
       process.execPath,
       "--test",
+      "--test-concurrency=2",
       ...fs.readdirSync(path.join(webDir, "scripts")).filter((f) => f.endsWith(".test.mjs")).map((f) => `scripts/${f}`),
     ],
     { cwd: webDir, stdio: ["ignore", "inherit", "inherit"] },

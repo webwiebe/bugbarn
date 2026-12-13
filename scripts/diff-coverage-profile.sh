@@ -21,7 +21,7 @@ cp coverage/go.out coverage/diff.out
 for gomod in $(git ls-files -- '*/go.mod'); do
   dir=$(dirname "$gomod")
   echo "[diff-coverage-profile] $dir"
-  (cd "$dir" && go test -covermode=atomic -coverprofile="$ROOT/coverage/module.out" ./...)
+  (cd "$dir" && go test -p 2 -covermode=atomic -coverprofile="$ROOT/coverage/module.out" ./...)
   cat coverage/module.out >> coverage/diff.out
 done
 rm -f coverage/module.out
