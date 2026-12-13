@@ -214,3 +214,16 @@ func TestACanceledContextIsNoTimeout(t *testing.T) {
 		t.Fatal("deadline and network timeouts are timeouts")
 	}
 }
+
+func TestAStallThatSucceededLogsNoErrorAttribute(t *testing.T) {
+	buf := captureErrors(t)
+	s := newStallTracker()
+	fakeClock(s)
+	s.observe(context.Background(), "llen", 6*time.Second, nil, false)
+	if !strings.Contains(buf.String(), "level=ERROR") {
+		t.Fatalf("a command over 5 s must report:\n%s", buf)
+	}
+	if strings.Contains(buf.String(), "error=") || strings.Contains(buf.String(), "<nil>") {
+		t.Fatalf("a stall without a failure must carry no error attribute:\n%s", buf)
+	}
+}
