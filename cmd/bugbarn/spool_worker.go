@@ -4,9 +4,7 @@ import (
 	"context"
 
 	"github.com/wiebe-xyz/bugbarn/internal/ingestproc"
-	"github.com/wiebe-xyz/bugbarn/internal/mutqueue"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
-	"github.com/wiebe-xyz/bugbarn/internal/storage"
 	"github.com/wiebe-xyz/bugbarn/internal/worker"
 )
 
@@ -46,18 +44,4 @@ func workerOutcome(o ingestproc.Outcome) worker.PersistOutcome {
 	default:
 		return worker.OutcomePersistError
 	}
-}
-
-// runBackgroundWorker builds the spool worker over the writer's store and
-// pipeline and runs it until ctx ends.
-func runBackgroundWorker(ctx context.Context, eventSpool *spool.Spool, spoolDir string, store *storage.Store, proc *ingestproc.Processor, selfReporting bool, ws *worker.Status, mq *mutqueue.Queue) {
-	worker.RunSpoolWorker(ctx, worker.SpoolWorkerConfig{
-		EventSpool:    eventSpool,
-		SpoolDir:      spoolDir,
-		Store:         store,
-		Persister:     spoolPersister{proc: proc},
-		SelfReporting: selfReporting,
-		Status:        ws,
-		Mutations:     mq,
-	})
 }
