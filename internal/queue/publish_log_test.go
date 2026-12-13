@@ -19,6 +19,7 @@ func TestPublishFailureReturnsErrorWithoutErrorLog(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
+	failFast(q)
 	mr.Close()
 	err := q.Publish(context.Background(), []Item{{Kind: KindEvent}})
 	if err == nil {

@@ -16,5 +16,8 @@ func newTestQueue(t *testing.T, addr string) *queue.RedisQueue {
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
+	// One attempt: these tests count failures and must not wait out the
+	// production backoff (spec 007 FR-721).
+	q.SetRetry(1)
 	return q
 }

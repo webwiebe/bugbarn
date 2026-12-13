@@ -3,10 +3,8 @@
 # Columns: overlay <TAB> check <TAB> object.
 # Entries may only be removed. A finding listed here that is fixed makes the
 # check fail as STALE until the baseline is refreshed.
-production	no-liveness-probe	Deployment/bugbarn-redis-queue:redis
 production	no-resource-limits	Deployment/bugbarn-web:bugbarn-web
 production	no-resource-requests	Deployment/bugbarn-web:bugbarn-web
-staging	no-liveness-probe	Deployment/bugbarn-redis-queue:redis
 staging	no-resource-limits	Deployment/bugbarn-web:bugbarn-web
 staging	no-resource-requests	Deployment/bugbarn-web:bugbarn-web
 testing	no-resource-limits	Deployment/bugbarn-web:bugbarn-web

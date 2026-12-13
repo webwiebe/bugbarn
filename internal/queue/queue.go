@@ -86,6 +86,25 @@ type Item struct {
 // RedisQueue is a durable write queue backed by a Redis list.
 type RedisQueue struct {
 	client *redis.Client
+	retry  retryPolicy
+	stalls *stallTracker
+}
+
+// clientTimeout is the read and write timeout of the Redis client unless the
+// URL sets its own. The go-redis default of 3 s fails a command during a 5 s
+// disk stall on the Redis node; 6 s lets such a stall finish inside one attempt.
+const clientTimeout = 6 * time.Second
+
+// newRedisQueue builds a queue around a client for opts, with the default
+// timeouts, retry policy and stall tracker.
+func newRedisQueue(opts *redis.Options) *RedisQueue {
+	if opts.ReadTimeout == 0 {
+		opts.ReadTimeout = clientTimeout
+	}
+	if opts.WriteTimeout == 0 {
+		opts.WriteTimeout = clientTimeout
+	}
+	return &RedisQueue{client: redis.NewClient(opts), retry: defaultRetryPolicy(), stalls: newStallTracker()}
 }
 
 // NewRedisQueue connects to Redis at redisURL and verifies connectivity.
@@ -94,15 +113,15 @@ func NewRedisQueue(redisURL string) (*RedisQueue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("queue: parse redis url: %w", err)
 	}
-	client := redis.NewClient(opts)
+	q := newRedisQueue(opts)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := client.Ping(ctx).Err(); err != nil {
-		_ = client.Close()
+	if err := q.client.Ping(ctx).Err(); err != nil {
+		_ = q.client.Close()
 		return nil, fmt.Errorf("queue: redis ping: %w", err)
 	}
-	return &RedisQueue{client: client}, nil
+	return q, nil
 }
 
 // NewRedisQueueLazy builds a queue client without verifying connectivity; the
@@ -114,7 +133,7 @@ func NewRedisQueueLazy(redisURL string) (*RedisQueue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("queue: parse redis url: %w", err)
 	}
-	return &RedisQueue{client: redis.NewClient(opts)}, nil
+	return newRedisQueue(opts), nil
 }
 
 // NewRedisQueueWithRetry connects to Redis, retrying with capped exponential
@@ -129,14 +148,14 @@ func NewRedisQueueWithRetry(ctx context.Context, redisURL string) (*RedisQueue, 
 
 	backoff := time.Second
 	for {
-		client := redis.NewClient(opts)
+		q := newRedisQueue(opts)
 		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := client.Ping(pingCtx).Err()
+		err := q.client.Ping(pingCtx).Err()
 		cancel()
 		if err == nil {
-			return &RedisQueue{client: client}, nil
+			return q, nil
 		}
-		_ = client.Close()
+		_ = q.client.Close()
 
 		select {
 		case <-ctx.Done():
@@ -175,7 +194,10 @@ func (q *RedisQueue) Publish(ctx context.Context, items []Item) error {
 			publishCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "error")))
 			return err
 		}
-		if err := q.client.LPush(ctx, WriteQueueKey, data).Err(); err != nil {
+		err = q.do(ctx, "lpush", func(ctx context.Context) error {
+			return q.client.LPush(ctx, WriteQueueKey, data).Err()
+		})
+		if err != nil {
 			err = fmt.Errorf("queue: lpush: %w", err)
 			span.SetStatus(codes.Error, err.Error())
 			// No log here: the spool keeps the record and the caller retries it, and
@@ -200,6 +222,7 @@ func (q *RedisQueue) Consume(ctx context.Context) ([]Item, error) {
 	// The span starts after the blocking call returns, as in Reserve.
 	began := time.Now()
 	result, err := q.client.BRPop(ctx, brpopTimeout, WriteQueueKey).Result()
+	q.stalls.observe(ctx, "brpop", time.Since(began), err, true)
 	if err == redis.Nil {
 		// Timeout with no items is the expected idle case, not a failure.
 		consumeCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "idle-timeout")))
@@ -238,7 +261,11 @@ func startDeliverySpan(ctx context.Context, name string, waited time.Duration) (
 // Len returns the current depth of the write queue (number of list entries, not
 // individual items). Used for health and backpressure metrics.
 func (q *RedisQueue) Len(ctx context.Context) (int64, error) {
-	n, err := q.client.LLen(ctx, WriteQueueKey).Result()
+	var n int64
+	err := q.do(ctx, "llen", func(ctx context.Context) (err error) {
+		n, err = q.client.LLen(ctx, WriteQueueKey).Result()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("queue: llen: %w", err)
 	}
@@ -250,12 +277,21 @@ func (q *RedisQueue) Len(ctx context.Context) (int64, error) {
 // changes once the consumer has taken it. An empty queue returns an empty id; an
 // entry that does not decode returns a zero time.
 func (q *RedisQueue) Oldest(ctx context.Context) (string, time.Time, error) {
-	payload, err := q.client.LIndex(ctx, WriteQueueKey, -1).Result()
-	if errors.Is(err, redis.Nil) {
-		return "", time.Time{}, nil
-	}
+	var payload string
+	empty := false
+	err := q.do(ctx, "lindex", func(ctx context.Context) (err error) {
+		payload, err = q.client.LIndex(ctx, WriteQueueKey, -1).Result()
+		if errors.Is(err, redis.Nil) {
+			empty = true
+			return nil
+		}
+		return err
+	})
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("queue: lindex: %w", err)
+	}
+	if empty {
+		return "", time.Time{}, nil
 	}
 	var received time.Time
 	var items []Item

@@ -21,6 +21,7 @@ func downQueue(t *testing.T) *RedisQueue {
 		t.Fatalf("NewRedisQueue: %v", err)
 	}
 	t.Cleanup(func() { _ = q.Close() })
+	failFast(q)
 	mr.Close()
 	return q
 }

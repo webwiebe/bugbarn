@@ -46,6 +46,7 @@ func (q *RedisQueue) Reserve(ctx context.Context, processingKey string) (*Delive
 	// counts the idle waits; the wait that preceded a delivery is an attribute.
 	began := time.Now()
 	payload, err := q.client.BLMove(ctx, WriteQueueKey, processingKey, "RIGHT", "LEFT", brpopTimeout).Result()
+	q.stalls.observe(ctx, "blmove", time.Since(began), err, true)
 	if errors.Is(err, redis.Nil) {
 		consumeCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "idle-timeout")))
 		return nil, nil
@@ -79,7 +80,10 @@ func (q *RedisQueue) Reserve(ctx context.Context, processingKey string) (*Delive
 // entry's items have a final disposition (stored, parked or dropped), or once
 // an unfinished tail is back on the write queue.
 func (q *RedisQueue) Ack(ctx context.Context, d *Delivery) error {
-	if err := q.client.LRem(ctx, d.processingKey, 1, d.payload).Err(); err != nil {
+	err := q.do(ctx, "lrem", func(ctx context.Context) error {
+		return q.client.LRem(ctx, d.processingKey, 1, d.payload).Err()
+	})
+	if err != nil {
 		return fmt.Errorf("queue: lrem: %w", err)
 	}
 	return nil
@@ -95,8 +99,16 @@ func (q *RedisQueue) RecoverProcessing(ctx context.Context, processingKey string
 		// The processing list holds the newest entry on the left. Taking from
 		// the left and pushing on the consuming (right) end leaves the oldest
 		// entry rightmost, so it is the next one Reserve takes.
-		err := q.client.LMove(ctx, processingKey, WriteQueueKey, "LEFT", "RIGHT").Err()
-		if errors.Is(err, redis.Nil) {
+		done := false
+		err := q.do(ctx, "lmove", func(ctx context.Context) error {
+			err := q.client.LMove(ctx, processingKey, WriteQueueKey, "LEFT", "RIGHT").Err()
+			if errors.Is(err, redis.Nil) {
+				done = true
+				return nil
+			}
+			return err
+		})
+		if err == nil && done {
 			return moved, nil
 		}
 		if err != nil {
@@ -108,7 +120,11 @@ func (q *RedisQueue) RecoverProcessing(ctx context.Context, processingKey string
 
 // ProcessingLen returns the number of entries in a processing list.
 func (q *RedisQueue) ProcessingLen(ctx context.Context, processingKey string) (int64, error) {
-	n, err := q.client.LLen(ctx, processingKey).Result()
+	var n int64
+	err := q.do(ctx, "llen", func(ctx context.Context) (err error) {
+		n, err = q.client.LLen(ctx, processingKey).Result()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("queue: llen: %w", err)
 	}

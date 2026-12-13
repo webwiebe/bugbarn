@@ -268,6 +268,7 @@ spec:
               port: 8080
             periodSeconds: 10
             failureThreshold: 60
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /api/v1/health
@@ -275,12 +276,15 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 20
             failureThreshold: 3
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /api/v1/health
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           volumeMounts:
             - name: bugbarn-data
               mountPath: /var/lib/bugbarn
