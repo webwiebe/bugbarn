@@ -71,7 +71,13 @@ func (q *RedisQueue) do(ctx context.Context, op string, fn func(context.Context)
 		began := q.stalls.now()
 		err = fn(ctx)
 		q.stalls.observe(ctx, op, q.stalls.now().Sub(began), err, false)
-		if err == nil || attempt >= q.retry.attempts || ctx.Err() != nil || !transient(err) {
+		if err == nil || ctx.Err() != nil || !transient(err) {
+			return err
+		}
+		if attempt >= q.retry.attempts {
+			if q.retry.attempts > 1 {
+				q.stalls.gaveUp(ctx, op, q.stalls.now().Sub(began), err)
+			}
 			return err
 		}
 		opRetries.Add(ctx, 1, metric.WithAttributes(attribute.String("op", op)))

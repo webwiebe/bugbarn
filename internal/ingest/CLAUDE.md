@@ -182,8 +182,9 @@ non-blocking command 4 times (2 s, 4 s, 8 s apart) on a transient error, with a 
 timeout. `Reserve` and `Consume` are not retried there: the consumer replays its processing
 list before it reserves again, and a retry would skip that. Each attempt feeds
 `bugbarn.queue.op.duration`, `.timeouts`, `.stalls` and `.retries` (`stall.go`); a process logs
-one ERROR an hour (`write queue stalls are out of hand`) when an attempt takes over 5 s or
-more than 10 time out within an hour.
+one ERROR an hour (`write queue stalls are out of hand`) when a command still fails after its
+fourth attempt or more than 10 attempts time out within an hour. A stall a retry absorbs stays
+a counter (BUG-173).
 `queue.SetRetry(1)` turns the retry off for tests that count failures.
 
 ## One receive path

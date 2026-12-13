@@ -15,11 +15,14 @@ import (
 )
 
 // Stall thresholds (spec 007 FR-720 to FR-723). A node with a slow disk stalls
-// Redis now and then. A stall up to stallLimit is normal: it only feeds the
-// metrics. The alert fires when a command takes longer than stallLimit, or when
-// more than timeoutLimit commands time out within timeoutWindow. The values
-// start from the owner's decision of 2026-12-12 and are meant to be adjusted
-// from a week of the metrics below.
+// Redis now and then. A stall the retries absorb is normal, however long one
+// attempt took: it only feeds the metrics. The alert fires when a command still
+// fails after its last retry (the queue was unreachable for the whole backoff),
+// or when more than timeoutLimit attempts time out within timeoutWindow. The
+// client timeout is longer than stallLimit, so an alert on every attempt over
+// stallLimit would file an issue for each single absorbed timeout (BUG-173).
+// The values start from the owner's decision of 2026-12-12 and are meant to be
+// adjusted from a week of the metrics below.
 const (
 	stallLimit    = 5 * time.Second
 	timeoutLimit  = 10
@@ -91,31 +94,40 @@ func (s *stallTracker) observe(ctx context.Context, op string, d time.Duration, 
 	if stalled {
 		opStalls.Add(ctx, 1, attrs)
 	}
-	if !timedOut && !stalled {
+	if !timedOut {
 		return
 	}
-	reason, recent, report := s.assess(timedOut, stalled)
+	reason, recent, report := s.assess(true, false)
 	if report {
-		// One ERROR per hour per process is the out-of-hand alert; selflog files
-		// it as an issue. Everything below the thresholds stays a counter.
-		attrs := []any{
-			"reason", reason,
-			"op", op,
-			"attempt_seconds", d.Seconds(),
-			"timeouts_last_hour", recent,
-		}
-		if err != nil {
-			// A slow command that succeeded has no error; a nil value would title
-			// the issue "...: <nil>" (BUG-172).
-			attrs = append(attrs, "error", err)
-		}
-		slog.ErrorContext(ctx, "write queue stalls are out of hand", attrs...)
+		s.report(ctx, reason, op, d, recent, err)
 	}
+}
+
+// gaveUp reports a command that failed with a transient error on its last
+// attempt: the queue stayed unreachable for the whole retry backoff.
+func (s *stallTracker) gaveUp(ctx context.Context, op string, d time.Duration, err error) {
+	reason, recent, report := s.assess(false, true)
+	if report {
+		s.report(ctx, reason, op, d, recent, err)
+	}
+}
+
+func (s *stallTracker) report(ctx context.Context, reason, op string, d time.Duration, recent int, err error) {
+	// One ERROR per hour per process is the out-of-hand alert; selflog files it
+	// as an issue. Everything below the thresholds stays a counter.
+	slog.ErrorContext(ctx, "write queue stalls are out of hand",
+		"reason", reason,
+		"op", op,
+		"attempt_seconds", d.Seconds(),
+		"timeouts_last_hour", recent,
+		"error", err,
+	)
 }
 
 // assess adds a timeout to the rolling window and decides whether this attempt
 // makes stalls out of hand and no report went out in the last stallAlertEvery.
-func (s *stallTracker) assess(timedOut, stalled bool) (reason string, recent int, report bool) {
+// exhausted marks a command that failed after its last retry.
+func (s *stallTracker) assess(timedOut, exhausted bool) (reason string, recent int, report bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -129,8 +141,8 @@ func (s *stallTracker) assess(timedOut, stalled bool) (reason string, recent int
 	s.timeouts = s.timeouts[cut:]
 	recent = len(s.timeouts)
 	switch {
-	case stalled:
-		reason = "a command took longer than 5 s"
+	case exhausted:
+		reason = "a command failed after all its retries"
 	case recent > timeoutLimit:
 		reason = "more than 10 command timeouts in an hour"
 	default:
