@@ -24,7 +24,7 @@ func (l *scriptedLogs) Insert(context.Context, []domain.LogEntry) error {
 	return nil
 }
 
-func insertLogsOutcome(ctx context.Context, logs *scriptedLogs) string {
+func insertLogsOutcome(ctx context.Context, logs *scriptedLogs) itemOutcome {
 	c := NewConsumer(nil, nil, logs, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return c.insertLogs(ctx, "proj", []domain.LogEntry{{Message: "x"}})
 }

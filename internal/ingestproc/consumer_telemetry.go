@@ -20,18 +20,18 @@ func (c *Consumer) SetTelemetry(t TelemetryIngester) { c.telemetry = t }
 // retry: the ingester runs detections before it inserts, so a second attempt
 // would count the same lines twice, and the raw rows are best-effort anyway.
 // The ingester logs its own failures.
-func (c *Consumer) persistTelemetry(ctx context.Context, item queue.Item) string {
+func (c *Consumer) persistTelemetry(ctx context.Context, item queue.Item) itemOutcome {
 	if c.telemetry == nil {
 		c.logger.Warn("dropping telemetry item: no telemetry ingester configured", "kind", item.Kind)
-		return "dropped"
+		return outcomeDropped
 	}
 	body, err := base64.StdEncoding.DecodeString(item.BodyBase64)
 	if err != nil {
 		c.logger.Error("decode telemetry body", "kind", item.Kind, "error", err)
-		return "decode_error"
+		return outcomeDecodeError
 	}
 	if err := c.telemetry.Ingest(ctx, item.Kind, body); err != nil {
-		return "insert_error"
+		return outcomeInsertError
 	}
-	return "success"
+	return outcomeSuccess
 }
