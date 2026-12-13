@@ -82,24 +82,51 @@ type HeldReplayer interface {
 }
 
 type Service struct {
-	repo     Repository
-	logger   *slog.Logger
-	replayer HeldReplayer
-	usage    usageCache
+	repo   Repository
+	logger *slog.Logger
+	// drainHeld replays the backlog of an approved project. It is never nil:
+	// readers keep the no-op New installs, since they forward approvals to the
+	// writer, and the writer replaces it through SetHeldReplayer.
+	drainHeld func(ctx context.Context, slug string)
+	usage     usageCache
 }
 
 func New(repo Repository, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{repo: repo, logger: logger.With("service", "projects")}
+	return &Service{
+		repo:      repo,
+		logger:    logger.With("service", "projects"),
+		drainHeld: func(context.Context, string) {},
+	}
 }
 
 // SetHeldReplayer wires the held-events replayer used to drain a project's
-// backlog on approval. Called on the writer; left nil on readers (which forward
-// approvals to the writer).
+// backlog on approval. Called on the writer; readers keep the no-op drain
+// (they forward approvals to the writer).
 func (s *Service) SetHeldReplayer(r HeldReplayer) {
-	s.replayer = r
+	s.drainHeld = func(ctx context.Context, slug string) { s.replayHeld(ctx, r, slug) }
+}
+
+// replayHeld drains any ingest that arrived while the project was pending. The
+// status is now active, so replayed records persist instead of being re-held. A
+// failure is logged and not returned: the approval already succeeded, the
+// backlog remains and is retried on the next approval call.
+func (s *Service) replayHeld(ctx context.Context, r HeldReplayer, slug string) {
+	proj, err := s.repo.ProjectBySlug(ctx, slug)
+	if err != nil {
+		apperr.LogFailure(ctx, s.logger, "approve: lookup project for replay", err, "slug", slug)
+		return
+	}
+	n, err := r.ReplayHeld(ctx, proj.ID)
+	if err != nil {
+		apperr.LogFailure(ctx, s.logger, "approve: replay held events", err, "slug", slug, "replayed", n)
+		return
+	}
+	if n > 0 {
+		s.logger.InfoContext(ctx, "replayed held events on approval", "slug", slug, "count", n)
+	}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Project, error) {
@@ -185,25 +212,8 @@ func (s *Service) Approve(ctx context.Context, slug string) error {
 	}
 	s.logger.InfoContext(ctx, "project approved", "slug", slug)
 
-	// Drain any ingest that arrived while the project was pending. The status is
-	// now active, so replayed records persist instead of being re-held. A drain
-	// failure is logged but does not fail the approval — the backlog remains and
-	// is retried on the next approval call.
-	if s.replayer != nil {
-		proj, err := s.repo.ProjectBySlug(ctx, slug)
-		if err != nil {
-			apperr.LogFailure(ctx, s.logger, "approve: lookup project for replay", err, "slug", slug)
-			return nil
-		}
-		n, err := s.replayer.ReplayHeld(ctx, proj.ID)
-		if err != nil {
-			apperr.LogFailure(ctx, s.logger, "approve: replay held events", err, "slug", slug, "replayed", n)
-			return nil
-		}
-		if n > 0 {
-			s.logger.InfoContext(ctx, "replayed held events on approval", "slug", slug, "count", n)
-		}
-	}
+	// One path for writer and reader: a reader holds the no-op drain.
+	s.drainHeld(ctx, slug)
 	return nil
 }
 
