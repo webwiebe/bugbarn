@@ -97,26 +97,11 @@ ORDER BY e.id DESC LIMIT ?`, append(args, fetch)...)
 	return events, hasMore, nil
 }
 
-// eventSelect selects an event with its issue number and project prefix.
-// Callers append the WHERE clause.
+// eventSelect selects an event with its issue number and project prefix, from
+// the same columns and join ListIssueEvents reads, so scanEvent matches all of
+// them. Callers append the WHERE clause.
 const eventSelect = `
-SELECT
-	e.id,
-	e.issue_id,
-	e.fingerprint,
-	e.fingerprint_material,
-	e.fingerprint_explanation_json,
-	e.received_at,
-	e.observed_at,
-	e.severity,
-	e.message,
-	e.regressed,
-	e.event_json,
-	i.issue_number,
-	COALESCE(p.issue_prefix, '')
-FROM events e
-JOIN issues i ON i.id = e.issue_id
-JOIN projects p ON p.id = i.project_id`
+SELECT ` + issueEventCols + issueEventJoin
 
 func (s *EventStore) GetEvent(ctx context.Context, eventID string) (domain.Event, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.GetEvent")
