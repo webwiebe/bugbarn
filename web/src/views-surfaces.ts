@@ -2,6 +2,7 @@
 import { state } from "./core.js";
 import { escapeAttr, escapeHtml } from "./format.js";
 import { fetchJson } from "./http.js";
+import { projectSlug } from "./records.js";
 import { surfaceLink, surfaceRows, surfacesApply, type SurfaceActivity } from "./surfaces.js";
 
 let rows: SurfaceActivity[] = [];
@@ -15,7 +16,7 @@ export function renderSurfacesSlot(): void {
     slot.innerHTML = "";
     return;
   }
-  const template = state.projects.find((p) => String(p.slug ?? p.Slug ?? "") === state.currentProject)?.funnelbarn_url;
+  const template = state.projects.find((p) => projectSlug(p) === state.currentProject)?.funnelbarn_url;
   const linked = rows.some((r) => surfaceLink(template, r.surface) !== null);
   const body = rows
     .map((r) => {

@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml } from "../format.js";
+import { projectSlug } from "../records.js";
 import type { ApiProject, VolumeDefaults } from "../types.js";
 import { sortedOptionsHtml } from "./select-options.js";
 
@@ -15,10 +16,6 @@ import { sortedOptionsHtml } from "./select-options.js";
  * the server could not produce it. Absent must not read as zero. */
 function formatCount(n: number | undefined): string {
   return n === undefined ? "—" : n.toLocaleString();
-}
-
-function projectSlug(p: ApiProject): string {
-  return String(p.slug ?? p.Slug ?? "");
 }
 
 /** samplingLabel describes what an issue in this project is subject to. */

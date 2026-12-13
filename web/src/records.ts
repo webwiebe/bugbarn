@@ -1,4 +1,4 @@
-import type { RawRecord } from "./types.js";
+import type { ApiProject, RawRecord } from "./types.js";
 
 export function normalizeList<T extends RawRecord = RawRecord>(payload: unknown, key: string): T[] {
   if (!payload) {
@@ -80,4 +80,25 @@ export function collectKeyValues(source: RawRecord, omitKeys: string[] = []): Ra
     acc[key] = value;
     return acc;
   }, {});
+}
+
+// The projects API has answered with both lower-case and capitalised keys
+// over time. These read a project through either, so no caller repeats the
+// fallback.
+
+export function projectSlug(p: ApiProject): string {
+  return String(p.slug ?? p.Slug ?? "");
+}
+
+export function projectName(p: ApiProject): string {
+  return String(p.name ?? p.Name ?? projectSlug(p));
+}
+
+/** The project's status, "active" when the API sent none. */
+export function projectStatus(p: ApiProject): string {
+  return String(p.status ?? p.Status ?? "active");
+}
+
+export function isPending(p: ApiProject): boolean {
+  return (p.status ?? p.Status) === "pending";
 }
