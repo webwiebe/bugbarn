@@ -12,6 +12,8 @@ import (
 
 	"github.com/wiebe-xyz/bugbarn/internal/digest"
 	"github.com/wiebe-xyz/bugbarn/internal/mail"
+	"github.com/wiebe-xyz/bugbarn/internal/retention"
+	"github.com/wiebe-xyz/bugbarn/internal/sqlitedb"
 )
 
 // Config holds all runtime configuration for the BugBarn server.
@@ -137,6 +139,8 @@ func (c Config) IsProduction() bool {
 func Load() Config {
 	loadConfigFiles()
 
+	walPolicy := sqlitedb.DefaultCheckpointPolicy()
+	walBusyMS := walPolicy.TruncateBusyTimeout.Milliseconds()
 	cfg := Config{
 		Addr:           getenv("BUGBARN_ADDR", ":8080"),
 		APIKey:         os.Getenv("BUGBARN_API_KEY"),
@@ -146,13 +150,11 @@ func Load() Config {
 		TrustedProxies: parseTrustedProxies(os.Getenv("BUGBARN_TRUSTED_PROXIES")),
 		SpoolDir:       getenv("BUGBARN_SPOOL_DIR", ".data/spool"),
 		DBPath:         getenv("BUGBARN_DB_PATH", ".data/bugbarn.db"),
-		// Mirrors storage.DefaultCheckpointInterval; kept as a literal so config
-		// does not have to depend on the storage package.
-		WALCheckpointInterval: envDurationSeconds("BUGBARN_WAL_CHECKPOINT_INTERVAL_SECONDS", 60*time.Second),
-		// Mirror storage.DefaultCheckpointPolicy, same reason as above.
-		WALTruncateEvery:       envIntPositive("BUGBARN_WAL_TRUNCATE_EVERY", 10),
-		WALTruncateBusyTimeout: time.Duration(envInt64Positive("BUGBARN_WAL_TRUNCATE_BUSY_TIMEOUT_MS", 1000)) * time.Millisecond,
-		WALWarnBytes:           envInt64Positive("BUGBARN_WAL_WARN_BYTES", 256<<20),
+		// The WAL defaults belong to sqlitedb; read them there so a change is made once.
+		WALCheckpointInterval:  envDurationSeconds("BUGBARN_WAL_CHECKPOINT_INTERVAL_SECONDS", sqlitedb.DefaultCheckpointInterval),
+		WALTruncateEvery:       envIntPositive("BUGBARN_WAL_TRUNCATE_EVERY", walPolicy.TruncateEvery),
+		WALTruncateBusyTimeout: time.Duration(envInt64Positive("BUGBARN_WAL_TRUNCATE_BUSY_TIMEOUT_MS", walBusyMS)) * time.Millisecond,
+		WALWarnBytes:           envInt64Positive("BUGBARN_WAL_WARN_BYTES", sqlitedb.DefaultWALWarnBytes),
 		MaxBodyBytes:           envInt64Positive("BUGBARN_MAX_BODY_BYTES", 1<<20),
 		MaxSpoolBytes:          envInt64Positive("BUGBARN_MAX_SPOOL_BYTES", 0),
 		MaxSourceMapBytes:      envInt64Positive("BUGBARN_MAX_SOURCE_MAP_BYTES", 0),
@@ -162,9 +164,7 @@ func Load() Config {
 		SessionTTL:             envDurationSeconds("BUGBARN_SESSION_TTL_SECONDS", 12*time.Hour),
 		OIDCRefreshGrace:       envDurationSeconds("BUGBARN_OIDC_REFRESH_GRACE_SECONDS", time.Hour),
 		AnalyticsRetentionDays: envIntPositive("BUGBARN_ANALYTICS_RETENTION_DAYS", 90),
-		// Mirrors retention.DefaultRetentionDays; kept as a literal so config
-		// does not have to depend on the retention package.
-		EventRetentionDays: envIntPositive("BUGBARN_EVENT_RETENTION_DAYS", 30),
+		EventRetentionDays:     envIntPositive("BUGBARN_EVENT_RETENTION_DAYS", retention.DefaultRetentionDays),
 		// Sampling is on by default: a deployment that configures nothing is
 		// still protected from a runaway fingerprint. envIntZeroOK, not
 		// envIntPositive, because 0 is a meaningful value here (sampling off)
