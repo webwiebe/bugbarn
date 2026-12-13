@@ -2,6 +2,8 @@ package config
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -135,9 +137,24 @@ func (c Config) IsProduction() bool {
 	return strings.EqualFold(c.Environment, "production")
 }
 
-// Load reads configuration from environment variables and config files.
-func Load() Config {
+// Load reads configuration from environment variables and config files in
+// three steps: readConfig takes every value as set, applyDerivedDefaults fills
+// the settings that default to another one, and validate rejects a
+// combination the process cannot run with. A validation failure returns the
+// error; the caller decides what to do with it.
+func Load() (Config, error) {
 	loadConfigFiles()
+	cfg := readConfig()
+	cfg.applyDerivedDefaults()
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// readConfig reads every setting as the environment gives it. A setting that
+// defaults to another one stays empty here; applyDerivedDefaults fills it.
+func readConfig() Config {
 
 	walPolicy := sqlitedb.DefaultCheckpointPolicy()
 	walBusyMS := walPolicy.TruncateBusyTimeout.Milliseconds()
@@ -197,30 +214,40 @@ func Load() Config {
 	cfg.Compact, cfg.BrandTraceSiteKey = parseCompactConfig(), os.Getenv("BUGBARN_BRANDTRACE_SITE_KEY")
 	cfg.SilenceRules, cfg.SilenceProject = os.Getenv("BUGBARN_SILENCE_RULES"), getenv("BUGBARN_SILENCE_PROJECT", "infra")
 
-	loadMail(&cfg)
-	loadIngestHealth(&cfg)
-	loadWebLogins(&cfg)
-
-	validateMode(cfg)
+	readMail(&cfg)
+	readIngestHealth(&cfg)
+	readWebLogins(&cfg)
 	return cfg
 }
 
-// loadMail reads the admin recipient and the daily mail budget shared by every
-// mail path. It needs cfg.Digest.
-func loadMail(cfg *Config) {
+// applyDerivedDefaults fills each setting that defaults to another one. The
+// order is part of the contract: IngestAlertEmail falls back to AdminAlertEmail,
+// which falls back to the digest recipient, so the admin recipient is resolved
+// first.
+func (c *Config) applyDerivedDefaults() {
 	// Global admin alert recipient. Production errors across all projects are
 	// mailed here, other new issues join the daily summary. Falls back to the
 	// weekly-digest recipient so a single SMTP setup covers both.
-	cfg.AdminAlertEmail = os.Getenv("BUGBARN_ADMIN_ALERT_EMAIL")
-	if cfg.AdminAlertEmail == "" {
-		cfg.AdminAlertEmail = cfg.Digest.Mail.To
+	if c.AdminAlertEmail == "" {
+		c.AdminAlertEmail = c.Digest.Mail.To
 	}
+	// Out-of-band alerting defaults to the admin recipient so an instance that
+	// already mails alerts gets the stall alarm without new config.
+	if c.IngestAlertEmail == "" {
+		c.IngestAlertEmail = c.AdminAlertEmail
+	}
+}
+
+// readMail reads the admin recipient as set and the daily mail budget shared by
+// every mail path.
+func readMail(cfg *Config) {
+	cfg.AdminAlertEmail = os.Getenv("BUGBARN_ADMIN_ALERT_EMAIL")
 	cfg.MailDailyLimit = envIntPositive("BUGBARN_MAIL_DAILY_LIMIT", 10)
 }
 
-// loadWebLogins reads the admin login and the optional smoke login (both
+// readWebLogins reads the admin login and the optional smoke login (both
 // empty means the smoke login is disabled).
-func loadWebLogins(cfg *Config) {
+func readWebLogins(cfg *Config) {
 	cfg.AdminUsername = os.Getenv("BUGBARN_ADMIN_USERNAME")
 	cfg.AdminPassword = os.Getenv("BUGBARN_ADMIN_PASSWORD")
 	cfg.AdminPasswordBcrypt = os.Getenv("BUGBARN_ADMIN_PASSWORD_BCRYPT")
@@ -228,15 +255,10 @@ func loadWebLogins(cfg *Config) {
 	cfg.SmokePasswordHash = os.Getenv("BUGBARN_SMOKE_PASSWORD_HASH")
 }
 
-// loadIngestHealth reads the ingest-health monitor's settings. Out-of-band
-// alerting defaults to the admin recipient so an instance that already mails
-// alerts gets the stall alarm without new config.
-func loadIngestHealth(cfg *Config) {
+// readIngestHealth reads the ingest-health monitor's settings as set.
+func readIngestHealth(cfg *Config) {
 	cfg.IngestAlertWebhookURL = os.Getenv("BUGBARN_INGEST_ALERT_WEBHOOK_URL")
 	cfg.IngestAlertEmail = os.Getenv("BUGBARN_INGEST_ALERT_EMAIL")
-	if cfg.IngestAlertEmail == "" {
-		cfg.IngestAlertEmail = cfg.AdminAlertEmail
-	}
 	// 0 (unset) lets the monitor apply its 30m default.
 	cfg.IngestStaleAfter = envDurationSeconds("BUGBARN_INGEST_STALE_AFTER_SECONDS", 0)
 	cfg.WriterSpoolDir = os.Getenv("BUGBARN_WRITER_SPOOL_DIR")
@@ -282,19 +304,18 @@ func defaultFromName(environment string) string {
 	}
 }
 
-// validateMode enforces the allowed CQRS modes; it aborts the process on a
-// misconfiguration, matching the original fail-fast behavior at startup.
-func validateMode(cfg Config) {
-	switch cfg.Mode {
+// validate rejects a configuration the process cannot run with: an unknown
+// CQRS mode, or a reader without a writer to forward to.
+func (c Config) validate() error {
+	switch c.Mode {
 	case "", "writer", "reader":
 	default:
-		slog.Error(`invalid BUGBARN_MODE: must be "", "writer", or "reader"`, "mode", cfg.Mode)
-		os.Exit(1)
+		return fmt.Errorf(`invalid BUGBARN_MODE %q: must be "", "writer", or "reader"`, c.Mode)
 	}
-	if cfg.Mode == "reader" && cfg.WriterURL == "" {
-		slog.Error(`BUGBARN_WRITER_URL is required when BUGBARN_MODE is "reader"`)
-		os.Exit(1)
+	if c.Mode == "reader" && c.WriterURL == "" {
+		return errors.New(`BUGBARN_WRITER_URL is required when BUGBARN_MODE is "reader"`)
 	}
+	return nil
 }
 
 // parseCSVEnv splits a comma-separated env var into trimmed, non-empty values.
