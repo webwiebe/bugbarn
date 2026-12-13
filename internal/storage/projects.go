@@ -12,23 +12,34 @@ import (
 
 // CreateProject inserts a new project row; returns an error if the slug already exists.
 func (s *ProjectStore) CreateProject(ctx context.Context, name, slug string) (domain.Project, error) {
+	return s.create(ctx, name, slug, "active", "CreateProject")
+}
+
+// CreateProjectPending inserts a new project with status=pending.
+func (s *ProjectStore) CreateProjectPending(ctx context.Context, slug string) (domain.Project, error) {
+	return s.create(ctx, slug, slug, "pending", "CreateProjectPending")
+}
+
+// create inserts one project row with the given status. op names the public
+// method in the errors it returns.
+func (s *ProjectStore) create(ctx context.Context, name, slug, status, op string) (domain.Project, error) {
 	prefix, err := s.uniqueIssuePrefix(ctx, slug)
 	if err != nil {
-		return domain.Project{}, wrapErr(err, "CreateProject")
+		return domain.Project{}, wrapErr(err, op)
 	}
 	now := formatTime(time.Now().UTC())
 	res, err := s.db.ExecContext(ctx, `
-INSERT INTO projects (name, slug, status, issue_prefix, issue_counter, created_at) VALUES (?, ?, 'active', ?, 0, ?)`,
-		name, slug, prefix, now,
+INSERT INTO projects (name, slug, status, issue_prefix, issue_counter, created_at) VALUES (?, ?, ?, ?, 0, ?)`,
+		name, slug, status, prefix, now,
 	)
 	if err != nil {
-		return domain.Project{}, wrapErr(err, "create project")
+		return domain.Project{}, wrapErr(err, op)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return domain.Project{}, wrapErr(err, "CreateProject")
+		return domain.Project{}, wrapErr(err, op)
 	}
-	return domain.Project{ID: id, Name: name, Slug: slug, Status: "active", IssuePrefix: prefix, CreatedAt: time.Now().UTC()}, nil
+	return domain.Project{ID: id, Name: name, Slug: slug, Status: status, IssuePrefix: prefix, CreatedAt: time.Now().UTC()}, nil
 }
 
 // ListProjects returns all projects ordered alphabetically by name.
@@ -80,30 +91,23 @@ func (s *ProjectStore) ProjectBySlug(ctx context.Context, slug string) (domain.P
 // If the slug matches a project alias, it returns the target project.
 // In read-only mode (db is nil), it returns an error instead of attempting creation.
 func (s *ProjectStore) EnsureProject(ctx context.Context, slug string) (domain.Project, error) {
-	p, err := s.ProjectBySlug(ctx, slug)
-	if err == nil {
-		return p, nil
-	}
-	// Check if slug is an alias.
-	targetID, aliasErr := s.ResolveAlias(ctx, slug)
-	if aliasErr == nil {
-		return s.ProjectByID(ctx, targetID)
-	}
-	if s.db == nil {
-		return domain.Project{}, apperr.NotFound("project not found (read-only)", nil)
-	}
-	return s.CreateProject(ctx, slug, slug)
+	return s.ensure(ctx, slug, func() (domain.Project, error) { return s.CreateProject(ctx, slug, slug) })
 }
 
 // EnsureProjectPending returns the project with the given slug, creating it
 // with status=pending if it does not exist. If the slug matches a project alias,
 // it returns the target project.
 func (s *ProjectStore) EnsureProjectPending(ctx context.Context, slug string) (domain.Project, error) {
+	return s.ensure(ctx, slug, func() (domain.Project, error) { return s.CreateProjectPending(ctx, slug) })
+}
+
+// ensure looks the slug up as a project, then as an alias, and calls create
+// only when neither exists and the store can write.
+func (s *ProjectStore) ensure(ctx context.Context, slug string, create func() (domain.Project, error)) (domain.Project, error) {
 	p, err := s.ProjectBySlug(ctx, slug)
 	if err == nil {
 		return p, nil
 	}
-	// Check if slug is an alias.
 	targetID, aliasErr := s.ResolveAlias(ctx, slug)
 	if aliasErr == nil {
 		return s.ProjectByID(ctx, targetID)
@@ -111,28 +115,7 @@ func (s *ProjectStore) EnsureProjectPending(ctx context.Context, slug string) (d
 	if s.db == nil {
 		return domain.Project{}, apperr.NotFound("project not found (read-only)", nil)
 	}
-	return s.CreateProjectPending(ctx, slug)
-}
-
-// CreateProjectPending inserts a new project with status=pending.
-func (s *ProjectStore) CreateProjectPending(ctx context.Context, slug string) (domain.Project, error) {
-	prefix, err := s.uniqueIssuePrefix(ctx, slug)
-	if err != nil {
-		return domain.Project{}, wrapErr(err, "CreateProjectPending")
-	}
-	now := formatTime(time.Now().UTC())
-	res, err := s.db.ExecContext(ctx, `
-INSERT INTO projects (name, slug, status, issue_prefix, issue_counter, created_at) VALUES (?, ?, 'pending', ?, 0, ?)`,
-		slug, slug, prefix, now,
-	)
-	if err != nil {
-		return domain.Project{}, wrapErr(err, "CreateProjectPending")
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return domain.Project{}, wrapErr(err, "CreateProjectPending")
-	}
-	return domain.Project{ID: id, Name: slug, Slug: slug, Status: "pending", IssuePrefix: prefix, CreatedAt: time.Now().UTC()}, nil
+	return create()
 }
 
 // DeleteProject removes the project and all related rows. Child rows are
