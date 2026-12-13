@@ -42,7 +42,7 @@ flowchart TD
     IH["Ingest Handler\ninternal/ingest/handler.go\n─\nAPI key validation\nbody size check (1 MiB default)\nwraps body as base64 spool.Record"]
     IQ["In-Memory Queue\n32 768-record channel\nflushed every 5 ms or 64 records"]
     SPOOL["Event Spool\ninternal/spool/\n─\n.data/spool/ingest.ndjson\nappend-only NDJSON\ncursor.json tracks offset\ndeadletter.ndjson on 3 failures"]
-    W["Background Worker\ncmd/bugbarn/main.go:runBackgroundWorker\nruns every ~1 s\n─\nReadRecordsFrom(offset)\nProcessRecord() — decode→normalise→scrub→fingerprint\nEnsureProject()\nSymbolicateEvent()\nPersistProcessedEvent()\nPublishIssueEvent()\nadvance cursor"]
+    W["Background Worker\ncmd/bugbarn/main.go:worker.RunSpoolWorker\nruns every ~1 s\n─\nReadRecordsFrom(offset)\nProcessRecord() — decode→normalise→scrub→fingerprint\nEnsureProject()\nSymbolicateEvent()\nPersistProcessedEvent()\nPublishIssueEvent()\nadvance cursor"]
     DB["SQLite (WAL mode)\n.data/bugbarn.db\n─\nprojects, issues, events,\nevent_facets, alerts,\nalert_firings, log_entries, …"]
     BUS["Domain Event Bus\ninternal/domainevents/Bus\nin-process pub/sub"]
     AE["Alert Evaluator\ninternal/alert/evaluator.go\n─\nnew_issue / regression /\nevent_count_exceeds\ncooldown check\nwebhook HTTP POST (3 retries)"]
@@ -69,7 +69,7 @@ flowchart TD
 |---|---|---|
 | Ingest Handler | `internal/ingest/handler.go` | Validate API key, enforce body size limit, wrap event as `spool.Record`, enqueue to in-memory channel, return 202 |
 | Spool | `internal/spool/spool.go` | Append-only NDJSON durability layer; cursor tracking; dead-letter file; 64 MiB rotation |
-| Background Worker | `cmd/bugbarn/main.go` (`runBackgroundWorker`) | Tick every second, drain spool, process and persist records, advance cursor, rotate spool |
+| Background Worker | `cmd/bugbarn/main.go` (`worker.RunSpoolWorker`) | Tick every second, drain spool, process and persist records, advance cursor, rotate spool |
 | Privacy Scrubber | `internal/privacy/scrub.go` | Redact sensitive keys and PII string patterns before fingerprinting and storage |
 | Normaliser | `internal/normalize/normalize.go` | Canonical form of exception types and messages for consistent grouping |
 | Fingerprinter | `internal/fingerprint/fingerprint.go` | SHA-256 over stable JSON material derived from exception type, message, stacktrace, and allowlisted context keys |
@@ -93,7 +93,7 @@ BugBarn runs as a single OS process. The table below lists every goroutine that 
 |---|---|---|
 | **HTTP server** | `main.go` | Accepts and handles all inbound HTTP connections; one goroutine per connection spawned by `net/http` |
 | **Ingest flusher** | `ingest.Handler.Start` | Drains the 32 768-record in-memory channel; flushes batches to the spool file every 5 ms or every 64 records |
-| **Background worker** | `main.go:runBackgroundWorker` | Ticks every second; reads new records from spool; processes, persists, and publishes domain events |
+| **Background worker** | `main.go` (`worker.RunSpoolWorker`) | Ticks every second; reads new records from spool; processes, persists, and publishes domain events |
 | **Alert webhook** | `alert/evaluator.go` (per firing) | Short-lived goroutine per alert firing; HTTP POST with retry; bounded by 30 s context |
 | **Digest scheduler** | `digest.StartScheduler` | Sleeps until the next configured weekday + hour; delivers weekly digest |
 | **Login limiter cleanup** | `api.Server.cleanupLoginLimiter` | Periodically evicts stale login attempt records from the in-memory map |
