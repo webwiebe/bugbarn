@@ -13,7 +13,9 @@ WORK="$(mktemp -d)"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 failures=0
+total=0
 check() { # name, exit status of the assertion just made
+  total=$((total + 1))
   if [ "$2" -eq 0 ]; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
 }
 
@@ -58,69 +60,89 @@ rc=0; sh "$SCRIPT" "$cache" 4 >/dev/null 2>"$WORK/err" || rc=$?
 check "a file that cannot be removed warns and exits 0" "$s"
 chmod u+w "$cache/b1"
 
-# --enter and --leave: a trim runs only when no other live pipeline uses the
-# cache. $$ is this test's own pid, which is alive; 999999 is not.
+# --enter and --leave: a trim runs only when no other pipeline holds the cache.
+# The guard is a flock on fd 9, which the caller opens; the quality step opens it
+# for its whole run. Each case runs the step in a subshell with its own fd 9.
 over() { # dir: six 1 MiB entries, over a 4 MiB cap
   for i in 1 2 3 4 5 6; do entry "$1" "c${i}0-d" 1 "20261101000$i"; done
 }
 count() { find "$1" -type f -name '*-d' | wc -l | tr -d ' '; }
+# free <lockfile>: succeeds when nobody holds any lock on it.
+free() { ( flock -n -x 8 ) 8>"$1" 2>/dev/null; }
+# holder <lockfile> <mode> <fifo>: a process that holds the lock in that mode until
+# something is written to the fifo. It creates <lockfile>.held once it has the lock.
+holder() {
+  ( exec 7>"$1"; flock "-$2" 7; : >"$1.held"; read -r _ <"$3" ) &
+  holder_pid=$!
+  i=0; while [ ! -f "$1.held" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -f "$1.held" ]
+}
+release() { echo go >"$1"; wait "$2"; }
 
-cache="$WORK/alone"; over "$cache"
-rc=0; sh "$SCRIPT" --enter "$cache" 4 11 $$ >"$WORK/out" 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && [ "$(cat "$cache.users/11")" = "$$" ]; } && s=0 || s=1
-check "--enter trims an unshared cache and registers the pid" "$s"
+if ! command -v flock >/dev/null 2>&1; then
+  echo "FAIL flock is not installed, the guard cannot be tested"; failures=$((failures + 1))
+fi
 
-cache="$WORK/shared"; over "$cache"; mkdir -p "$cache.users"; echo $$ >"$cache.users/10"
-rc=0; sh "$SCRIPT" --enter "$cache" 4 11 $$ >"$WORK/out" 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "trim skipped, 1 other" "$WORK/out" && [ -f "$cache.users/11" ]; } && s=0 || s=1
-check "--enter leaves the cache alone while another pipeline uses it, and registers" "$s"
+cache="$WORK/alone"; lock="$cache.lock"; over "$cache"
+rc=0
+( exec 9>"$lock"; sh "$SCRIPT" --enter "$cache" 4 >"$WORK/out" 2>&1; if free "$lock"; then echo FREE >>"$WORK/out"; fi ) || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && ! grep -q FREE "$WORK/out"; } && s=0 || s=1
+check "--enter trims an unshared cache and keeps a shared lock" "$s"
+free "$lock" && s=0 || s=1
+check "the lock is gone once the step's shell has ended" "$s"
 
-rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && [ ! -f "$cache.users/11" ] && grep -q "trim skipped, 1 other" "$WORK/out"; } && s=0 || s=1
-check "--leave unregisters and does not trim while another pipeline uses the cache" "$s"
+cache="$WORK/shared"; lock="$cache.lock"; over "$cache"; mkfifo "$WORK/f1"
+holder "$lock" s "$WORK/f1" && s=0 || s=1
+check "a test pipeline holds the shared lock" "$s"
+rc=0
+( exec 9>"$lock"; sh "$SCRIPT" --enter "$cache" 4 >"$WORK/out" 2>&1 ) || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "trim skipped, another pipeline" "$WORK/out"; } && s=0 || s=1
+check "--enter leaves the cache alone while another pipeline holds it" "$s"
 
-rm -f "$cache.users/10"
-rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
+rc=0
+( exec 9>"$lock"; flock -s 9; sh "$SCRIPT" --leave "$cache" 4 >"$WORK/out" 2>&1 ) || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "trim skipped, another pipeline" "$WORK/out"; } && s=0 || s=1
+check "--leave does not trim while another pipeline holds the cache" "$s"
+release "$WORK/f1" "$holder_pid"
+
+rc=0
+( exec 9>"$lock"; flock -s 9; sh "$SCRIPT" --leave "$cache" 4 >"$WORK/out" 2>&1 ) || rc=$?
 { [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ]; } && s=0 || s=1
-check "--leave by the last pipeline trims" "$s"
+check "--leave by the last pipeline drops its own lock and trims" "$s"
 
-cache="$WORK/stale"; over "$cache"; mkdir -p "$cache.users"
-echo 999999 >"$cache.users/7"; : >"$cache.users/8"
-rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && [ ! -f "$cache.users/7" ] && [ ! -f "$cache.users/8" ]; } && s=0 || s=1
-check "markers of dead pids and empty markers are ignored and removed" "$s"
+cache="$WORK/exclusive"; lock="$cache.lock"; over "$cache"; mkfifo "$WORK/f2"
+holder "$lock" x "$WORK/f2" && s=0 || s=1
+check "a test trim holds the exclusive lock" "$s"
+rc=0
+( exec 9>"$lock"; flock -n -s 9 ) 2>/dev/null || rc=$?
+[ "$rc" -ne 0 ] && s=0 || s=1
+check "a step cannot take the shared lock while a trim holds the exclusive one" "$s"
+release "$WORK/f2" "$holder_pid"
 
-cache="$WORK/old"; over "$cache"; mkdir -p "$cache.users"; echo $$ >"$cache.users/9"
-touch -t 202601010000 "$cache.users/9"
-rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ]; } && s=0 || s=1
-check "a marker older than three hours is stale" "$s"
+cache="$WORK/nofd"; over "$cache"
+rc=0; sh "$SCRIPT" --enter "$cache" 4 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "fd 9 is not open" "$WORK/out"; } && s=0 || s=1
+check "--enter without fd 9 warns and does not trim" "$s"
+rc=0; sh "$SCRIPT" --leave "$cache" 4 >"$WORK/out" 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "fd 9 is not open" "$WORK/out"; } && s=0 || s=1
+check "--leave without fd 9 warns and does not trim" "$s"
 
-cache="$WORK/deadlock"; over "$cache"; mkdir "$cache.lock"; touch -t 202601010000 "$cache.lock"
-rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ] && [ ! -d "$cache.lock" ]; } && s=0 || s=1
-check "a lock left by a dead process is cleared" "$s"
-
-cache="$WORK/held"; over "$cache"; mkdir "$cache.lock"
-rc=0; sh "$SCRIPT" --leave "$cache" 4 11 >"$WORK/out" 2>&1 & lp=$!
-sleep 1; rmdir "$cache.lock"; wait "$lp" || rc=$?
-{ [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 3 ]; } && s=0 || s=1
-check "a held lock is waited for, then the trim runs" "$s"
-
-rc=0; sh "$SCRIPT" --enter "$WORK/x" 4 11 >/dev/null 2>&1 || rc=$?
+rc=0; sh "$SCRIPT" --enter >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ] && s=0 || s=1
-check "--enter without a pid is a usage error" "$s"
-rc=0; sh "$SCRIPT" --leave "$WORK/x" 4 >/dev/null 2>&1 || rc=$?
+check "--enter without a directory is a usage error" "$s"
+rc=0; sh "$SCRIPT" --leave "$WORK/x" >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ] && s=0 || s=1
-check "--leave without an id is a usage error" "$s"
+check "--leave without a cap is a usage error" "$s"
 
 # The quality step registers its GOCACHE use on entry and trims on exit, pass or fail.
+grep -q 'exec 9>"\$GOCACHE.lock"' "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
+check "the quality step opens the lock file on fd 9" "$s"
 grep -q 'trim-go-cache.sh --enter "\$GOCACHE" ' "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
-check "the quality step registers as a cache user" "$s"
+check "the quality step takes the shared lock on entry" "$s"
 grep -q "trap 'sh scripts/trim-go-cache.sh --leave \"\$GOCACHE\" " "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
 check "the quality step leaves the cache on exit" "$s"
 grep -q "bash scripts/trim-go-cache_test.sh" "$REPO/.woodpecker/ci.yaml" && s=0 || s=1
 check "the quality step runs these tests" "$s"
 
-echo "$(( 19 - failures )) passed, $failures failed"
+echo "$(( total - failures )) passed, $failures failed"
 [ "$failures" -eq 0 ]
