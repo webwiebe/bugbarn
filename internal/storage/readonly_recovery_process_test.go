@@ -136,10 +136,18 @@ func (r *readerProcess) next(t *testing.T) string {
 
 // openReaderFixture opens a writer with one project and starts a reader that
 // has read once, so its connections are open.
+//
+// The writer opens without the background fingerprint migration (open with
+// autoMigrate=false). That goroutine reads through the writer process's own
+// connections, and any read there rebuilds the wal-index header the tests zero,
+// because only the writer process can. When the goroutine ran after the zeroing,
+// which a loaded CI host makes likely, the reader found a valid header, got no
+// 264 and the test failed with "want a retry". With no goroutine, the only
+// writer-process access after the zeroing is the one the test makes itself.
 func openReaderFixture(t *testing.T) (*Store, string, *readerProcess) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "bugbarn.db")
-	w, err := Open(path)
+	w, err := open(path, false)
 	if err != nil {
 		t.Fatalf("open writer: %v", err)
 	}
