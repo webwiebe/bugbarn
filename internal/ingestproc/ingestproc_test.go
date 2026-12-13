@@ -259,13 +259,13 @@ func TestConsumerRequeuesOnShutdown(t *testing.T) {
 // cycle through the queue forever.
 func TestHandledOutcomes(t *testing.T) {
 	t.Parallel()
-	for _, o := range []string{"success", "held", "parse_error", "decode_error", "dropped", "empty", "unknown_kind"} {
-		if !handled(o) {
+	for _, o := range []itemOutcome{"success", "held", "parse_error", "decode_error", "dropped", "empty", "unknown_kind"} {
+		if !o.final() {
 			t.Errorf("%q should be final", o)
 		}
 	}
-	for _, o := range []string{"persist_error", "transient_drop", "retry_exhausted", "insert_error"} {
-		if handled(o) {
+	for _, o := range []itemOutcome{"persist_error", "transient_drop", "retry_exhausted", "insert_error", "resolve_error"} {
+		if o.final() {
 			t.Errorf("%q is unfinished and must be requeued", o)
 		}
 	}
@@ -298,7 +298,7 @@ func TestResolveProjectSeparatesUnroutableFromTransient(t *testing.T) {
 		if outcome != "dropped" {
 			t.Errorf("outcome = %q, want %q", outcome, "dropped")
 		}
-		if !handled(outcome) {
+		if !outcome.final() {
 			t.Error("an unroutable item is final and must not be requeued forever")
 		}
 	})
@@ -324,7 +324,7 @@ func TestResolveProjectSeparatesUnroutableFromTransient(t *testing.T) {
 		if ok {
 			return // resolution won the race; nothing to assert
 		}
-		if handled(outcome) {
+		if outcome.final() {
 			t.Errorf("outcome %q would discard the item on shutdown; it must be requeued", outcome)
 		}
 	})

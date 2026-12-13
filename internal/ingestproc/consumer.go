@@ -212,7 +212,7 @@ func (c *Consumer) processBatch(ctx context.Context, items []queue.Item) bool {
 			return c.requeue(ctx, items[i:])
 		}
 		start := time.Now()
-		var outcome string
+		var outcome itemOutcome
 		switch item.Kind {
 		case queue.KindEvent:
 			outcome = c.persistEvent(ctx, item)
@@ -222,18 +222,18 @@ func (c *Consumer) processBatch(ctx context.Context, items []queue.Item) bool {
 			outcome = c.persistTelemetry(ctx, item)
 		default:
 			c.logger.Warn("dropping unknown queue item kind", "kind", item.Kind)
-			outcome = "unknown_kind"
+			outcome = outcomeUnknownKind
 		}
 		kind := item.Kind
 		if kind == "" {
 			kind = "unknown"
 		}
-		c.metrics.record(ctx, kind, outcome, float64(time.Since(start).Milliseconds()))
+		c.metrics.record(ctx, kind, string(outcome), float64(time.Since(start).Milliseconds()))
 
 		// Shutdown landed mid-item. Whether this one made it decides where the
 		// unfinished tail starts.
 		if ctx.Err() != nil {
-			if handled(outcome) {
+			if outcome.final() {
 				return c.requeue(ctx, items[i+1:])
 			}
 			return c.requeue(ctx, items[i:])
@@ -255,30 +255,30 @@ func (c *Consumer) processBatch(ctx context.Context, items []queue.Item) bool {
 //     inconsistent, and it discarded data we had already accepted.
 //
 // Returns ok=false with the outcome label to report when the item cannot be
-// resolved; "resolve_error" is deliberately not a final disposition, so a
+// resolved; outcomeResolveError is deliberately not a final disposition, so a
 // shutdown hands the item back to the queue instead of eating it.
-func (c *Consumer) resolveProject(ctx context.Context, item queue.Item) (domain.Project, string, bool) {
+func (c *Consumer) resolveProject(ctx context.Context, item queue.Item) (domain.Project, itemOutcome, bool) {
 	if item.ProjectSlug == "" {
 		// Error, not warn: this discards accepted log data, and selflog only
 		// self-reports at >= Error — at Warn the loss stays invisible.
 		c.logger.Error("dropping log item: no project slug",
 			"ingest_id", item.IngestID, "received_at", item.ReceivedAt)
-		return domain.Project{}, "dropped", false
+		return domain.Project{}, outcomeDropped, false
 	}
 	for attempt := 1; attempt <= consumerMaxRetries; attempt++ {
 		if proj, ok := c.proc.EnsureProjectForIngest(ctx, item.ProjectSlug); ok {
 			return proj, "", true
 		}
 		if ctx.Err() != nil {
-			return domain.Project{}, "transient_drop", false
+			return domain.Project{}, outcomeTransientDrop, false
 		}
 		if attempt < consumerMaxRetries && !waitBackoff(ctx, attempt) {
-			return domain.Project{}, "transient_drop", false
+			return domain.Project{}, outcomeTransientDrop, false
 		}
 	}
 	c.logger.Error("dropping log item: project unresolved after retries",
 		"project", item.ProjectSlug, "ingest_id", item.IngestID, "attempts", consumerMaxRetries)
-	return domain.Project{}, "resolve_error", false
+	return domain.Project{}, outcomeResolveError, false
 }
 
 // waitBackoff sleeps attempt*attempt*100ms before the next retry and reports
@@ -293,12 +293,32 @@ func waitBackoff(ctx context.Context, attempt int) bool {
 	}
 }
 
-// handled reports whether an outcome is a final disposition — persisted,
-// parked, or permanently unprocessable — so the item must not be requeued.
-// Anything else was simply not finished and is safe to hand back.
-func handled(outcome string) bool {
-	switch outcome {
-	case "success", "held", "parse_error", "decode_error", "dropped", "empty", "unknown_kind":
+// itemOutcome labels what became of one queue item. The string values are the
+// outcome label on the consumer metrics, so they must not change.
+type itemOutcome string
+
+const (
+	outcomeSuccess        itemOutcome = "success"
+	outcomeHeld           itemOutcome = "held"
+	outcomeParseError     itemOutcome = "parse_error"
+	outcomeDecodeError    itemOutcome = "decode_error"
+	outcomeDropped        itemOutcome = "dropped"
+	outcomeEmpty          itemOutcome = "empty"
+	outcomeUnknownKind    itemOutcome = "unknown_kind"
+	outcomePersistError   itemOutcome = "persist_error"
+	outcomeInsertError    itemOutcome = "insert_error"
+	outcomeTransientDrop  itemOutcome = "transient_drop"
+	outcomeRetryExhausted itemOutcome = "retry_exhausted"
+	outcomeResolveError   itemOutcome = "resolve_error"
+)
+
+// final reports whether an outcome is a final disposition: persisted, parked,
+// or permanently unprocessable. The item must not be requeued. Anything else
+// was simply not finished and is safe to hand back.
+func (o itemOutcome) final() bool {
+	switch o {
+	case outcomeSuccess, outcomeHeld, outcomeParseError, outcomeDecodeError,
+		outcomeDropped, outcomeEmpty, outcomeUnknownKind:
 		return true
 	}
 	return false
@@ -335,11 +355,11 @@ func (c *Consumer) requeue(ctx context.Context, items []queue.Item) bool {
 // persistEvent persists a single event item and returns a short outcome label
 // for telemetry (success, parse_error, persist_error, transient_drop,
 // decode_error).
-func (c *Consumer) persistEvent(ctx context.Context, item queue.Item) string {
+func (c *Consumer) persistEvent(ctx context.Context, item queue.Item) itemOutcome {
 	body, err := base64.StdEncoding.DecodeString(item.BodyBase64)
 	if err != nil {
 		c.logger.Error("decode event body", "ingest_id", item.IngestID, "error", err)
-		return "decode_error"
+		return outcomeDecodeError
 	}
 	record := spool.Record{
 		IngestID:      item.IngestID,
@@ -354,12 +374,12 @@ func (c *Consumer) persistEvent(ctx context.Context, item queue.Item) string {
 		res := c.proc.PersistRecord(ctx, record)
 		switch res.Outcome {
 		case OutcomeSuccess:
-			return "success"
+			return outcomeSuccess
 		case OutcomeHeld:
-			return "held"
+			return outcomeHeld
 		case OutcomeParseError:
 			c.logger.Error("drop unparseable event", "ingest_id", item.IngestID, "error", res.Err)
-			return "parse_error"
+			return outcomeParseError
 		case OutcomePersistError:
 			// On shutdown the caller requeues this item, so it is not dropped
 			// and must not be reported as an error — that log is what filed
@@ -367,33 +387,33 @@ func (c *Consumer) persistEvent(ctx context.Context, item queue.Item) string {
 			if ctx.Err() == nil {
 				c.logger.Error("drop event after persist error", "ingest_id", item.IngestID, "error", res.Err)
 			}
-			return "persist_error"
+			return outcomePersistError
 		case OutcomeTransient:
 			if ctx.Err() != nil {
-				return "transient_drop"
+				return outcomeTransientDrop
 			}
 			c.logger.Info("transient persist failure, retrying", "ingest_id", item.IngestID, "attempt", attempt, "error", res.Err)
 			if !waitBackoff(ctx, attempt) {
-				return "transient_drop"
+				return outcomeTransientDrop
 			}
 		}
 	}
 	c.logger.Error("drop event after exhausting retries", "ingest_id", item.IngestID)
-	return "retry_exhausted"
+	return outcomeRetryExhausted
 }
 
 // persistLog persists a single log item and returns a short outcome label for
 // telemetry (success, dropped, empty, decode_error, insert_error,
 // retry_exhausted).
-func (c *Consumer) persistLog(ctx context.Context, item queue.Item) string {
+func (c *Consumer) persistLog(ctx context.Context, item queue.Item) itemOutcome {
 	if c.logs == nil {
 		c.logger.Warn("dropping log item: no log inserter configured", "project", item.ProjectSlug)
-		return "dropped"
+		return outcomeDropped
 	}
 	body, err := base64.StdEncoding.DecodeString(item.BodyBase64)
 	if err != nil {
 		c.logger.Error("decode log body", "project", item.ProjectSlug, "error", err)
-		return "decode_error"
+		return outcomeDecodeError
 	}
 	proj, outcome, ok := c.resolveProject(ctx, item)
 	if !ok {
@@ -414,35 +434,35 @@ func (c *Consumer) persistLog(ctx context.Context, item queue.Item) string {
 		if err := c.proc.Hold(ctx, held); err != nil {
 			return "held_error"
 		}
-		return "held"
+		return outcomeHeld
 	}
 	projectID := proj.ID
 	entries := logparse.ParseBody(body, item.ContentType, projectID)
 	if len(entries) == 0 {
-		return "empty"
+		return outcomeEmpty
 	}
 	return c.insertLogs(ctx, item.ProjectSlug, entries)
 }
 
 // insertLogs inserts the entries, retrying a transient failure with a growing
 // backoff, and returns the outcome label persistLog reports.
-func (c *Consumer) insertLogs(ctx context.Context, slug string, entries []domain.LogEntry) string {
+func (c *Consumer) insertLogs(ctx context.Context, slug string, entries []domain.LogEntry) itemOutcome {
 	for attempt := 1; attempt <= consumerMaxRetries; attempt++ {
 		err := c.logs.Insert(ctx, entries)
 		if err == nil {
-			return "success"
+			return outcomeSuccess
 		}
 		if !storage.IsTransient(err) {
 			c.logger.Error("drop logs after insert error", "project", slug, "count", len(entries), "error", err)
-			return "insert_error"
+			return outcomeInsertError
 		}
 		if ctx.Err() != nil {
-			return "transient_drop"
+			return outcomeTransientDrop
 		}
 		if !waitBackoff(ctx, attempt) {
-			return "transient_drop"
+			return outcomeTransientDrop
 		}
 	}
 	c.logger.Error("drop logs after exhausting retries", "project", slug, "count", len(entries))
-	return "retry_exhausted"
+	return outcomeRetryExhausted
 }
