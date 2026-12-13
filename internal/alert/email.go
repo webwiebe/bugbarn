@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"html"
+	htmltemplate "html/template"
 	"text/template"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
@@ -41,7 +41,7 @@ func (d *Deliverer) fireEmail(ctx context.Context, rule Rule, issue domain.Issue
 	if err := alertPlainTmpl.Execute(&plain, data); err != nil {
 		return fmt.Errorf("render plain: %w", err)
 	}
-	if err := alertHTMLTmpl.Execute(&htmlBuf, data.escaped()); err != nil {
+	if err := alertHTMLTmpl.Execute(&htmlBuf, data); err != nil {
 		return fmt.Errorf("render html: %w", err)
 	}
 
@@ -106,28 +106,6 @@ type alertMailData struct {
 	Sparkline       []sparkBar
 }
 
-// escaped returns a copy with all free-text string fields HTML-escaped, for
-// safe interpolation into the (text/template-based) HTML email. Numeric and
-// sparkline fields are inherently safe and left untouched. The plain-text
-// template renders from the unescaped original.
-func (d alertMailData) escaped() alertMailData {
-	e := d
-	e.AlertName = html.EscapeString(d.AlertName)
-	e.Origin = html.EscapeString(d.Origin)
-	e.Condition = html.EscapeString(d.Condition)
-	e.Severity = html.EscapeString(d.Severity)
-	e.Title = html.EscapeString(d.Title)
-	e.Project = html.EscapeString(d.Project)
-	e.Message = html.EscapeString(d.Message)
-	e.Location = html.EscapeString(d.Location)
-	e.Environment = html.EscapeString(d.Environment)
-	e.Release = html.EscapeString(d.Release)
-	// IssueURL is a server-built absolute URL (scheme + host + issue ID); leave as-is.
-	// Numeric (EventCount, RegressionCount), server-formatted (FirstSeen, LastSeen)
-	// and Sparkline fields are not attacker-influenced free text and stay as-is.
-	return e
-}
-
 func conditionLabel(condition string) string {
 	switch condition {
 	case "new_issue":
@@ -165,7 +143,9 @@ at {{.Location}}
 {{end}}{{if .IssueURL}}
 View issue: {{.IssueURL}}{{end}}`))
 
-var alertHTMLTmpl = template.Must(template.New("alert-html").Parse(
+// alertHTMLTmpl is an html/template, so every field is escaped for the
+// context it lands in (text, attribute, URL) without the caller doing it.
+var alertHTMLTmpl = htmltemplate.Must(htmltemplate.New("alert-html").Parse(
 	`<!DOCTYPE html>
 <html>
 <body style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">

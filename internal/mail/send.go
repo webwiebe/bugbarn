@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
 	"net/smtp"
 	"net/textproto"
 	"strings"
+	"syscall"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -30,23 +32,6 @@ func init() {
 		metric.WithDescription("Digest email delivery attempts, by outcome and attempt number."),
 		metric.WithUnit("{attempt}"),
 	)
-}
-
-// transientSMTPError returns true for network-level errors that are safe to
-// retry. Auth failures and permanent rejections return false so we fail fast.
-func transientSMTPError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	for _, marker := range []string{
-		"ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "connection reset", "broken pipe", "socket", "i/o timeout",
-	} {
-		if strings.Contains(msg, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 // Send sends the message with up to 3 attempts, retrying only on
@@ -94,8 +79,8 @@ func deliver(ctx context.Context, mc Config, m message) error {
 	if err == nil {
 		return nil
 	}
-	class, code := classifyError(err)
-	me := &Error{Class: class, Code: code}
+	failure := classifyError(err)
+	me := &Error{Class: failure.Class, Code: failure.Code}
 	// Keep context cancellation visible to errors.Is; the sentinels carry no text.
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -145,12 +130,13 @@ func attemptDelivery(ctx context.Context, mc Config, m message) error {
 		if lastErr == nil {
 			return nil
 		}
-		if !transientSMTPError(lastErr) {
+		failure := classifyError(lastErr)
+		if !failure.Transient {
 			return lastErr
 		}
 		if attempt < len(delays)-1 {
 			slog.Warn("digest mailer: transient error, retrying",
-				"attempt", attempt+1, "max_attempts", 3, "retry_in", delay, "error_class", errorClass(lastErr))
+				"attempt", attempt+1, "max_attempts", 3, "retry_in", delay, "error_class", failure.Class)
 			select {
 			case <-ctx.Done():
 				return lastErr
@@ -247,38 +233,63 @@ func writeMessage(client *smtp.Client, from string, to []string, msg []byte) err
 	return client.Quit()
 }
 
-// classifyError maps a send error to a low-cardinality class and, for SMTP
-// replies, the numeric code. It never returns the error text.
-func classifyError(err error) (class string, code int) {
+// sendFailure is what one failed send attempt comes to: a low-cardinality
+// class, the SMTP reply code when there was one, and whether a later attempt
+// can succeed.
+type sendFailure struct {
+	Class string
+	Code  int
+	// Transient marks a failure worth retrying: a network fault or a 4xx
+	// reply. Auth failures, permanent rejections and certificate errors are
+	// not, so they fail fast.
+	Transient bool
+}
+
+// classifyError maps a send error to its sendFailure. It never returns the
+// error text, and decides from types and codes rather than from the message.
+func classifyError(err error) sendFailure {
 	var tpErr *textproto.Error
 	if errors.As(err, &tpErr) {
 		switch {
 		case tpErr.Code == 530 || tpErr.Code == 534 || tpErr.Code == 535:
-			return "auth", tpErr.Code
+			return sendFailure{Class: "auth", Code: tpErr.Code}
 		case tpErr.Code >= 400 && tpErr.Code < 500:
-			return "temporary_rejection", tpErr.Code
+			return sendFailure{Class: "temporary_rejection", Code: tpErr.Code, Transient: true}
 		default:
-			return "permanent_rejection", tpErr.Code
+			return sendFailure{Class: "permanent_rejection", Code: tpErr.Code}
 		}
 	}
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return "timeout", 0
+		return sendFailure{Class: "timeout", Transient: true}
 	}
 	var tlsErr *tls.CertificateVerificationError
 	if errors.As(err, &tlsErr) {
-		return "tls", 0
+		return sendFailure{Class: "tls"}
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
-		return "connect", 0
+		return sendFailure{Class: "connect", Transient: true}
 	}
-	return "other", 0
+	return sendFailure{Class: "other", Transient: transientCause(err)}
 }
 
-func errorClass(err error) string {
-	class, _ := classifyError(err)
-	return class
+// transientCause reports whether err carries a connection-level cause that a
+// retry can outlive: a refused, reset, aborted or timed-out connection, a
+// broken pipe, an unreachable host, a failed lookup, or a connection cut off
+// or closed mid-conversation.
+func transientCause(err error) bool {
+	for _, errno := range []syscall.Errno{
+		syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED, syscall.EPIPE,
+		syscall.ETIMEDOUT, syscall.EHOSTUNREACH, syscall.ENETUNREACH,
+	} {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 
 // sendMailTraced wraps a single SMTP send attempt in a span, recording the
@@ -295,15 +306,15 @@ func sendMailTraced(ctx context.Context, host string, attempt int, send func() e
 	if err := send(); err != nil {
 		// Record the class and reply code only. The relay's text can quote the
 		// recipient address or the account name, and spans outlive the mail.
-		class, code := classifyError(err)
-		span.SetAttributes(attribute.String("error.class", class))
-		if code != 0 {
-			span.SetAttributes(attribute.Int("smtp.code", code))
+		failure := classifyError(err)
+		span.SetAttributes(attribute.String("error.class", failure.Class))
+		if failure.Code != 0 {
+			span.SetAttributes(attribute.Int("smtp.code", failure.Code))
 		}
-		span.SetStatus(codes.Error, class)
+		span.SetStatus(codes.Error, failure.Class)
 		emailDeliveryCounter.Add(ctx, 1, metric.WithAttributes(
 			attribute.String("outcome", "error"),
-			attribute.String("error_class", class),
+			attribute.String("error_class", failure.Class),
 			attribute.Int("attempt", attempt),
 		))
 		return err

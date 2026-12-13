@@ -127,7 +127,7 @@ func TestDeliverEmailCancelledContextDoesNotDial(t *testing.T) {
 func TestDeliverEmailRetryBackoffIsInterruptible(t *testing.T) {
 	t.Parallel()
 
-	// Nothing listening -> connection refused, which transientSMTPError treats
+	// Nothing listening -> connection refused, which classifyError treats
 	// as retryable, so the backoff path is exercised.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -149,19 +149,6 @@ func TestDeliverEmailRetryBackoffIsInterruptible(t *testing.T) {
 	// Total backoff is 1s+3s; without the ctx-aware select this would run ~4s.
 	if elapsed > 3*time.Second {
 		t.Errorf("took %v — backoff did not observe the context", elapsed)
-	}
-}
-
-func TestTransientSMTPError(t *testing.T) {
-	t.Parallel()
-	if transientSMTPError(nil) {
-		t.Error("nil is not transient")
-	}
-	if !transientSMTPError(errors.New("dial tcp: i/o timeout")) {
-		t.Error("i/o timeout should be transient")
-	}
-	if transientSMTPError(errors.New("535 authentication failed")) {
-		t.Error("auth failure must not be retried")
 	}
 }
 
