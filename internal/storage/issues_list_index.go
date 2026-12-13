@@ -8,23 +8,86 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
+// listShape is what the list's four consumers read: the ORDER BY, the status
+// condition, the index hint and the span label. It is computed once from the
+// filter and the request scope, so those four cannot read the status and sort
+// differently. A status or sort outside the domain constants is folded into the
+// value the SQL already treated it as: no status filter, last_seen order.
+type listShape struct {
+	status      domain.IssueStatus
+	sort        domain.IssueSort
+	allProjects bool
+	hasGroup    bool
+	facets      int
+}
+
+// newListShape reads the filter's status and sort and the scope of the request.
+func newListShape(filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int) listShape {
+	l := listShape{allProjects: allProjects, hasGroup: hasGroupFilter, facets: facetFilters}
+	switch filter.Status {
+	case domain.IssueStatusOpen, domain.IssueStatusRegressed, domain.IssueStatusMuted, domain.IssueStatusResolved:
+		l.status = filter.Status
+	default:
+		l.status = domain.IssueStatusAll
+	}
+	switch filter.Sort {
+	case domain.IssueSortFirstSeen, domain.IssueSortEventCount:
+		l.sort = filter.Sort
+	default:
+		l.sort = domain.IssueSortLastSeen
+	}
+	return l
+}
+
+// defaultOrder reports whether the list sorts by last_seen, the order the
+// covering indexes are built in.
+func (l listShape) defaultOrder() bool { return l.sort == domain.IssueSortLastSeen }
+
+// orderBy is the ORDER BY clause. The open list puts regressed issues first.
+func (l listShape) orderBy() string {
+	var orderBy string
+	switch l.sort {
+	case domain.IssueSortFirstSeen:
+		orderBy = "i.first_seen DESC, i.id DESC"
+	case domain.IssueSortEventCount:
+		orderBy = "i.event_count DESC, i.id DESC"
+	default:
+		orderBy = "i.last_seen DESC, i.id DESC"
+	}
+	if l.status == domain.IssueStatusOpen {
+		orderBy = "(CASE WHEN i.status = 'regressed' THEN 0 ELSE 1 END), " + orderBy
+	}
+	return orderBy
+}
+
+// statusCondition is the WHERE condition for the status filter, and false when
+// the list has none.
+func (l listShape) statusCondition() (string, bool) {
+	switch l.status {
+	case domain.IssueStatusOpen:
+		return "i.status IN ('unresolved', 'regressed')", true
+	case domain.IssueStatusRegressed:
+		// Open issues that came back after a resolve or an until-regression mute.
+		return "i.status IN ('unresolved', 'regressed') AND i.regression_count > 0", true
+	case domain.IssueStatusMuted:
+		return "i.status = 'muted'", true
+	case domain.IssueStatusResolved:
+		return "i.status = 'resolved'", true
+	}
+	return "", false
+}
+
 // allListIndexName is the covering last_seen index (00032) behind the list
 // without a status filter. Without table statistics the planner prefers the
 // unique (project_id, fingerprint) index there and sorts every issue in a
 // temporary b-tree.
 const allListIndexName = "idx_issues_last_seen_cover"
 
-// useAllListIndex reports whether the list is the all-projects list with no
+// usesAllListIndex reports whether the list is the all-projects list with no
 // status filter in the default order, the one shape idx_issues_last_seen_cover
 // serves.
-func useAllListIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int) bool {
-	if filter.Status != "" && filter.Status != "all" {
-		return false
-	}
-	if !allProjects || hasGroupFilter || facetFilters > 0 {
-		return false
-	}
-	return filter.Sort != "first_seen" && filter.Sort != "event_count"
+func (l listShape) usesAllListIndex() bool {
+	return l.status == domain.IssueStatusAll && l.allProjects && !l.hasGroup && l.facets == 0 && l.defaultOrder()
 }
 
 // indexInUse reports whether the schema has the named index. A reader can run
@@ -48,28 +111,23 @@ func (s *core) indexInUse(ctx context.Context, name string, seen *atomic.Bool) b
 // one project: project_id, then the open list's order, then the list columns.
 const projectOpenIndexName = "idx_issues_project_open_cover"
 
-// useProjectOpenIndex reports whether the list is the open list of one project
+// usesProjectOpenIndex reports whether the list is the open list of one project
 // in the default order.
-func useProjectOpenIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int) bool {
-	if filter.Status != "open" || allProjects || hasGroupFilter || facetFilters > 0 {
-		return false
-	}
-	return filter.Sort != "first_seen" && filter.Sort != "event_count"
+func (l listShape) usesProjectOpenIndex() bool {
+	return l.status == domain.IssueStatusOpen && !l.allProjects && !l.hasGroup && l.facets == 0 && l.defaultOrder()
 }
 
 // listIndexHint adds INDEXED BY to the list's FROM clause for the shapes that
 // have a covering order index, and leaves it alone for every other.
-func (s *core) listIndexHint(
-	ctx context.Context, fromClause string, filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int,
-) string {
+func (s *core) listIndexHint(ctx context.Context, fromClause string, shape listShape) string {
 	name := ""
 	switch {
-	case useOpenOrderIndex(filter, allProjects, hasGroupFilter, facetFilters):
+	case shape.usesOpenOrderIndex():
 		name = s.openOrderIndexInUse(ctx)
-	case useAllListIndex(filter, allProjects, hasGroupFilter, facetFilters) &&
+	case shape.usesAllListIndex() &&
 		s.indexInUse(ctx, allListIndexName, &s.allListIndex):
 		name = allListIndexName
-	case useProjectOpenIndex(filter, allProjects, hasGroupFilter, facetFilters) &&
+	case shape.usesProjectOpenIndex() &&
 		s.indexInUse(ctx, projectOpenIndexName, &s.projectOpenIndex):
 		name = projectOpenIndexName
 	}
@@ -79,15 +137,15 @@ func (s *core) listIndexHint(
 	return strings.Replace(fromClause, "issues i", "issues i INDEXED BY "+name, 1)
 }
 
-// queryShape names the plan-relevant shape of a list query for its span: whether
+// label names the plan-relevant shape of a list query for its span: whether
 // the order index is named, and which sort and status filter apply. The span
 // shows which variant production ran without its text.
-func queryShape(fromClause string, filter domain.IssueFilter) string {
-	shape := "default"
+func (l listShape) label(fromClause string) string {
+	variant := "default"
 	if strings.Contains(fromClause, "INDEXED BY idx_issues_") {
-		shape = "order_index"
+		variant = "order_index"
 	}
-	return shape + "|status=" + filter.Status + "|sort=" + filter.Sort
+	return variant + "|status=" + string(l.status) + "|sort=" + string(l.sort)
 }
 
 // The open list's order index, newest first. idx_issues_open_cover (00031)
@@ -102,15 +160,12 @@ const (
 	legacyOpenOrderIndexName = "idx_issues_open_order"
 )
 
-// useOpenOrderIndex reports whether the list is the all-projects open list in
+// usesOpenOrderIndex reports whether the list is the all-projects open list in
 // the default order, the one shape idx_issues_open_order serves. The planner
 // does not pick that index on its own without table statistics, so the query
 // names it.
-func useOpenOrderIndex(filter domain.IssueFilter, allProjects, hasGroupFilter bool, facetFilters int) bool {
-	if filter.Status != "open" || !allProjects || hasGroupFilter || facetFilters > 0 {
-		return false
-	}
-	return filter.Sort != "first_seen" && filter.Sort != "event_count"
+func (l listShape) usesOpenOrderIndex() bool {
+	return l.status == domain.IssueStatusOpen && l.allProjects && !l.hasGroup && l.facets == 0 && l.defaultOrder()
 }
 
 // openOrderIndexInUse names the best order index the schema has, or "" when

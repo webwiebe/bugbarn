@@ -144,14 +144,14 @@ first, then `last_seen DESC, id DESC`, followed by every column the list reads. 
 `idx_issues_open_list` (00030) and `idx_issues_open_order` (00028) were dropped by 00033;
 `openOrderIndexInUse` still picks the best one the schema has, for a reader that runs before the writer's migrations. The query
 names the index (`INDEXED BY`), because without table statistics the planner prefers
-`idx_issues_status_regression`, and then sorts every open issue. `useOpenOrderIndex` limits the hint
+`idx_issues_status_regression`, and then sorts every open issue. `listShape.usesOpenOrderIndex` limits the hint
 to the one query shape the index serves, and a missing index leaves the hint out (a reader can run
 newer code than the writer's migrations).
 
 The list without a status filter (`status` empty or `all`, no project, group or facet, default order) reads
 `idx_issues_last_seen_cover` (00032): `last_seen DESC, id DESC` and the same list columns, over every status. Without
 it the planner scans the `(project_id, fingerprint)` unique index, reads every issue's table row and sorts them in a
-temporary b-tree (1.1 to 4.1 s in production after v0.236.406). `listIndexHint` (`issues_list_index.go`, which holds every list-index name and rule, including `queryShape`) picks the
+temporary b-tree (1.1 to 4.1 s in production after v0.236.406). `listIndexHint` (`issues_list_index.go`, which holds every list-index name and rule, including `listShape`, which reads the filter once for the order, the status condition, the hint and the span label) picks the
 index per query shape and leaves the hint out when the schema lacks it. The open list of one project reads
 `idx_issues_project_open_cover` (00033: `project_id`, the open order, the list columns). Other shapes (`resolved`, `muted`,
 `regressed`, a group, `first_seen` or `event_count` order) still use the status or project indexes and a
@@ -173,7 +173,7 @@ List and count spans carry `db.acquire_ms`, `db.prepare_ms`, `db.first_row_ms` a
 (`queryTimed`, `query_timing.go`): the driver's own span ends before SQLite runs the statement, so
 the step cost shows only in `first_row_ms`. `db.plan` holds the statement's query plan.
 
-The index expression and `issueOrderBy` must stay identical;
+The index expression and `listShape.orderBy` must stay identical;
 `TestOpenIssueListUsesOrderIndex` fails when they drift. On 150k synthetic issues the list went
 from 390 ms to 4 ms and the all-projects status count from 106 ms to 13 ms. The status count
 groups on the raw `regression_count` so rows come out of the index already grouped.

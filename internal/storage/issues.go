@@ -26,8 +26,6 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 		}
 		span.End()
 	}()
-	orderBy := issueOrderBy(filter)
-
 	facetFilters := collectFacetFilters(filter)
 
 	projectID, ok := domain.ProjectIDFromContext(ctx)
@@ -38,17 +36,18 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 
 	groupIDs, hasGroupFilter := domain.ProjectIDsFromContext(ctx)
 
-	conditions, whereArgs := issueWhereConditions(filter, projectID, allProjects, groupIDs, hasGroupFilter)
+	shape := newListShape(filter, allProjects, hasGroupFilter, len(facetFilters))
+	conditions, whereArgs := issueWhereConditions(filter, shape, projectID, groupIDs)
 
 	// fromArgs holds bindings for subquery ?-placeholders in the FROM clause.
 	// They must come before whereArgs in the final args slice.
 	fromClause, fromArgs := buildIssueFromClause(facetFilters, projectID)
-	fromClause = s.listIndexHint(ctx, fromClause, filter, allProjects, hasGroupFilter, len(facetFilters))
+	fromClause = s.listIndexHint(ctx, fromClause, shape)
 
 	// Combine: subquery bindings first (appear in FROM clause), then WHERE bindings.
 	args := append(fromArgs, whereArgs...)
 
-	sqlQuery := buildIssueListQuery(fromClause, conditions, orderBy, filter)
+	sqlQuery := buildIssueListQuery(fromClause, conditions, shape.orderBy(), filter)
 
 	began := time.Now()
 	rows, err := s.queryTimed(ctx, sqlQuery, args...)
@@ -70,7 +69,7 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 		attribute.Int("db.bytes_read", bytesRead),
 		attribute.Int64("db.query_scan_ms", time.Since(began).Milliseconds()),
 		attribute.Bool("db.lean", filter.Lean),
-		attribute.String("db.query_shape", queryShape(fromClause, filter)),
+		attribute.String("db.query_shape", shape.label(fromClause)),
 		attribute.String("db.plan", s.queryPlanText(ctx, sqlQuery, args...)),
 	)
 	rows.annotate(span, s.readDB())
@@ -225,51 +224,25 @@ func buildIssueFromClause(facetFilters []facetFilter, projectID int64) (string, 
 	return fromClause, fromArgs
 }
 
-// issueOrderBy maps the filter's sort/status to the ORDER BY clause.
-func issueOrderBy(filter domain.IssueFilter) string {
-	var orderBy string
-	switch filter.Sort {
-	case "first_seen":
-		orderBy = "i.first_seen DESC, i.id DESC"
-	case "event_count":
-		orderBy = "i.event_count DESC, i.id DESC"
-	default:
-		orderBy = "i.last_seen DESC, i.id DESC"
-	}
-	if filter.Status == "open" {
-		orderBy = "(CASE WHEN i.status = 'regressed' THEN 0 ELSE 1 END), " + orderBy
-	}
-	return orderBy
-}
-
 // issueWhereConditions builds the WHERE conditions and their bound args from the
 // project/group scope and the filter's status/query.
 func issueWhereConditions(
-	filter domain.IssueFilter, projectID int64, allProjects bool, groupIDs []int64, hasGroupFilter bool,
+	filter domain.IssueFilter, shape listShape, projectID int64, groupIDs []int64,
 ) (conditions []string, whereArgs []any) {
-	if hasGroupFilter {
+	if shape.hasGroup {
 		placeholders := make([]string, len(groupIDs))
 		for i, id := range groupIDs {
 			placeholders[i] = "?"
 			whereArgs = append(whereArgs, id)
 		}
 		conditions = append(conditions, "i.project_id IN ("+strings.Join(placeholders, ",")+")")
-	} else if !allProjects {
+	} else if !shape.allProjects {
 		conditions = append(conditions, "i.project_id = ?")
 		whereArgs = append(whereArgs, projectID)
 	}
 
-	switch filter.Status {
-	case "open":
-		conditions = append(conditions, "i.status IN ('unresolved', 'regressed')")
-	case "regressed":
-		// Open issues that came back after a resolve or an until-regression mute.
-		conditions = append(conditions, "i.status IN ('unresolved', 'regressed') AND i.regression_count > 0")
-	case "muted":
-		conditions = append(conditions, "i.status = 'muted'")
-	case "resolved":
-		conditions = append(conditions, "i.status = 'resolved'")
-		// "all" or "" → no status filter
+	if cond, ok := shape.statusCondition(); ok {
+		conditions = append(conditions, cond)
 	}
 
 	if q := strings.TrimSpace(filter.Query); q != "" {

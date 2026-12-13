@@ -32,8 +32,8 @@ func TestUseAllListIndexOnlyForTheUnfilteredAllProjectsList(t *testing.T) {
 		{"event_count sort", domain.IssueFilter{Status: "all", Sort: "event_count"}, true, false, 0, false},
 	}
 	for _, tc := range cases {
-		if got := useAllListIndex(tc.filter, tc.allProjects, tc.group, tc.facetFilters); got != tc.want {
-			t.Errorf("%s: useAllListIndex = %v, want %v", tc.name, got, tc.want)
+		if got := newListShape(tc.filter, tc.allProjects, tc.group, tc.facetFilters).usesAllListIndex(); got != tc.want {
+			t.Errorf("%s: usesAllListIndex = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -52,13 +52,13 @@ func TestUnfilteredIssueListUsesLastSeenIndex(t *testing.T) {
 	defer store.Close()
 
 	ctx := domain.WithProjectID(context.Background(), 0)
-	for _, status := range []string{"", "all"} {
+	for _, status := range []domain.IssueStatus{"", "all"} {
 		filter := domain.IssueFilter{Status: status, Limit: 101, Lean: true}
-		from := store.listIndexHint(ctx, "issues i LEFT JOIN projects p ON p.id = i.project_id", filter, true, false, 0)
+		from := store.listIndexHint(ctx, "issues i LEFT JOIN projects p ON p.id = i.project_id", newListShape(filter, true, false, 0))
 		if !strings.Contains(from, "INDEXED BY "+allListIndexName) {
 			t.Fatalf("status %q: from clause %q does not name %s", status, from, allListIndexName)
 		}
-		plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+buildIssueListQuery(from, nil, issueOrderBy(filter), filter))
+		plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+buildIssueListQuery(from, nil, newListShape(filter, true, false, 0).orderBy(), filter))
 		if !strings.Contains(plan, "COVERING INDEX "+allListIndexName) && !strings.Contains(plan, "INDEX "+allListIndexName) {
 			t.Fatalf("status %q: the list does not use %s.\nplan: %s", status, allListIndexName, plan)
 		}
@@ -102,7 +102,7 @@ func TestUnfilteredIssueListOrderAndFallback(t *testing.T) {
 	persistIssue(t, store, inAlpha, "fourth", at.Add(3*time.Hour))
 
 	want := "CountError: fourth|CountError: third|CountError: second|CountError: first"
-	titles := func(status string) string {
+	titles := func(status domain.IssueStatus) string {
 		issues, err := store.ListIssuesFiltered(everything, domain.IssueFilter{Status: status, Limit: 101})
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func TestUnfilteredIssueListOrderAndFallback(t *testing.T) {
 		}
 		return strings.Join(out, "|")
 	}
-	for _, status := range []string{"", "all"} {
+	for _, status := range []domain.IssueStatus{"", "all"} {
 		if got := titles(status); got != want {
 			t.Fatalf("status %q with the index: %s, want %s", status, got, want)
 		}
@@ -179,8 +179,8 @@ func TestUseProjectOpenIndexOnlyForTheOpenListOfOneProject(t *testing.T) {
 		{"first_seen sort", domain.IssueFilter{Status: "open", Sort: "first_seen"}, false, false, 0, false},
 	}
 	for _, tc := range cases {
-		if got := useProjectOpenIndex(tc.filter, tc.allProjects, tc.group, tc.facetFilters); got != tc.want {
-			t.Errorf("%s: useProjectOpenIndex = %v, want %v", tc.name, got, tc.want)
+		if got := newListShape(tc.filter, tc.allProjects, tc.group, tc.facetFilters).usesProjectOpenIndex(); got != tc.want {
+			t.Errorf("%s: usesProjectOpenIndex = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -215,12 +215,12 @@ func TestProjectOpenIssueListUsesItsIndex(t *testing.T) {
 	}
 
 	filter := domain.IssueFilter{Status: "open", Limit: 101, Lean: true}
-	from := store.listIndexHint(inAlpha, "issues i LEFT JOIN projects p ON p.id = i.project_id", filter, false, false, 0)
+	from := store.listIndexHint(inAlpha, "issues i LEFT JOIN projects p ON p.id = i.project_id", newListShape(filter, false, false, 0))
 	if !strings.Contains(from, "INDEXED BY "+projectOpenIndexName) {
 		t.Fatalf("from clause %q does not name %s", from, projectOpenIndexName)
 	}
 	conds := []string{"i.project_id = ?", "i.status IN ('unresolved', 'regressed')"}
-	plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+buildIssueListQuery(from, conds, issueOrderBy(filter), filter), alpha.ID)
+	plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+buildIssueListQuery(from, conds, newListShape(filter, false, false, 0).orderBy(), filter), alpha.ID)
 	if !strings.Contains(plan, projectOpenIndexName) || strings.Contains(plan, "TEMP B-TREE") {
 		t.Fatalf("the project open list does not read %s in order.\nplan: %s", projectOpenIndexName, plan)
 	}
