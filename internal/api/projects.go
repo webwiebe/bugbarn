@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
+	slug := projectSlug(r)
 	if err := s.projects.Delete(r.Context(), slug); err != nil {
 		writeServiceError(w, err)
 		return
@@ -17,7 +17,7 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
+	slug := projectSlug(r)
 	if err := s.projects.Approve(r.Context(), slug); err != nil {
 		writeServiceError(w, err)
 		return
@@ -86,14 +86,14 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 // longer value would be promising data we will not have. sampling_mode is "",
 // "on" or "off"; the storage layer rejects anything else as invalid input.
 func (s *Server) updateProjectLimits(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
+	slug := projectSlug(r)
 
-	var req struct {
+	type limitsRequest struct {
 		RetentionDays *int   `json:"retention_days"`
 		SamplingMode  string `json:"sampling_mode"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, "invalid payload", http.StatusBadRequest)
+	req, ok := decodeBody[limitsRequest](w, r, "invalid payload")
+	if !ok {
 		return
 	}
 
@@ -126,12 +126,12 @@ func (s *Server) updateProjectLimits(w http.ResponseWriter, r *http.Request) {
 // FunnelBarn page the project's By surface rows link to. An empty funnelbarn_url
 // clears it.
 func (s *Server) updateProjectFunnelBarnURL(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-	var req struct {
+	slug := projectSlug(r)
+	type funnelBarnURLRequest struct {
 		FunnelBarnURL string `json:"funnelbarn_url"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, "invalid payload", http.StatusBadRequest)
+	req, ok := decodeBody[funnelBarnURLRequest](w, r, "invalid payload")
+	if !ok {
 		return
 	}
 	link, err := s.projects.UpdateFunnelBarnURL(r.Context(), slug, req.FunnelBarnURL)
@@ -144,13 +144,13 @@ func (s *Server) updateProjectFunnelBarnURL(w http.ResponseWriter, r *http.Reque
 
 // renameProject handles PUT /api/v1/projects/:slug
 func (s *Server) renameProject(w http.ResponseWriter, r *http.Request) {
-	oldSlug := r.PathValue("slug")
-	var req struct {
+	oldSlug := projectSlug(r)
+	type renameRequest struct {
 		Name string `json:"name"`
 		Slug string `json:"slug"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, "invalid payload", http.StatusBadRequest)
+	req, ok := decodeBody[renameRequest](w, r, "invalid payload")
+	if !ok {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -168,13 +168,13 @@ func (s *Server) renameProject(w http.ResponseWriter, r *http.Request) {
 
 // mergeProject handles POST /api/v1/projects/:slug/merge
 func (s *Server) mergeProject(w http.ResponseWriter, r *http.Request) {
-	sourceSlug := r.PathValue("slug")
-	var req struct {
+	sourceSlug := projectSlug(r)
+	type mergeRequest struct {
 		Target      string `json:"target"`
 		Environment string `json:"environment"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, "invalid payload", http.StatusBadRequest)
+	req, ok := decodeBody[mergeRequest](w, r, "invalid payload")
+	if !ok {
 		return
 	}
 	req.Target = strings.TrimSpace(req.Target)
@@ -221,7 +221,7 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
+	slug := projectSlug(r)
 	if err := s.projects.DeleteGroup(r.Context(), slug); err != nil {
 		writeServiceError(w, err)
 		return
@@ -230,12 +230,12 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) assignProjectToGroup(w http.ResponseWriter, r *http.Request) {
-	groupSlug := r.PathValue("slug")
-	var req struct {
+	groupSlug := projectSlug(r)
+	type groupAssignRequest struct {
 		Project string `json:"project"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, "invalid payload", http.StatusBadRequest)
+	req, ok := decodeBody[groupAssignRequest](w, r, "invalid payload")
+	if !ok {
 		return
 	}
 	req.Project = strings.TrimSpace(req.Project)
@@ -259,7 +259,7 @@ func (s *Server) removeProjectFromGroup(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) listGroupProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := s.projects.ListGroupProjects(r.Context(), r.PathValue("slug"))
+	projects, err := s.projects.ListGroupProjects(r.Context(), projectSlug(r))
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -270,12 +270,12 @@ func (s *Server) listGroupProjects(w http.ResponseWriter, r *http.Request) {
 // --- Alias endpoints ---
 
 func (s *Server) createAlias(w http.ResponseWriter, r *http.Request) {
-	var req struct {
+	type aliasRequest struct {
 		Alias   string `json:"alias"`
 		Project string `json:"project"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, "invalid payload", http.StatusBadRequest)
+	req, ok := decodeBody[aliasRequest](w, r, "invalid payload")
+	if !ok {
 		return
 	}
 	req.Alias = strings.TrimSpace(req.Alias)
@@ -319,7 +319,7 @@ func (s *Server) listAliases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteAlias(w http.ResponseWriter, r *http.Request) {
-	aliasSlug := r.PathValue("slug")
+	aliasSlug := projectSlug(r)
 	if err := s.projects.DeleteAlias(r.Context(), aliasSlug); err != nil {
 		writeServiceError(w, err)
 		return
@@ -397,12 +397,12 @@ func (s *Server) attachUsage(r *http.Request, projects []domain.Project, out []p
 // and create-group endpoints, defaulting the slug from the name. It writes the
 // error response and returns false when the body is unusable.
 func decodeNameAndSlug(w http.ResponseWriter, r *http.Request, badBodyMsg string) (name, slug string, ok bool) {
-	var req struct {
+	type nameAndSlug struct {
 		Name string `json:"name"`
 		Slug string `json:"slug"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		http.Error(w, badBodyMsg, http.StatusBadRequest)
+	req, ok := decodeBody[nameAndSlug](w, r, badBodyMsg)
+	if !ok {
 		return "", "", false
 	}
 	name = strings.TrimSpace(req.Name)
@@ -431,4 +431,9 @@ func slugify(name string) string {
 		}
 	}
 	return strings.TrimRight(result.String(), "-")
+}
+
+// projectSlug is the {slug} path wildcard of the project, group and alias routes.
+func projectSlug(r *http.Request) string {
+	return r.PathValue("slug")
 }

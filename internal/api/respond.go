@@ -57,6 +57,17 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dest any) error {
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(dest)
 }
 
+// decodeBody reads the JSON request body into a T. On a malformed or oversized
+// body it answers 400 with msg and returns false; the caller returns.
+func decodeBody[T any](w http.ResponseWriter, r *http.Request, msg string) (T, bool) {
+	var v T
+	if err := decodeJSON(w, r, &v); err != nil {
+		http.Error(w, msg, http.StatusBadRequest)
+		return v, false
+	}
+	return v, true
+}
+
 func decodeAnyMap(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
 	var payload map[string]any
 	if err := decodeJSON(w, r, &payload); err != nil {
