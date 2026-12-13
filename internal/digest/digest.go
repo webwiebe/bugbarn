@@ -3,12 +3,14 @@ package digest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/mail"
+	"github.com/wiebe-xyz/bugbarn/internal/mailbudget"
 )
 
 // Budgets bounding a digest run. Gathering is per-project rather than one
@@ -157,12 +159,45 @@ func Send(ctx context.Context, log *slog.Logger, cfg Config, store Store, notifi
 
 	for _, n := range notifiers {
 		if err := n.Send(deliverCtx, report); err != nil {
-			log.ErrorContext(ctx, "digest: delivery failed", "channel", n.Name(), "error", err)
-			errs = append(errs, fmt.Errorf("%s: %w", n.Name(), err))
+			if errors.Is(err, mailbudget.ErrOverBudget) {
+				// The budget is a ceiling, and the digest was held back, not
+				// lost: the scheduler offers it again on the next day.
+				log.WarnContext(ctx, "digest: over the daily mail budget, retrying tomorrow", "channel", n.Name())
+			} else {
+				log.ErrorContext(ctx, "digest: delivery failed", "channel", n.Name(), "error", err)
+			}
+			errs = append(errs, &deliveryError{channel: n.Name(), err: err})
 		}
 	}
 
 	return errs
+}
+
+// deliveryError is a failed delivery through one channel. Its text is
+// "<channel>: <cause>"; the channel lets the scheduler pick the notifiers to
+// offer the digest again.
+type deliveryError struct {
+	channel string
+	err     error
+}
+
+func (e *deliveryError) Error() string { return e.channel + ": " + e.err.Error() }
+func (e *deliveryError) Unwrap() error { return e.err }
+
+// overBudget returns the notifiers whose delivery in errs was held back by the
+// daily mail budget.
+func overBudget(notifiers []Notifier, errs []error) []Notifier {
+	var held []Notifier
+	for _, n := range notifiers {
+		for _, err := range errs {
+			var de *deliveryError
+			if errors.As(err, &de) && de.channel == n.Name() && errors.Is(err, mailbudget.ErrOverBudget) {
+				held = append(held, n)
+				break
+			}
+		}
+	}
+	return held
 }
 
 // gather collects per-project stats into report, one project at a time under

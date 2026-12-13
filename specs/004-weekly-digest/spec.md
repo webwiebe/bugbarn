@@ -173,7 +173,7 @@ The scheduler goroutine wakes every minute, checks if it is the configured weekd
 - **FR-406**: `top_issues` MUST contain at most 5 entries ordered by event count descending within the period. [inferred]
 - **FR-407**: `POST /api/v1/admin/digest` MUST send the digest now. An empty body sends to the configured channels; `{"to": "<address>"}` sends one email to that address only. A body that is present but does not decode MUST get `400` and send nothing. Issues: [#258](https://github.com/webwiebe/bugbarn/issues/258). Tests: `internal/api/digest_test.go::TestDigestTriggerBody`.
 
-- **FR-408**: The weekly digest email counts against the shared daily mail budget (spec 003, FR-306), which keeps a slot for it on its weekday. The webhook is not budgeted.
+- **FR-408**: The weekly digest email counts against the shared daily mail budget (spec 003, FR-306), which keeps a slot for it on its weekday. The webhook is not budgeted. A digest mail the budget holds back logs one WARN (not an ERROR, nothing is lost) and is offered again at the same hour on each following day until it is sent or the next weekly digest replaces it; the webhook is not resent. Tests: `internal/digest/budget_retry_test.go`.
 
 ### Non-Functional Requirements
 
