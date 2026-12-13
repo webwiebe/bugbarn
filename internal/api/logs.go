@@ -247,19 +247,30 @@ func pickLogBucket(span time.Duration, requested time.Duration) (time.Duration, 
 	return logBucketSteps[len(logBucketSteps)-1], nil
 }
 
-// serveLogsHistogram answers GET /api/v1/logs/histogram: entry counts per time
-// bucket and level over from..to (default: the last 24 hours) for the filters.
-func (s *Server) serveLogsHistogram(w http.ResponseWriter, r *http.Request) {
+// windowedLogQuery reads the explorer filters like logQueryFromRequest and
+// fills in the default window: to is the next second, from is logDefaultRange
+// before it.
+func windowedLogQuery(r *http.Request) (logsvc.Query, error) {
 	q, err := logQueryFromRequest(r)
 	if err != nil {
-		writeServiceError(w, err)
-		return
+		return q, err
 	}
 	if q.To.IsZero() {
 		q.To = time.Now().UTC().Truncate(time.Second).Add(time.Second)
 	}
 	if q.From.IsZero() {
 		q.From = q.To.Add(-logDefaultRange)
+	}
+	return q, nil
+}
+
+// serveLogsHistogram answers GET /api/v1/logs/histogram: entry counts per time
+// bucket and level over from..to (default: the last 24 hours) for the filters.
+func (s *Server) serveLogsHistogram(w http.ResponseWriter, r *http.Request) {
+	q, err := windowedLogQuery(r)
+	if err != nil {
+		writeServiceError(w, err)
+		return
 	}
 	var requested time.Duration
 	if v := r.URL.Query().Get("bucket_seconds"); v != "" {
@@ -290,16 +301,10 @@ func (s *Server) serveLogsHistogram(w http.ResponseWriter, r *http.Request) {
 // serveLogsFacets answers GET /api/v1/logs/facets: the attribute keys of the
 // matching entries, or with key=<name> the top 10 values of that key.
 func (s *Server) serveLogsFacets(w http.ResponseWriter, r *http.Request) {
-	q, err := logQueryFromRequest(r)
+	q, err := windowedLogQuery(r)
 	if err != nil {
 		writeServiceError(w, err)
 		return
-	}
-	if q.To.IsZero() {
-		q.To = time.Now().UTC().Truncate(time.Second).Add(time.Second)
-	}
-	if q.From.IsZero() {
-		q.From = q.To.Add(-logDefaultRange)
 	}
 	f, err := s.logs.Facets(r.Context(), q, r.URL.Query().Get("key"))
 	if err != nil {
