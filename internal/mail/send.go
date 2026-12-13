@@ -53,13 +53,19 @@ func transientSMTPError(err error) bool {
 // transient failures (mirrors rapid-root email.ts retryEmailSend).
 func Send(ctx context.Context, mc Config, to, subject, plain, html string) error {
 	mc.To = to
-	return deliver(ctx, mc, subject, plain, html)
+	return deliver(ctx, mc, message{subject: subject, plain: plain, html: html})
+}
+
+// message is what one send carries: a subject and the two bodies of the
+// multipart/alternative message.
+type message struct {
+	subject, plain, html string
 }
 
 // buildMessage renders the RFC 5322 message. from is the bare sending address,
 // already resolved from From/User; it appears here wrapped in the display name
 // while the caller hands the bare form to the SMTP envelope.
-func buildMessage(mc Config, from, subject, plain, html string) []byte {
+func buildMessage(mc Config, from string, m message) []byte {
 	boundary := "==BugBarnDigest=="
 	var msg strings.Builder
 	msg.WriteString("From: " + formatAddress(mc.FromName, from) + "\r\n")
@@ -70,21 +76,21 @@ func buildMessage(mc Config, from, subject, plain, html string) []byte {
 		// else's.
 		msg.WriteString("Reply-To: " + mc.ReplyTo + "\r\n")
 	}
-	msg.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
+	msg.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", m.subject) + "\r\n")
 	msg.WriteString("MIME-Version: 1.0\r\n")
 	msg.WriteString(`Content-Type: multipart/alternative; boundary="` + boundary + `"` + "\r\n\r\n")
 	msg.WriteString("--" + boundary + "\r\n")
 	msg.WriteString("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-	msg.WriteString(plain + "\r\n")
+	msg.WriteString(m.plain + "\r\n")
 	msg.WriteString("--" + boundary + "\r\n")
 	msg.WriteString("Content-Type: text/html; charset=utf-8\r\n\r\n")
-	msg.WriteString(html + "\r\n")
+	msg.WriteString(m.html + "\r\n")
 	msg.WriteString("--" + boundary + "--\r\n")
 	return []byte(msg.String())
 }
 
-func deliver(ctx context.Context, mc Config, subject, plain, html string) error {
-	err := attemptDelivery(ctx, mc, subject, plain, html)
+func deliver(ctx context.Context, mc Config, m message) error {
+	err := attemptDelivery(ctx, mc, m)
 	if err == nil {
 		return nil
 	}
@@ -100,13 +106,13 @@ func deliver(ctx context.Context, mc Config, subject, plain, html string) error 
 	return me
 }
 
-func attemptDelivery(ctx context.Context, mc Config, subject, plain, html string) error {
+func attemptDelivery(ctx context.Context, mc Config, m message) error {
 	from := mc.From
 	if from == "" {
 		from = mc.User
 	}
 
-	raw := buildMessage(mc, from, subject, plain, html)
+	raw := buildMessage(mc, from, m)
 
 	addr := fmt.Sprintf("%s:%d", mc.Host, mc.Port)
 	// Only authenticate when credentials are actually configured. Building an
