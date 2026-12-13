@@ -272,17 +272,25 @@ func (c *Consumer) resolveProject(ctx context.Context, item queue.Item) (domain.
 		if ctx.Err() != nil {
 			return domain.Project{}, "transient_drop", false
 		}
-		if attempt < consumerMaxRetries {
-			select {
-			case <-ctx.Done():
-				return domain.Project{}, "transient_drop", false
-			case <-time.After(time.Duration(attempt*attempt) * 100 * time.Millisecond):
-			}
+		if attempt < consumerMaxRetries && !waitBackoff(ctx, attempt) {
+			return domain.Project{}, "transient_drop", false
 		}
 	}
 	c.logger.Error("dropping log item: project unresolved after retries",
 		"project", item.ProjectSlug, "ingest_id", item.IngestID, "attempts", consumerMaxRetries)
 	return domain.Project{}, "resolve_error", false
+}
+
+// waitBackoff sleeps attempt*attempt*100ms before the next retry and reports
+// whether it slept the whole time; false means ctx ended first. The retry
+// loops differ in what they check before and after, so they stay separate.
+func waitBackoff(ctx context.Context, attempt int) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(time.Duration(attempt*attempt) * 100 * time.Millisecond):
+		return true
+	}
 }
 
 // handled reports whether an outcome is a final disposition — persisted,
@@ -364,12 +372,9 @@ func (c *Consumer) persistEvent(ctx context.Context, item queue.Item) string {
 			if ctx.Err() != nil {
 				return "transient_drop"
 			}
-			backoff := time.Duration(attempt*attempt) * 100 * time.Millisecond
 			c.logger.Info("transient persist failure, retrying", "ingest_id", item.IngestID, "attempt", attempt, "error", res.Err)
-			select {
-			case <-ctx.Done():
+			if !waitBackoff(ctx, attempt) {
 				return "transient_drop"
-			case <-time.After(backoff):
 			}
 		}
 	}
@@ -434,11 +439,8 @@ func (c *Consumer) insertLogs(ctx context.Context, slug string, entries []domain
 		if ctx.Err() != nil {
 			return "transient_drop"
 		}
-		backoff := time.Duration(attempt*attempt) * 100 * time.Millisecond
-		select {
-		case <-ctx.Done():
+		if !waitBackoff(ctx, attempt) {
 			return "transient_drop"
-		case <-time.After(backoff):
 		}
 	}
 	c.logger.Error("drop logs after exhausting retries", "project", slug, "count", len(entries))
