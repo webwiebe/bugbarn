@@ -119,11 +119,12 @@ rc=0
 check "a step cannot take the shared lock while a trim holds the exclusive one" "$s"
 release "$WORK/f2" "$holder_pid"
 
+# The quality step runs these tests with fd 9 open, so close it for the child.
 cache="$WORK/nofd"; over "$cache"
-rc=0; sh "$SCRIPT" --enter "$cache" 4 >"$WORK/out" 2>&1 || rc=$?
+rc=0; sh "$SCRIPT" --enter "$cache" 4 >"$WORK/out" 2>&1 9>&- || rc=$?
 { [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "fd 9 is not open" "$WORK/out"; } && s=0 || s=1
 check "--enter without fd 9 warns and does not trim" "$s"
-rc=0; sh "$SCRIPT" --leave "$cache" 4 >"$WORK/out" 2>&1 || rc=$?
+rc=0; sh "$SCRIPT" --leave "$cache" 4 >"$WORK/out" 2>&1 9>&- || rc=$?
 { [ "$rc" -eq 0 ] && [ "$(count "$cache")" = 6 ] && grep -q "fd 9 is not open" "$WORK/out"; } && s=0 || s=1
 check "--leave without fd 9 warns and does not trim" "$s"
 
