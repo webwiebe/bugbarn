@@ -44,8 +44,8 @@ func TestServerSettersRecordTheirConfiguration(t *testing.T) {
 	s.SetOIDCRefreshGrace(2 * time.Hour)
 	_, cidr, _ := net.ParseCIDR("10.0.0.0/8")
 	s.SetTrustedProxies([]*net.IPNet{cidr})
-	if s.funnelBarnEndpoint != "https://funnel.example" || s.funnelBarnAPIKey != "fk" ||
-		s.selfAPIKey != "selfkey" || s.selfProject != "bugbarn-web" ||
+	if s.funnelBarn.Endpoint != "https://funnel.example" || s.funnelBarn.APIKey != "fk" ||
+		s.bugbarnSelf.APIKey != "selfkey" || s.bugbarnSelf.Project != "bugbarn-web" ||
 		!s.autoApproveProjects || s.globalRetentionDays != 30 || s.dbPath != "/tmp/x.db" ||
 		s.oidcRefreshGrace != 2*time.Hour || len(s.trustedProxies) != 1 {
 		t.Errorf("setters did not record their values: %+v", s)

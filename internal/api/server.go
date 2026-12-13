@@ -56,14 +56,11 @@ type Server struct {
 	sessionSecret       string
 	publicURL           string
 	maxSourceMapBytes   int64
-	funnelBarnEndpoint  string
+	funnelBarn          funnelBarnConfig // runtime-config block, Enabled when set
 	brandTraceSiteKey   string
-	funnelBarnAPIKey    string
 	frontendTraces      *frontendTracesProxy
 	spanBarnUIURL       string
-	selfAPIKey          string
-	selfProject         string
-	selfEnvironment     string
+	bugbarnSelf         bugbarnSelfConfig // runtime-config block, Enabled when set
 	workerStatus        *worker.Status
 	ingestHealth        func() ingesthealth.Snapshot
 	autoApproveProjects bool
@@ -193,8 +190,10 @@ func (s *Server) SetSetupConfig(sessionSecret, publicURL string) {
 // SetFunnelBarnConfig wires optional FunnelBarn analytics tracking config.
 // If endpoint is empty, the runtime-config endpoint returns enabled=false.
 func (s *Server) SetFunnelBarnConfig(endpoint, apiKey string) {
-	s.funnelBarnEndpoint = endpoint
-	s.funnelBarnAPIKey = apiKey
+	s.funnelBarn = funnelBarnConfig{}
+	if endpoint != "" {
+		s.funnelBarn = funnelBarnConfig{Enabled: true, Endpoint: endpoint, APIKey: apiKey}
+	}
 }
 
 // SetBrandTraceSiteKey wires the public BrandTrace site key. The runtime-config
@@ -208,9 +207,10 @@ func (s *Server) SetBrandTraceSiteKey(key string) {
 // can report its own errors back into BugBarn, under environment. The
 // runtime-config endpoint is public, so pass an ingest-scope key only.
 func (s *Server) SetSelfReportingConfig(apiKey, project, environment string) {
-	s.selfAPIKey = apiKey
-	s.selfProject = project
-	s.selfEnvironment = environment
+	s.bugbarnSelf = bugbarnSelfConfig{}
+	if apiKey != "" {
+		s.bugbarnSelf = bugbarnSelfConfig{Enabled: true, APIKey: apiKey, Project: project, Environment: environment}
+	}
 }
 
 // SetWorkerStatus wires the background worker's health status into the server
