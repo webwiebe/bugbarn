@@ -158,8 +158,8 @@ type CheckpointPolicy struct {
 	WarnBytes int64
 }
 
-// defaultWALWarnBytes sits below the 377MB WAL of the 2026-07-16 incident.
-const defaultWALWarnBytes = 256 << 20
+// DefaultWALWarnBytes sits below the 377MB WAL of the 2026-07-16 incident.
+const DefaultWALWarnBytes = 256 << 20
 
 // WALFileSize returns a WALSize source that stats dbPath's -wal file; a missing
 // file is 0 bytes (the WAL was just truncated).
@@ -190,7 +190,7 @@ func reportWALSize(policy CheckpointPolicy, log *slog.Logger) {
 	}
 	warn := policy.WarnBytes
 	if warn <= 0 {
-		warn = defaultWALWarnBytes
+		warn = DefaultWALWarnBytes
 	}
 	if size > warn {
 		log.Error("wal file above warn threshold", "wal_bytes", size, "warn_bytes", warn)
