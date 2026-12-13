@@ -164,7 +164,14 @@ func TestRunBackgroundWorkerDrivesTheRealPipeline(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runBackgroundWorker(runCtx, sp, dir, store, proc, false, worker.NewStatus(), mq)
+		worker.RunSpoolWorker(runCtx, worker.SpoolWorkerConfig{
+			EventSpool: sp,
+			SpoolDir:   dir,
+			Store:      store,
+			Persister:  spoolPersister{proc: proc},
+			Status:     worker.NewStatus(),
+			Mutations:  mq,
+		})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 

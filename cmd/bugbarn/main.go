@@ -200,7 +200,15 @@ func run() error {
 	spoolProc.SetTracer(tracing.Tracer())
 	go func() {
 		defer bgWg.Done()
-		runBackgroundWorker(ctx, eventSpool, cfg.SpoolDir, store, spoolProc, selfReporting, workerStatus, mutQueue)
+		worker.RunSpoolWorker(ctx, worker.SpoolWorkerConfig{
+			EventSpool:    eventSpool,
+			SpoolDir:      cfg.SpoolDir,
+			Store:         store,
+			Persister:     spoolPersister{proc: spoolProc},
+			SelfReporting: selfReporting,
+			Status:        workerStatus,
+			Mutations:     mutQueue,
+		})
 	}()
 
 	digest.StartScheduler(ctx, cfg.Digest, store, logger, &bgWg)
@@ -238,7 +246,13 @@ func run() error {
 	// becomes an issue in the telemetry project. Started before the consumer so
 	// the first telemetry batch is already observed.
 	ruleSvc := detectionrules.New(store.DetectionRuleStore, logger)
-	engine := startDetections(ctx, telemetryIngester, eventProc, detectionRules(ctx, ruleSvc), cfg.Telemetry.Project, cfg.Environment, &bgWg, logger)
+	engine := startDetections(ctx, detectionSetup{
+		Ingester:    telemetryIngester,
+		Proc:        eventProc,
+		Rules:       detectionRules(ctx, ruleSvc),
+		Project:     cfg.Telemetry.Project,
+		Environment: cfg.Environment,
+	}, &bgWg, logger)
 	// Check-in monitors: the miss detector, and the reporter the API calls for
 	// error and recovery check-ins.
 	monitorReporter := startMonitors(ctx, store, eventProc, &bgWg, logger)

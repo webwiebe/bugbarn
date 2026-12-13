@@ -66,11 +66,21 @@ func openTelemetryDB(ctx context.Context, spec telemetrydb.Spec, path string, ma
 	return d
 }
 
+// detectionSetup is what startDetections runs the engine over.
+type detectionSetup struct {
+	Ingester    *telemetry.Ingester
+	Proc        *ingestproc.Processor
+	Rules       []detect.Rule
+	Project     string
+	Environment string
+}
+
 // startDetections runs the detection engine over the ingester's telemetry:
 // the given rules, the heartbeat ticker and the emitter that persists each
-// detection as an event in the telemetry project through proc.
-func startDetections(ctx context.Context, ing *telemetry.Ingester, proc *ingestproc.Processor, rules []detect.Rule, project, environment string, wg *sync.WaitGroup, log *slog.Logger) *detect.Engine {
-	engine := detect.NewEngine(rules, detectionBuffer, log)
+// detection as an event in the telemetry project through d.Proc.
+func startDetections(ctx context.Context, d detectionSetup, wg *sync.WaitGroup, log *slog.Logger) *detect.Engine {
+	ing, proc := d.Ingester, d.Proc
+	engine := detect.NewEngine(d.Rules, detectionBuffer, log)
 	if met := ing.Metrics(); met != nil {
 		hosts, err := met.Hosts(ctx)
 		if err != nil {
@@ -93,7 +103,7 @@ func startDetections(ctx context.Context, ing *telemetry.Ingester, proc *ingestp
 			return true, res.Err
 		}
 		return false, res.Err
-	}, project, log).WithEnvironment(environment)
+	}, d.Project, log).WithEnvironment(d.Environment)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
