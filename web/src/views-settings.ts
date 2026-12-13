@@ -126,23 +126,8 @@ function wireSettingsActions(kept: ProjectListSnapshot | null): void {
 
   wireProjectListControls(kept);
 
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-approve-project]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slug = btn.dataset["approveProject"];
-      if (slug) void approveProject(slug, btn);
-    });
-  });
-
-  wireKeyRequestActions();
-
-  wireFunnelbarnForms();
-
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-delete-project]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slug = btn.dataset["deleteProject"];
-      if (slug) void deleteProject(slug, btn);
-    });
-  });
+  bindClicks(elements.overviewView, clickActions);
+  bindSubmits(elements.overviewView, submitActions);
 
   // Group actions
   const createGroupForm = elements.overviewView.querySelector<HTMLFormElement>("#create-group-form");
@@ -151,30 +136,6 @@ function wireSettingsActions(kept: ProjectListSnapshot | null): void {
     const data = new FormData(createGroupForm);
     const name = String(data.get("name") || "").trim();
     if (name) void createGroup(name);
-  });
-
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-delete-group]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slug = btn.dataset["deleteGroup"];
-      if (slug) void deleteGroup(slug);
-    });
-  });
-
-  elements.overviewView.querySelectorAll<HTMLFormElement>("[data-add-to-group]").forEach((form) => {
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const groupSlug = form.dataset["addToGroup"]!;
-      const select = form.querySelector<HTMLSelectElement>("select");
-      const projectSlug = select?.value;
-      if (projectSlug) void addProjectToGroup(groupSlug, projectSlug);
-    });
-  });
-
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-remove-from-group]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const projectSlug = btn.dataset["removeFromGroup"];
-      if (projectSlug) void removeProjectFromGroup(projectSlug);
-    });
   });
 
   // Alias actions
@@ -186,13 +147,50 @@ function wireSettingsActions(kept: ProjectListSnapshot | null): void {
     const project = String(data.get("project") || "").trim();
     if (alias && project) void createAlias(alias, project);
   });
+}
 
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-delete-alias]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slug = btn.dataset["deleteAlias"];
-      if (slug) void deleteAlias(slug);
+// An action table pairs a data attribute with the handler that gets its value.
+// "approve-project" binds every [data-approve-project] element and hands the
+// handler dataset.approveProject, skipping elements whose value is empty.
+type ActionTable<T extends HTMLElement> = ReadonlyArray<readonly [attr: string, handler: (value: string, el: T) => void]>;
+
+const clickActions: ActionTable<HTMLButtonElement> = [
+  ["approve-project", (slug, btn) => void approveProject(slug, btn)],
+  ["approve-key-request", (id, btn) => void resolveKeyRequest(id, "approve", btn)],
+  ["deny-key-request", (id, btn) => void resolveKeyRequest(id, "deny", btn)],
+  ["delete-project", (slug, btn) => void deleteProject(slug, btn)],
+  ["delete-group", (slug) => void deleteGroup(slug)],
+  ["remove-from-group", (projectSlug) => void removeProjectFromGroup(projectSlug)],
+  ["delete-alias", (slug) => void deleteAlias(slug)],
+];
+
+const submitActions: ActionTable<HTMLFormElement> = [
+  ["funnelbarn-form", (slug, form) => void saveFunnelbarnUrl(slug, form)],
+  ["add-to-group", (groupSlug, form) => {
+    const projectSlug = form.querySelector<HTMLSelectElement>("select")?.value;
+    if (projectSlug) void addProjectToGroup(groupSlug, projectSlug);
+  }],
+];
+
+function bindClicks(root: ParentNode, table: ActionTable<HTMLButtonElement>): void {
+  bindActions(root, table, "click");
+}
+
+function bindSubmits(root: ParentNode, table: ActionTable<HTMLFormElement>): void {
+  bindActions(root, table, "submit");
+}
+
+function bindActions<T extends HTMLElement>(root: ParentNode, table: ActionTable<T>, type: "click" | "submit"): void {
+  for (const [attr, handler] of table) {
+    const key = attr.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+    root.querySelectorAll<T>(`[data-${attr}]`).forEach((el) => {
+      el.addEventListener(type, (event) => {
+        if (type === "submit") event.preventDefault();
+        const value = el.dataset[key];
+        if (value) handler(value, el);
+      });
     });
-  });
+  }
 }
 
 function wireProjectListControls(kept: ProjectListSnapshot | null): void {
@@ -208,166 +206,157 @@ function wireProjectListControls(kept: ProjectListSnapshot | null): void {
   restoreProjectList(controls, kept);
 }
 
-async function approveProject(slug: string, btn?: HTMLButtonElement): Promise<void> {
+interface SettingsAction {
+  /** The button that started the action; it shows the busy state. */
+  btn?: HTMLButtonElement | null;
+  request: () => Promise<unknown>;
+  success: string;
+  /** The error flash reads "<failure>: <reason>". */
+  failure: string;
+  /** Runs after the settings have been reloaded. */
+  afterReload?: () => void;
+}
+
+// runSettingsAction owns what every settings mutation shares: the busy button,
+// the success flash, the reload, and the error flash that restores the button.
+async function runSettingsAction({ btn, request, success, failure, afterReload }: SettingsAction): Promise<void> {
   const label = btn?.textContent ?? "";
   if (btn) { btn.disabled = true; btn.textContent = "…"; }
   try {
-    await postJson(`/api/v1/projects/${encodeURIComponent(slug)}/approve`, {});
-    window.funnelbarn?.track("project_approved", { slug });
-    showFlash(`Project "${slug}" approved.`, "success");
+    await request();
+    showFlash(success, "success");
     await loadSettings();
-    void checkPendingProjects();
+    afterReload?.();
   } catch (error) {
     if (btn) { btn.disabled = false; btn.textContent = label; }
-    showFlash(`Approve failed: ${errorMessage(error)}`, "error", 8000);
+    showFlash(`${failure}: ${errorMessage(error)}`, "error", 8000);
   }
 }
 
-function wireKeyRequestActions(): void {
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-approve-key-request], [data-deny-key-request]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const approve = btn.dataset["approveKeyRequest"];
-      const deny = btn.dataset["denyKeyRequest"];
-      if (approve) void resolveKeyRequest(approve, "approve", btn);
-      else if (deny) void resolveKeyRequest(deny, "deny", btn);
-    });
+// requireOk throws for a failed response, with the detail the server sent or
+// the status text.
+async function requireOk(res: Response, detail: (res: Response) => Promise<string> = async () => ""): Promise<void> {
+  if (!res.ok) throw new Error((await detail(res)) || res.statusText);
+}
+
+async function sendDelete(path: string, detail?: (res: Response) => Promise<string>): Promise<void> {
+  await requireOk(await apiFetch(path, { method: "DELETE" }), detail);
+}
+
+function approveProject(slug: string, btn?: HTMLButtonElement): Promise<void> {
+  return runSettingsAction({
+    btn,
+    request: async () => {
+      await postJson(`/api/v1/projects/${encodeURIComponent(slug)}/approve`, {});
+      window.funnelbarn?.track("project_approved", { slug });
+    },
+    success: `Project "${slug}" approved.`,
+    failure: "Approve failed",
+    afterReload: () => void checkPendingProjects(),
   });
 }
 
-async function resolveKeyRequest(id: string, action: "approve" | "deny", btn: HTMLButtonElement): Promise<void> {
-  const label = btn.textContent ?? "";
-  btn.disabled = true;
-  btn.textContent = "…";
-  try {
-    await postJson(`/api/v1/key-requests/${encodeURIComponent(id)}/${action}`, {});
-    showFlash(action === "approve" ? "Key request approved. The agent can now collect its key." : "Key request denied.", "success");
-    await loadSettings();
-  } catch (error) {
-    btn.disabled = false;
-    btn.textContent = label;
-    showFlash(`Key request ${action} failed: ${errorMessage(error)}`, "error", 8000);
-  }
-}
-
-function wireFunnelbarnForms(): void {
-  elements.overviewView.querySelectorAll<HTMLFormElement>("[data-funnelbarn-form]").forEach((form) => {
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const slug = form.dataset["funnelbarnForm"];
-      if (slug) void saveFunnelbarnUrl(slug, form);
-    });
+function resolveKeyRequest(id: string, action: "approve" | "deny", btn: HTMLButtonElement): Promise<void> {
+  return runSettingsAction({
+    btn,
+    request: () => postJson(`/api/v1/key-requests/${encodeURIComponent(id)}/${action}`, {}),
+    success: action === "approve" ? "Key request approved. The agent can now collect its key." : "Key request denied.",
+    failure: `Key request ${action} failed`,
   });
 }
 
 async function saveFunnelbarnUrl(slug: string, form: HTMLFormElement): Promise<void> {
   const input = form.querySelector<HTMLInputElement>("input[name=funnelbarn_url]");
-  const btn = form.querySelector<HTMLButtonElement>("button[type=submit]");
   if (!input) return;
-  const label = btn?.textContent ?? "";
-  if (btn) { btn.disabled = true; btn.textContent = "…"; }
-  try {
-    const res = await apiFetch(`/api/v1/projects/${encodeURIComponent(slug)}/funnelbarn`, {
-      method: "PUT",
-      body: JSON.stringify({ funnelbarn_url: input.value.trim() }),
-    });
-    if (!res.ok) {
-      const text = (await res.text().catch(() => "")).trim();
-      throw new Error(text || res.statusText);
-    }
-    showFlash(input.value.trim() === "" ? `FunnelBarn link cleared for ${slug}.` : `FunnelBarn link saved for ${slug}.`, "success");
-    await loadSettings();
-  } catch (error) {
-    if (btn) { btn.disabled = false; btn.textContent = label; }
-    showFlash(`Saving the FunnelBarn link failed: ${errorMessage(error)}`, "error", 8000);
-  }
+  const url = input.value.trim();
+  await runSettingsAction({
+    btn: form.querySelector<HTMLButtonElement>("button[type=submit]"),
+    request: async () => {
+      const res = await apiFetch(`/api/v1/projects/${encodeURIComponent(slug)}/funnelbarn`, {
+        method: "PUT",
+        body: JSON.stringify({ funnelbarn_url: url }),
+      });
+      await requireOk(res, async (r) => (await r.text().catch(() => "")).trim());
+    },
+    success: url === "" ? `FunnelBarn link cleared for ${slug}.` : `FunnelBarn link saved for ${slug}.`,
+    failure: "Saving the FunnelBarn link failed",
+  });
 }
 
 async function deleteProject(slug: string, btn?: HTMLButtonElement): Promise<void> {
   if (!confirm(`Delete project "${slug}"? This will remove all its issues and events.`)) return;
-  const label = btn?.textContent ?? "";
-  if (btn) { btn.disabled = true; btn.textContent = "…"; }
-  try {
-    const res = await apiFetch(`/api/v1/projects/${encodeURIComponent(slug)}`, { method: "DELETE" });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error((body as Record<string, string>).error || res.statusText);
-    }
-    window.funnelbarn?.track("project_deleted", { slug });
-    showFlash(`Project "${slug}" deleted.`, "success");
-    await loadSettings();
-    void checkPendingProjects();
-  } catch (error) {
-    if (btn) { btn.disabled = false; btn.textContent = label; }
-    showFlash(`Delete failed: ${errorMessage(error)}`, "error", 8000);
-  }
+  await runSettingsAction({
+    btn,
+    request: async () => {
+      await sendDelete(`/api/v1/projects/${encodeURIComponent(slug)}`, async (res) => {
+        const body = await res.json().catch(() => ({})) as Record<string, string>;
+        return body.error ?? "";
+      });
+      window.funnelbarn?.track("project_deleted", { slug });
+    },
+    success: `Project "${slug}" deleted.`,
+    failure: "Delete failed",
+    afterReload: () => void checkPendingProjects(),
+  });
 }
 
-async function createGroup(name: string): Promise<void> {
-  try {
-    await postJson("/api/v1/groups", { name });
-    window.funnelbarn?.track("project_group_created", { name });
-    showFlash(`Group "${name}" created.`, "success");
-    await loadSettings();
-  } catch (error) {
-    showFlash(`Create group failed: ${errorMessage(error)}`, "error", 8000);
-  }
+function createGroup(name: string): Promise<void> {
+  return runSettingsAction({
+    request: async () => {
+      await postJson("/api/v1/groups", { name });
+      window.funnelbarn?.track("project_group_created", { name });
+    },
+    success: `Group "${name}" created.`,
+    failure: "Create group failed",
+  });
 }
 
 async function deleteGroup(slug: string): Promise<void> {
   if (!confirm(`Delete group "${slug}"? Projects will be ungrouped but not deleted.`)) return;
-  try {
-    const res = await apiFetch(`/api/v1/groups/${encodeURIComponent(slug)}`, { method: "DELETE" });
-    if (!res.ok) throw new Error(res.statusText);
-    showFlash(`Group "${slug}" deleted.`, "success");
-    await loadSettings();
-  } catch (error) {
-    showFlash(`Delete group failed: ${errorMessage(error)}`, "error", 8000);
-  }
+  await runSettingsAction({
+    request: () => sendDelete(`/api/v1/groups/${encodeURIComponent(slug)}`),
+    success: `Group "${slug}" deleted.`,
+    failure: "Delete group failed",
+  });
 }
 
-async function addProjectToGroup(groupSlug: string, projectSlug: string): Promise<void> {
-  try {
-    await postJson(`/api/v1/groups/${encodeURIComponent(groupSlug)}/projects`, { project: projectSlug });
-    showFlash(`"${projectSlug}" added to group.`, "success");
-    await loadSettings();
-  } catch (error) {
-    showFlash(`Add to group failed: ${errorMessage(error)}`, "error", 8000);
-  }
+function addProjectToGroup(groupSlug: string, projectSlug: string): Promise<void> {
+  return runSettingsAction({
+    request: () => postJson(`/api/v1/groups/${encodeURIComponent(groupSlug)}/projects`, { project: projectSlug }),
+    success: `"${projectSlug}" added to group.`,
+    failure: "Add to group failed",
+  });
 }
 
-async function removeProjectFromGroup(projectSlug: string): Promise<void> {
-  try {
-    const group = state.groups.find(g => state.projects.find(p => (p.slug ?? p.Slug) === projectSlug && p.group_id === g.id));
-    if (!group) throw new Error("project not in a group");
-    const res = await apiFetch(`/api/v1/groups/${encodeURIComponent(group.slug)}/projects/${encodeURIComponent(projectSlug)}`, { method: "DELETE" });
-    if (!res.ok) throw new Error(res.statusText);
-    showFlash(`"${projectSlug}" removed from group.`, "success");
-    await loadSettings();
-  } catch (error) {
-    showFlash(`Remove from group failed: ${errorMessage(error)}`, "error", 8000);
-  }
+function removeProjectFromGroup(projectSlug: string): Promise<void> {
+  return runSettingsAction({
+    request: () => {
+      const group = state.groups.find(g => state.projects.find(p => (p.slug ?? p.Slug) === projectSlug && p.group_id === g.id));
+      if (!group) throw new Error("project not in a group");
+      return sendDelete(`/api/v1/groups/${encodeURIComponent(group.slug)}/projects/${encodeURIComponent(projectSlug)}`);
+    },
+    success: `"${projectSlug}" removed from group.`,
+    failure: "Remove from group failed",
+  });
 }
 
-async function createAlias(alias: string, project: string): Promise<void> {
-  try {
-    await postJson("/api/v1/aliases", { alias, project });
-    window.funnelbarn?.track("project_alias_created", { alias, project });
-    showFlash(`Alias "${alias}" → "${project}" created.`, "success");
-    await loadSettings();
-  } catch (error) {
-    showFlash(`Create alias failed: ${errorMessage(error)}`, "error", 8000);
-  }
+function createAlias(alias: string, project: string): Promise<void> {
+  return runSettingsAction({
+    request: async () => {
+      await postJson("/api/v1/aliases", { alias, project });
+      window.funnelbarn?.track("project_alias_created", { alias, project });
+    },
+    success: `Alias "${alias}" → "${project}" created.`,
+    failure: "Create alias failed",
+  });
 }
 
-async function deleteAlias(aliasSlug: string): Promise<void> {
-  try {
-    const res = await apiFetch(`/api/v1/aliases/${encodeURIComponent(aliasSlug)}`, { method: "DELETE" });
-    if (!res.ok) throw new Error(res.statusText);
-    showFlash(`Alias "${aliasSlug}" deleted.`, "success");
-    await loadSettings();
-  } catch (error) {
-    showFlash(`Delete alias failed: ${errorMessage(error)}`, "error", 8000);
-  }
+function deleteAlias(aliasSlug: string): Promise<void> {
+  return runSettingsAction({
+    request: () => sendDelete(`/api/v1/aliases/${encodeURIComponent(aliasSlug)}`),
+    success: `Alias "${aliasSlug}" deleted.`,
+    failure: "Delete alias failed",
+  });
 }
 
 async function submitSettingsForm(form: HTMLFormElement): Promise<void> {
