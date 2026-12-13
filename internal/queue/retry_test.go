@@ -148,19 +148,65 @@ func TestStallBelowTheLimitOnlyCounts(t *testing.T) {
 	}
 }
 
-func TestACommandOverFiveSecondsReportsOncePerHour(t *testing.T) {
+func TestASlowCommandThatSucceededOnlyCounts(t *testing.T) {
 	buf := captureErrors(t)
 	s := newStallTracker()
-	now := fakeClock(s)
+	fakeClock(s)
 	s.observe(context.Background(), "lpush", 5100*time.Millisecond, nil, false)
 	s.observe(context.Background(), "lpush", 9*time.Second, nil, false)
+	if buf.Len() != 0 {
+		t.Fatalf("a slow command that succeeded is no alert:\n%s", buf)
+	}
+}
+
+func TestAStallTheRetryAbsorbedFilesNoIssue(t *testing.T) {
+	buf := captureErrors(t)
+	q, _ := newTestQueue(t)
+	q.retry = instantRetry()
+	calls := 0
+	err := q.do(context.Background(), "llen", func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return timeoutErr{}
+		}
+		return nil
+	})
+	if err != nil || calls != 2 {
+		t.Fatalf("err = %v after %d attempts, want success on the second", err, calls)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("one timeout that the retry absorbed must stay a counter:\n%s", buf)
+	}
+}
+
+func TestACommandThatFailsAfterAllRetriesReportsOncePerHour(t *testing.T) {
+	buf := captureErrors(t)
+	q, _ := newTestQueue(t)
+	q.retry = instantRetry()
+	now := fakeClock(q.stalls)
+	fail := func(context.Context) error { return timeoutErr{} }
+	_ = q.do(context.Background(), "lpush", fail)
+	_ = q.do(context.Background(), "lpush", fail)
 	if got := strings.Count(buf.String(), "level=ERROR"); got != 1 {
-		t.Fatalf("%d ERROR records for two stalls in the same hour, want 1:\n%s", got, buf)
+		t.Fatalf("%d ERROR records for two failed commands in the same hour, want 1:\n%s", got, buf)
+	}
+	if !strings.Contains(buf.String(), "failed after all its retries") || !strings.Contains(buf.String(), "error=") {
+		t.Fatalf("the report names the reason and the error:\n%s", buf)
 	}
 	*now = now.Add(61 * time.Minute)
-	s.observe(context.Background(), "lpush", 6*time.Second, nil, false)
+	_ = q.do(context.Background(), "lpush", fail)
 	if got := strings.Count(buf.String(), "level=ERROR"); got != 2 {
 		t.Fatalf("%d ERROR records an hour later, want 2", got)
+	}
+}
+
+func TestAFailureWithRetriesOffReportsNothing(t *testing.T) {
+	buf := captureErrors(t)
+	q, _ := newTestQueue(t)
+	q.SetRetry(1)
+	_ = q.do(context.Background(), "lpush", func(context.Context) error { return timeoutErr{} })
+	if buf.Len() != 0 {
+		t.Fatalf("a caller that retries by itself owns the report:\n%s", buf)
 	}
 }
 
@@ -212,18 +258,5 @@ func TestACanceledContextIsNoTimeout(t *testing.T) {
 	}
 	if !isTimeout(context.DeadlineExceeded) || !isTimeout(timeoutErr{}) {
 		t.Fatal("deadline and network timeouts are timeouts")
-	}
-}
-
-func TestAStallThatSucceededLogsNoErrorAttribute(t *testing.T) {
-	buf := captureErrors(t)
-	s := newStallTracker()
-	fakeClock(s)
-	s.observe(context.Background(), "llen", 6*time.Second, nil, false)
-	if !strings.Contains(buf.String(), "level=ERROR") {
-		t.Fatalf("a command over 5 s must report:\n%s", buf)
-	}
-	if strings.Contains(buf.String(), "error=") || strings.Contains(buf.String(), "<nil>") {
-		t.Fatalf("a stall without a failure must carry no error attribute:\n%s", buf)
 	}
 }
