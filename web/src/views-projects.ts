@@ -1,7 +1,7 @@
 // Project scope: project list loading, the desktop project picker dropdown,
 // the mobile scope bottom-sheet, the environment switcher, and the pending
 // projects banner/badge.
-import { normalizeList } from "./records.js";
+import { normalizeList, projectName, projectSlug } from "./records.js";
 import { escapeHtml } from "./format.js";
 import type { ApiProject, ApiProjectGroup } from "./types.js";
 import {
@@ -64,7 +64,7 @@ function scopeLabelHtml(): string {
     const g = state.groups.find(g => g.slug === state.currentGroup);
     label = g ? g.name : state.currentGroup;
   } else {
-    const proj = state.projects.find(p => String(p.slug ?? p.Slug ?? "") === state.currentProject);
+    const proj = state.projects.find(p => projectSlug(p) === state.currentProject);
     label = proj ? String(proj.name ?? proj.Name ?? state.currentProject) : "All projects";
   }
   if (state.currentEnv) label += ` / ${state.currentEnv}`;
@@ -143,8 +143,7 @@ function pickerListHtml(f: string): string {
 }
 
 function switcherProjectOf(p: ApiProject): SwitcherProject {
-  const slug = String(p.slug ?? p.Slug ?? "");
-  return { slug, name: String(p.name ?? p.Name ?? slug) };
+  return { slug: projectSlug(p), name: projectName(p) };
 }
 
 export function renderPickerList(filter: string): void {

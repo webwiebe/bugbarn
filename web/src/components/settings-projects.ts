@@ -1,6 +1,7 @@
 // The settings Projects page: the project list with usage counts, the project
 // group editor and the alias editor.
 import { escapeAttr, escapeHtml, formatAge } from "../format.js";
+import { isPending, projectName, projectSlug, projectStatus } from "../records.js";
 import type { ApiAlias, ApiEnvironment, ApiProject, ApiProjectGroup } from "../types.js";
 import { renderField } from "./event-detail.js";
 import { sortedOptionsHtml } from "./select-options.js";
@@ -21,12 +22,10 @@ function issueBreakdownTitle(p: ApiProject): string {
 }
 
 function compareProjects(a: ApiProject, b: ApiProject): number {
-  const aPending = (a.status ?? a.Status) === "pending" ? 0 : 1;
-  const bPending = (b.status ?? b.Status) === "pending" ? 0 : 1;
+  const aPending = isPending(a) ? 0 : 1;
+  const bPending = isPending(b) ? 0 : 1;
   if (aPending !== bPending) return aPending - bPending;
-  const aName = String(a.name ?? a.Name ?? a.slug ?? a.Slug ?? "").toLowerCase();
-  const bName = String(b.name ?? b.Name ?? b.slug ?? b.Slug ?? "").toLowerCase();
-  return aName.localeCompare(bName);
+  return projectName(a).toLowerCase().localeCompare(projectName(b).toLowerCase());
 }
 
 function renderFunnelbarnForm(p: ApiProject, slug: string, status: string): string {
@@ -54,9 +53,9 @@ function renderProjectUsage(p: ApiProject): string {
 }
 
 function renderProjectRow(p: ApiProject, groups: ApiProjectGroup[]): string {
-  const slug = String(p.slug ?? p.Slug ?? '');
-  const name = String(p.name ?? p.Name ?? slug);
-  const status = String(p.status ?? p.Status ?? 'active');
+  const slug = projectSlug(p);
+  const name = projectName(p);
+  const status = projectStatus(p);
   const setupUrl = `/api/v1/setup/${slug}`;
   // Sort/filter attributes need a number, so absent counts use 0.
   const group = p.group_id != null ? groups.find(g => g.id === p.group_id) : undefined;
@@ -114,7 +113,7 @@ function renderProjectList(projects: ApiProject[], groups: ApiProjectGroup[]): s
 
 function renderGroupRow(g: ApiProjectGroup, projects: ApiProject[]): string {
   const members = projects.filter(p => p.group_id === g.id);
-  const ungrouped = projects.filter(p => !p.group_id && (p.status ?? p.Status) !== "pending");
+  const ungrouped = projects.filter(p => !p.group_id && !isPending(p));
   return `
           <div class="project-row" style="flex-direction:column;align-items:flex-start;gap:8px">
             <div style="display:flex;align-items:center;gap:8px;width:100%">
@@ -124,13 +123,13 @@ function renderGroupRow(g: ApiProjectGroup, projects: ApiProject[]): string {
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
               ${members.map(p => {
-                const slug = String(p.slug ?? p.Slug ?? "");
-                return `<span class="chip">${escapeHtml(String(p.name ?? p.Name ?? slug))}<button class="btn-inline" data-remove-from-group="${escapeAttr(slug)}" title="Remove" style="margin-left:4px;opacity:.6;font-size:11px">×</button></span>`;
+                const slug = projectSlug(p);
+                return `<span class="chip">${escapeHtml(projectName(p))}<button class="btn-inline" data-remove-from-group="${escapeAttr(slug)}" title="Remove" style="margin-left:4px;opacity:.6;font-size:11px">×</button></span>`;
               }).join("")}
               ${ungrouped.length > 0 ? `
               <form data-add-to-group="${escapeAttr(g.slug)}" style="display:flex;gap:4px">
                 <select name="project" style="font-size:12px">
-                  ${sortedOptionsHtml(ungrouped.map(p => { const s = String(p.slug ?? p.Slug ?? ""); return { value: s, label: String(p.name ?? p.Name ?? s) }; }))}
+                  ${sortedOptionsHtml(ungrouped.map(p => ({ value: projectSlug(p), label: projectName(p) })))}
                 </select>
                 <button type="submit" class="btn-sm">Add</button>
               </form>` : ""}
@@ -169,9 +168,8 @@ function renderAliasesSection(projects: ApiProject[], aliases: ApiAlias[]): stri
         <label class="field">
           <span>Target project</span>
           <select name="project">
-            ${sortedOptionsHtml(projects.filter(p => (p.status ?? p.Status) !== "pending").map(p => {
-              const slug = String(p.slug ?? p.Slug ?? "");
-              return { value: slug, label: String(p.name ?? p.Name ?? slug) };
+            ${sortedOptionsHtml(projects.filter(p => !isPending(p)).map(p => {
+              return { value: projectSlug(p), label: projectName(p) };
             }))}
           </select>
         </label>

@@ -1,26 +1,32 @@
-import { readFirst } from "../records.js";
+import { isPending, projectSlug, readFirst } from "../records.js";
 import { escapeAttr, escapeHtml, errorMessage } from "../format.js";
-import type { ApiApiKey, ApiKeyRequest, ApiProject, ApiSettings, IngestHealth } from "../types.js";
+import type {
+  ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings, IngestHealth, SettingsTab, SystemHealth,
+} from "../types.js";
 import { renderKeyRequests } from "./key-requests.js";
 import { renderField } from "./event-detail.js";
 import { renderSettingsProjects } from "./settings-projects.js";
 
-export function renderSettingsViewMarkup(
-  settings: ApiSettings | null,
-  username: string,
-  apiKeys: ApiApiKey[] = [],
-  error: unknown = null,
-  projects: ApiProject[] = [],
-  groups: import("../types.js").ApiProjectGroup[] = [],
-  aliases: import("../types.js").ApiAlias[] = [],
-  tab: import("../types.js").SettingsTab = "overview",
-  systemHealth: import("../types.js").SystemHealth | null = null,
-  keyRequests: ApiKeyRequest[] = [],
-  environments: import("../types.js").ApiEnvironment[] = [],
-  currentProject = "__all",
-): string {
-  const pendingProjects = projects.filter(p => (p.status ?? p.Status) === "pending");
-  const activeProjects = projects.filter(p => (p.status ?? p.Status) !== "pending");
+/** Everything the Settings view renders from, gathered once from state. */
+export interface SettingsViewModel {
+  settings: ApiSettings | null;
+  username: string;
+  apiKeys: ApiApiKey[];
+  error: unknown;
+  projects: ApiProject[];
+  groups: ApiProjectGroup[];
+  aliases: ApiAlias[];
+  tab: SettingsTab;
+  systemHealth: SystemHealth | null;
+  keyRequests: ApiKeyRequest[];
+  environments: ApiEnvironment[];
+  currentProject: string;
+}
+
+export function renderSettingsViewMarkup(vm: SettingsViewModel): string {
+  const { settings, username, apiKeys, error, projects, groups, aliases, tab, systemHealth, keyRequests, environments, currentProject } = vm;
+  const pendingProjects = projects.filter(isPending);
+  const activeProjects = projects.filter(p => !isPending(p));
   const headContent = renderSettingsHead(tab, username, pendingProjects.length);
 
   let content: string;
@@ -82,7 +88,7 @@ function renderSettingsOverview(
   const pendingBanner = pendingProjects.length > 0 ? `
     <div class="callout callout-warn">
       <strong>${pendingProjects.length} project${pendingProjects.length > 1 ? "s" : ""} awaiting approval</strong>
-      <span>${pendingProjects.map(p => escapeHtml(String(p.slug ?? p.Slug ?? ""))).join(", ")}</span>
+      <span>${pendingProjects.map(p => escapeHtml(projectSlug(p))).join(", ")}</span>
       <a href="#/settings/projects" class="btn-sm">Review</a>
     </div>` : "";
 

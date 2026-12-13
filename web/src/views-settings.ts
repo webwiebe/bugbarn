@@ -1,14 +1,20 @@
 // Settings view: settings/projects/groups/aliases/keys/system loading,
 // rendering, action wiring, and all the project/group/alias mutations.
 import { restoreProjectList, snapshotProjectList, wireProjectList, type ProjectListSnapshot } from "./project-filter.js";
-import { renderSettingsViewMarkup } from "./components.js";
+import { renderSettingsViewMarkup, type SettingsViewModel } from "./components.js";
 import { fetchSystemHealth } from "./health-api.js";
-import { normalizeList, normalizeObject } from "./records.js";
+import { normalizeList, normalizeObject, projectSlug } from "./records.js";
 import { errorMessage, escapeHtml } from "./format.js";
 import type { ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings } from "./types.js";
 import { elements, liveWindowMinutes, setActiveView, setStatus, showFlash, state } from "./core.js";
 import { apiFetch, fetchJson, logout, postFormData, postJson } from "./http.js";
 import { checkPendingProjects, renderProjectSwitcher } from "./views-projects.js";
+
+// listField reads payload[key] as a list, or an empty list when the fetch
+// failed or the key is absent.
+function listField<T>(payload: unknown, key: string): T[] {
+  return payload ? ((payload as Record<string, unknown>)[key] as T[] ?? []) : [];
+}
 
 export async function loadSettings(): Promise<void> {
   try {
@@ -25,12 +31,12 @@ export async function loadSettings(): Promise<void> {
       // The environments of the selected project; the API has no all-projects form.
       state.currentProject === "__all" ? Promise.resolve(null) : fetchJson("/api/v1/environments", true).catch(() => null),
     ]);
-    state.environments = environmentsPayload ? ((environmentsPayload as Record<string, unknown>)["environments"] as ApiEnvironment[] ?? []) : [];
+    state.environments = listField<ApiEnvironment>(environmentsPayload, "environments");
     state.settings = settingsPayload ? normalizeObject<ApiSettings>(settingsPayload, "settings") : null;
     state.apiKeys = keysPayload ? normalizeList<ApiApiKey>(keysPayload as Record<string, unknown>, "apiKeys") : [];
     if (projectsPayload) state.projects = normalizeList<ApiProject>(projectsPayload, "projects");
-    state.groups = groupsPayload ? ((groupsPayload as Record<string, unknown>)["groups"] as ApiProjectGroup[] ?? []) : [];
-    state.aliases = aliasesPayload ? ((aliasesPayload as Record<string, unknown>)["aliases"] as ApiAlias[] ?? []) : [];
+    state.groups = listField<ApiProjectGroup>(groupsPayload, "groups");
+    state.aliases = listField<ApiAlias>(aliasesPayload, "aliases");
     state.keyRequests = keyRequestsPayload ? normalizeList<ApiKeyRequest>(keyRequestsPayload as Record<string, unknown>, "keyRequests") : [];
     renderProjectSwitcher();
     if (state.currentRoute === "settings") renderSettingsView();
@@ -93,8 +99,25 @@ async function loadSystemHealth(): Promise<void> {
 // loadSettings renders it again when its fetches land.
 function renderSettingsBody(error: unknown): void {
   const kept = snapshotProjectList(elements.overviewView);
-  elements.overviewView.innerHTML = renderSettingsViewMarkup(state.settings, state.username, state.apiKeys, error, state.projects, state.groups, state.aliases, state.settingsTab, state.systemHealth, state.keyRequests, state.environments, state.currentProject);
+  elements.overviewView.innerHTML = renderSettingsViewMarkup(settingsViewModel(error));
   wireSettingsActions(kept);
+}
+
+function settingsViewModel(error: unknown): SettingsViewModel {
+  return {
+    settings: state.settings,
+    username: state.username,
+    apiKeys: state.apiKeys,
+    error,
+    projects: state.projects,
+    groups: state.groups,
+    aliases: state.aliases,
+    tab: state.settingsTab,
+    systemHealth: state.systemHealth,
+    keyRequests: state.keyRequests,
+    environments: state.environments,
+    currentProject: state.currentProject,
+  };
 }
 
 function wireSettingsActions(kept: ProjectListSnapshot | null): void {
@@ -160,15 +183,15 @@ const clickActions: ActionTable<HTMLButtonElement> = [
   ["deny-key-request", (id, btn) => void resolveKeyRequest(id, "deny", btn)],
   ["delete-project", (slug, btn) => void deleteProject(slug, btn)],
   ["delete-group", (slug) => void deleteGroup(slug)],
-  ["remove-from-group", (projectSlug) => void removeProjectFromGroup(projectSlug)],
+  ["remove-from-group", (slug) => void removeProjectFromGroup(slug)],
   ["delete-alias", (slug) => void deleteAlias(slug)],
 ];
 
 const submitActions: ActionTable<HTMLFormElement> = [
   ["funnelbarn-form", (slug, form) => void saveFunnelbarnUrl(slug, form)],
   ["add-to-group", (groupSlug, form) => {
-    const projectSlug = form.querySelector<HTMLSelectElement>("select")?.value;
-    if (projectSlug) void addProjectToGroup(groupSlug, projectSlug);
+    const slug = form.querySelector<HTMLSelectElement>("select")?.value;
+    if (slug) void addProjectToGroup(groupSlug, slug);
   }],
 ];
 
@@ -320,22 +343,22 @@ async function deleteGroup(slug: string): Promise<void> {
   });
 }
 
-function addProjectToGroup(groupSlug: string, projectSlug: string): Promise<void> {
+function addProjectToGroup(groupSlug: string, slug: string): Promise<void> {
   return runSettingsAction({
-    request: () => postJson(`/api/v1/groups/${encodeURIComponent(groupSlug)}/projects`, { project: projectSlug }),
-    success: `"${projectSlug}" added to group.`,
+    request: () => postJson(`/api/v1/groups/${encodeURIComponent(groupSlug)}/projects`, { project: slug }),
+    success: `"${slug}" added to group.`,
     failure: "Add to group failed",
   });
 }
 
-function removeProjectFromGroup(projectSlug: string): Promise<void> {
+function removeProjectFromGroup(slug: string): Promise<void> {
   return runSettingsAction({
     request: () => {
-      const group = state.groups.find(g => state.projects.find(p => (p.slug ?? p.Slug) === projectSlug && p.group_id === g.id));
+      const group = state.groups.find(g => state.projects.find(p => projectSlug(p) === slug && p.group_id === g.id));
       if (!group) throw new Error("project not in a group");
-      return sendDelete(`/api/v1/groups/${encodeURIComponent(group.slug)}/projects/${encodeURIComponent(projectSlug)}`);
+      return sendDelete(`/api/v1/groups/${encodeURIComponent(group.slug)}/projects/${encodeURIComponent(slug)}`);
     },
-    success: `"${projectSlug}" removed from group.`,
+    success: `"${slug}" removed from group.`,
     failure: "Remove from group failed",
   });
 }
