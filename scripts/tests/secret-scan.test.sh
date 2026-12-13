@@ -69,8 +69,15 @@ run "$R" report diff "$BASE_CLEAN";  check "diff, report: planted secret exits 0
 has "diff, report: finding is counted" "findings=1" "$OUT"
 
 # ---- credentials written into documentation (the specs/016 shape) fire the custom rules
-VAL=$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')
-SEED=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+# The documented-credential rule has an entropy floor (3.3). A random hex string of 40
+# characters falls under it now and then, and the run then finds nothing. Each value is a
+# random permutation of the sixteen hex digits, repeated, so its entropy stays near 4.
+hexval() {
+  perm=$(printf '%s\n' 0 1 2 3 4 5 6 7 8 9 a b c d e f | sort -R | tr -d '\n')
+  printf '%s%s%s%s' "$perm" "$perm" "$perm" "$perm" | cut -c1-"$1"
+}
+VAL=$(hexval 40)
+SEED=$(hexval 64)
 RD=$(new_repo docs)
 BASE_DOCS=$(cd "$RD" && git rev-parse HEAD)
 printf '%s\n' "- \`EXAMPLE_INGEST_KEY\` — \`$VAL\`" > "$RD/spec.md"
