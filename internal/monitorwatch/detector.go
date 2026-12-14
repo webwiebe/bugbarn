@@ -71,7 +71,7 @@ func (d *Detector) Start(ctx context.Context, wg *sync.WaitGroup) {
 func (d *Detector) Check(ctx context.Context) {
 	monitors, err := d.store.ListEnabledMonitors(ctx)
 	if err != nil {
-		d.log.Error("monitor check: list monitors", "error", err)
+		d.logUnlessStopped(ctx, "monitor check: list monitors", err)
 		return
 	}
 	now := d.now()
@@ -93,10 +93,19 @@ func (d *Detector) Check(ctx context.Context) {
 	}
 }
 
+// logUnlessStopped logs a failed scan at ERROR, except when the scan was cut short because ctx
+// ended: a shutdown loses nothing, and the error would be filed as a bug against BugBarn itself.
+func (d *Detector) logUnlessStopped(ctx context.Context, msg string, err error, attrs ...any) {
+	if ctx.Err() != nil {
+		return
+	}
+	d.log.Error(msg, append(attrs, "error", err)...)
+}
+
 func (d *Detector) markMissed(ctx context.Context, m domain.Monitor, now time.Time) {
 	applied, err := d.store.MarkMonitorMissed(ctx, m.ID, m.LastCheckInAt, now)
 	if err != nil {
-		d.log.Error("monitor check: mark missed", "monitor", m.Slug, "project", m.ProjectSlug, "error", err)
+		d.logUnlessStopped(ctx, "monitor check: mark missed", err, "monitor", m.Slug, "project", m.ProjectSlug)
 		return
 	}
 	if !applied {
