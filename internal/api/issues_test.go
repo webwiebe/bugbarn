@@ -29,14 +29,14 @@ func setupTestServer(t *testing.T) (*Server, *storage.Store) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	return &Server{
+	return &Server{services: services{
 		issues:    issuesvc.New(store, nil),
 		projects:  projectsvc.New(store, nil),
 		releases:  releasesvc.New(store, nil),
 		alerts:    alertsvc.New(store, nil),
 		logs:      logsvc.New(store, nil),
 		analytics: analyticssvc.New(store, nil),
-	}, store
+	}}, store
 }
 
 func persistTestIssue(t *testing.T, store *storage.Store) domain.Issue {

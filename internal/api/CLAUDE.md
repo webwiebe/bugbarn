@@ -11,6 +11,16 @@ One `http.ServeMux`, built lazily by `Server.router()`. Every route is a pattern
 - `routes_protected.go`: everything behind general CORS, `authenticate`, and (in a reader) `forwardWrites`. The `"/"` catch-all sits behind the same pipeline.
 - `routes_middleware.go`: route flags (`flagAdminOnly`, `flagNoCSRF`) carried in the request context.
 
+## Server state
+
+`Server` holds its fields in one embedded struct per concern, so a handler still reads `s.issues` or
+`s.environment`: `services` (the domain services), `authState` (users, sessions, OIDC, trusted proxies),
+`limiters`, `siteIntegrations` (runtime-config blocks and the build), `writePath` (ingest handler, spool, write
+forwarder, mutation queue) and `healthSources`. A new field goes into the group it belongs to. The setters sit
+in `server_auth.go`, `server_site.go` and `server_wiring.go`; deployment configuration goes through `Options`
+and `Apply` (`options.go`), and a setter stays only for wiring that differs between roles. A struct literal of
+`Server` names the group (`Server{writePath: writePath{...}}`).
+
 ## Writes in a reader
 
 `internal/writeforward` holds the reader-to-writer transport: `Proxy` (synchronous HTTP relay), `Spool`

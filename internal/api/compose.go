@@ -86,19 +86,20 @@ func NewServer(ingestHandler *ingest.Handler, store *storage.Store, logger *slog
 	d := store.Domains()
 	issues, releases, projects := newServiceRepos(d)
 	return &Server{
-		ingestHandler:     ingestHandler,
-		issues:            issuesvc.New(issues, logger),
-		projects:          projectsvc.New(projects, logger),
-		releases:          releasesvc.New(releases, logger),
-		alerts:            alertsvc.New(d.Alerts, logger),
-		logs:              logsvc.New(d.Logs, logger),
-		timeline:          timelinesvc.New(d.Events, logger),
-		analytics:         analyticssvc.New(d.Analytics, logger),
-		detectionRules:    detectionrules.New(d.DetectionRules, logger),
-		keyRequests:       keyrequestsvc.New(d.KeyRequests, logger),
-		monitors:          monitorsvc.New(d.Monitors, logger),
-		logger:            logger.With("component", "api"),
-		maxSourceMapBytes: defaultMaxSourceMapBytes,
+		services: services{
+			issues:         issuesvc.New(issues, logger),
+			projects:       projectsvc.New(projects, logger),
+			releases:       releasesvc.New(releases, logger),
+			alerts:         alertsvc.New(d.Alerts, logger),
+			logs:           logsvc.New(d.Logs, logger),
+			timeline:       timelinesvc.New(d.Events, logger),
+			analytics:      analyticssvc.New(d.Analytics, logger),
+			detectionRules: detectionrules.New(d.DetectionRules, logger),
+			keyRequests:    keyrequestsvc.New(d.KeyRequests, logger),
+			monitors:       monitorsvc.New(d.Monitors, logger),
+		},
+		logger:    logger.With("component", "api"),
+		writePath: writePath{ingestHandler: ingestHandler, maxSourceMapBytes: defaultMaxSourceMapBytes},
 	}
 }
 
@@ -116,24 +117,27 @@ func NewServerWithAuth(
 	d := store.Domains()
 	issues, releases, projects := newServiceRepos(d)
 	s := &Server{
-		ingestHandler:     ingestHandler,
-		issues:            issuesvc.New(issues, logger),
-		projects:          projectsvc.New(projects, logger),
-		releases:          releasesvc.New(releases, logger),
-		alerts:            alertsvc.New(d.Alerts, logger),
-		logs:              logsvc.New(d.Logs, logger),
-		timeline:          timelinesvc.New(d.Events, logger),
-		analytics:         analyticssvc.New(d.Analytics, logger),
-		detectionRules:    detectionrules.New(d.DetectionRules, logger),
-		keyRequests:       keyrequestsvc.New(d.KeyRequests, logger),
-		monitors:          monitorsvc.New(d.Monitors, logger),
-		logger:            logger.With("component", "api"),
-		users:             users,
-		sessions:          sessions,
-		allowedOrigins:    allowedOrigins,
-		maxSourceMapBytes: defaultMaxSourceMapBytes,
-		sessionStore:      sessionstore.NewDirect(store, nil),
-		oidcRefreshGrace:  time.Hour,
+		services: services{
+			issues:         issuesvc.New(issues, logger),
+			projects:       projectsvc.New(projects, logger),
+			releases:       releasesvc.New(releases, logger),
+			alerts:         alertsvc.New(d.Alerts, logger),
+			logs:           logsvc.New(d.Logs, logger),
+			timeline:       timelinesvc.New(d.Events, logger),
+			analytics:      analyticssvc.New(d.Analytics, logger),
+			detectionRules: detectionrules.New(d.DetectionRules, logger),
+			keyRequests:    keyrequestsvc.New(d.KeyRequests, logger),
+			monitors:       monitorsvc.New(d.Monitors, logger),
+		},
+		logger: logger.With("component", "api"),
+		authState: authState{
+			users:            users,
+			sessions:         sessions,
+			allowedOrigins:   allowedOrigins,
+			sessionStore:     sessionstore.NewDirect(store, nil),
+			oidcRefreshGrace: time.Hour,
+		},
+		writePath: writePath{ingestHandler: ingestHandler, maxSourceMapBytes: defaultMaxSourceMapBytes},
 	}
 	return s
 }
