@@ -43,22 +43,19 @@ func TestStartReturnsWhenTheContextEnds(t *testing.T) {
 	}
 }
 
-func TestValidAPIKeyAndProjectLookup(t *testing.T) {
+func TestCheckAPIKeyAcceptsTheConfiguredKeyOnly(t *testing.T) {
 	t.Parallel()
 	h := NewHandler(auth.New("secret"), mustSpool(t), 0)
 
 	good := httptest.NewRequest(http.MethodPost, "/x", nil)
 	good.Header.Set(auth.HeaderAPIKey, "secret")
-	if !h.ValidAPIKey(good) {
-		t.Error("the configured key must be valid")
-	}
-	if pid, ok := h.APIKeyProject(good); !ok || pid != 0 {
-		t.Errorf("APIKeyProject = %d, %v; want 0, true for a static key", pid, ok)
+	if pid, _, ok, err := h.CheckAPIKey(good); !ok || err != nil || pid != 0 {
+		t.Errorf("CheckAPIKey = %d, %v, %v; want 0, true, nil for a static key", pid, ok, err)
 	}
 
 	bad := httptest.NewRequest(http.MethodPost, "/x", nil)
 	bad.Header.Set(auth.HeaderAPIKey, "wrong")
-	if h.ValidAPIKey(bad) {
+	if _, _, ok, _ := h.CheckAPIKey(bad); ok {
 		t.Error("a wrong key must be invalid")
 	}
 }
@@ -119,32 +116,39 @@ func TestSpoolReleaseFailsWithoutASpoolOrWhenTheSpoolIsFull(t *testing.T) {
 	}
 }
 
-func TestTrackEventIngestedIsThrottledPerProject(t *testing.T) {
+func TestActivationTrackerIsThrottledPerProject(t *testing.T) {
 	t.Parallel()
-	h := NewHandler(auth.New("k"), mustSpool(t), 0)
+	var sent []map[string]any
+	a := &activationTracker{track: func(event string, props map[string]any) {
+		if event != "event_ingested" {
+			t.Errorf("event = %q", event)
+		}
+		sent = append(sent, props)
+	}}
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	h.now = func() time.Time { return now }
 
-	h.trackEventIngested(0, "full", "skip")
-	if _, ok := h.funnelbarnLastFired.Load(int64(0)); ok {
+	a.eventIngested(now, 0, "full", "skip")
+	if len(sent) != 0 {
 		t.Fatal("a request without a project must not be tracked")
 	}
 
-	h.trackEventIngested(7, "ingest", "demo")
-	first, ok := h.funnelbarnLastFired.Load(int64(7))
-	if !ok || !first.(time.Time).Equal(now) {
-		t.Fatalf("first sighting not recorded: %v %v", first, ok)
+	a.eventIngested(now, 7, "ingest", "demo")
+	if len(sent) != 1 || sent[0]["project_id"] != int64(7) || sent[0]["project_slug"] != "demo" || sent[0]["scope"] != "ingest" {
+		t.Fatalf("first sighting not reported: %v", sent)
 	}
 
-	now = now.Add(funnelbarnEventThrottle - time.Second)
-	h.trackEventIngested(7, "ingest", "demo")
-	if got, _ := h.funnelbarnLastFired.Load(int64(7)); !got.(time.Time).Equal(first.(time.Time)) {
+	a.eventIngested(now.Add(activationThrottle-time.Second), 7, "ingest", "demo")
+	if len(sent) != 1 {
 		t.Fatal("a second call inside the window must not fire again")
 	}
 
-	now = now.Add(2 * time.Second)
-	h.trackEventIngested(7, "ingest", "demo")
-	if got, _ := h.funnelbarnLastFired.Load(int64(7)); !got.(time.Time).Equal(now) {
+	a.eventIngested(now.Add(activationThrottle-time.Second), 8, "ingest", "other")
+	if len(sent) != 2 {
+		t.Fatal("another project has its own window")
+	}
+
+	a.eventIngested(now.Add(activationThrottle+time.Second), 7, "ingest", "demo")
+	if len(sent) != 3 {
 		t.Fatal("a call after the window must fire again")
 	}
 }
