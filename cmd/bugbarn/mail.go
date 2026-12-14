@@ -24,7 +24,7 @@ func newMailBudget(cfg config.Config, store *storage.Store, log *slog.Logger) *m
 // nil. Only production does: staging and testing projects go quiet all the time.
 func stoppedSenderNotifier(cfg config.Config, budget *mailbudget.Budget) *alert.SilenceNotifier {
 	mc := cfg.Digest.Mail
-	if cfg.Environment != "production" || cfg.AdminAlertEmail == "" || !mc.Enabled || mc.Host == "" {
+	if !cfg.IsProduction() || cfg.AdminAlertEmail == "" || !mc.Enabled || mc.Host == "" {
 		return nil
 	}
 	return alert.NewSilenceNotifier(budget, cfg.PublicURL, func(ctx context.Context, subject, plain, html string) error {
