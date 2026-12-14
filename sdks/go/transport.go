@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,7 +18,7 @@ type transport struct {
 	queue       chan envelope
 	done        chan struct{}
 	client      *http.Client
-	inflight    sync.WaitGroup // check-ins being delivered
+	inflight    atomic.Int64 // check-ins being delivered
 	drops       *dropLog
 }
 
@@ -79,26 +79,22 @@ func (t *transport) shutdown(timeout time.Duration) bool {
 	case <-deadline:
 		return false
 	}
-	idle := make(chan struct{})
-	go func() { t.inflight.Wait(); close(idle) }()
-	select {
-	case <-idle:
-		return true
-	case <-deadline:
-		return false
+	for !t.idle() {
+		select {
+		case <-deadline:
+			return false
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
+	return true
 }
 
-// idle reports whether no check-in is being delivered.
+// idle reports whether no check-in is being delivered. It is a counter and not a
+// WaitGroup: a WaitGroup that is waited on while the count may rise from zero
+// panics ("WaitGroup is reused before previous Wait has returned"), and a
+// check-in can start at any time.
 func (t *transport) idle() bool {
-	done := make(chan struct{})
-	go func() { t.inflight.Wait(); close(done) }()
-	select {
-	case <-done:
-		return true
-	case <-time.After(time.Millisecond):
-		return false
-	}
+	return t.inflight.Load() == 0
 }
 
 func (t *transport) send(env envelope) error {

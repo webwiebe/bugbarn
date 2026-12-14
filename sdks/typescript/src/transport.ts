@@ -3,15 +3,11 @@ import type { BugBarnEnvelope, CheckInBody, FlushOptions, Transport } from "./ty
 const DEFAULT_ENDPOINT = "/api/v1/events";
 const DEFAULT_FLUSH_TIMEOUT_MS = 2000;
 
+// A relative endpoint stays relative, as in the Go and Python SDKs: a browser
+// resolves it against the page, and where fetch cannot the request fails like any
+// other failed send. Only the /api/ suffix is added (sdks/check-in-contract.json).
 function resolveUrl(endpoint: string): string {
-  if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
-    if (!endpoint.includes("/api/")) {
-      return endpoint.replace(/\/+$/, "") + DEFAULT_ENDPOINT;
-    }
-    return endpoint;
-  }
-
-  return `http://127.0.0.1${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
+  return endpoint.includes("/api/") ? endpoint : endpoint.replace(/\/+$/, "") + DEFAULT_ENDPOINT;
 }
 
 function resolveCheckInUrl(endpoint: string, slug: string): string {

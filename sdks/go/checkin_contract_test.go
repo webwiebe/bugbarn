@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -27,7 +28,13 @@ type contract struct {
 		Message  string
 		Wire     map[string]any
 	} `json:"bodies"`
-	BadStatuses []string `json:"badStatuses"`
+	Refused []struct {
+		Name     string
+		Status   string
+		Interval int
+		Schedule string
+		Timezone string
+	} `json:"refused"`
 }
 
 func loadContract(t *testing.T) contract {
@@ -115,12 +122,51 @@ func TestCheckInBodiesFollowTheSharedContract(t *testing.T) {
 	}
 }
 
-func TestCheckInRefusesTheSharedBadStatuses(t *testing.T) {
-	Init(Options{APIKey: "k", Endpoint: "http://127.0.0.1:9"})
+func TestCheckInRefusesWhatTheSharedContractRefuses(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	Init(Options{APIKey: "k", Endpoint: srv.URL})
 	defer Shutdown(2 * time.Second)
-	for _, status := range loadContract(t).BadStatuses {
-		if CheckIn("job", status) {
-			t.Errorf("status %q was accepted", status)
+
+	for _, c := range loadContract(t).Refused {
+		var opts []CheckInOption
+		if c.Interval > 0 {
+			opts = append(opts, CheckInInterval(time.Duration(c.Interval)*time.Second))
 		}
+		if c.Schedule != "" || c.Timezone != "" {
+			opts = append(opts, CheckInSchedule(c.Schedule, c.Timezone))
+		}
+		if CheckIn("job", c.Status, opts...) {
+			t.Errorf("%s: the check-in was accepted", c.Name)
+		}
+	}
+	Flush(2 * time.Second)
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests reached the server, want none", n)
+	}
+}
+
+// Flush polls for check-ins in flight while new ones start. It used to wait on a
+// sync.WaitGroup whose count rose from zero meanwhile, which panics with "WaitGroup is
+// reused before previous Wait has returned" in the host application.
+func TestFlushWhileCheckInsStartDoesNotPanic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Millisecond)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	Init(Options{APIKey: "k", Endpoint: srv.URL})
+	defer Shutdown(2 * time.Second)
+
+	for i := 0; i < 100; i++ {
+		CheckIn("job", CheckInOK)
+		Flush(5 * time.Millisecond)
+	}
+	if !Flush(2 * time.Second) {
+		t.Error("check-ins still in flight after two seconds")
 	}
 }

@@ -123,10 +123,11 @@ class CheckInTests(unittest.TestCase):
     def test_not_initialised_returns_false(self):
         self.assertFalse(check_in("nightly"))
 
-    def test_rejects_unknown_status(self):
-        init(api_key="bb_live_test", transport=RecordingTransport())
-        with self.assertRaises(ValueError):
-            check_in("nightly", "fine")
+    def test_refuses_unknown_status(self):
+        transport = RecordingTransport()
+        init(api_key="bb_live_test", transport=transport)
+        self.assertFalse(check_in("nightly", "fine"))
+        self.assertEqual(transport.check_ins, [])
 
     def test_body_carries_status_interval_grace_and_message(self):
         transport = RecordingTransport()
@@ -157,16 +158,18 @@ class CheckInTests(unittest.TestCase):
         self.assertEqual(second.body, {"status": "ok", "schedule": "0 6 * * *"})
 
     def test_schedule_excludes_interval_and_timezone_needs_schedule(self):
-        init(api_key="bb_live_test", transport=RecordingTransport())
-        with self.assertRaises(ValueError):
-            check_in("nightly", interval=3600, schedule="0 6 * * *")
-        with self.assertRaises(ValueError):
-            check_in("nightly", timezone="Europe/Amsterdam")
+        transport = RecordingTransport()
+        init(api_key="bb_live_test", transport=transport)
+        self.assertFalse(check_in("nightly", interval=3600, schedule="0 6 * * *"))
+        self.assertFalse(check_in("nightly", timezone="Europe/Amsterdam"))
+        self.assertEqual(transport.check_ins, [])
 
-    def test_rejects_non_positive_interval(self):
-        init(api_key="bb_live_test", transport=RecordingTransport())
-        with self.assertRaises(ValueError):
-            check_in("nightly", interval=0)
+    def test_refuses_non_positive_interval_and_grace(self):
+        transport = RecordingTransport()
+        init(api_key="bb_live_test", transport=transport)
+        self.assertFalse(check_in("nightly", interval=0))
+        self.assertFalse(check_in("nightly", grace=-5))
+        self.assertEqual(transport.check_ins, [])
 
     def test_transport_posts_to_the_monitor_endpoint_with_headers(self):
         captured = {}

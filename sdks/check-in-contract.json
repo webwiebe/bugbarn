@@ -1,12 +1,15 @@
 {
-  "about": "What every SDK's check-in must put on the wire. The Go, TypeScript and Python test suites each run these cases against their own implementation, so the three copies of the rules cannot drift apart. Durations are whole seconds here: an SDK may spell them 3600s, 1h or 1h0m0s, and its test parses its own text back to seconds before comparing.",
+  "about": "What every SDK's check-in must put on the wire. A relative endpoint is never rewritten: the URL keeps the text the caller gave, so a browser resolves it against the page and a server-side client drops the request like any other failed send. A check-in the SDK can tell is wrong (see refused) returns false, sends nothing and raises nothing, because a monitoring call must not break the job it reports on. The Go, TypeScript and Python test suites each run these cases against their own implementation, so the three copies of the rules cannot drift apart. Durations are whole seconds here: an SDK may spell them 3600s, 1h or 1h0m0s, and its test parses its own text back to seconds before comparing.",
   "urls": [
     {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "sweep", "url": "https://bugbarn.example/api/v1/monitors/sweep/check-ins"},
     {"endpoint": "http://127.0.0.1:9/api/v1/events/", "slug": "sweep", "url": "http://127.0.0.1:9/api/v1/monitors/sweep/check-ins"},
     {"endpoint": "https://bugbarn.example:8443/prefix/api/v1/events", "slug": "sweep", "url": "https://bugbarn.example:8443/prefix/api/v1/monitors/sweep/check-ins"},
     {"endpoint": "https://bugbarn.example", "slug": "sweep", "url": "https://bugbarn.example/api/v1/monitors/sweep/check-ins"},
     {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "pending sweep", "url": "https://bugbarn.example/api/v1/monitors/pending%20sweep/check-ins"},
-    {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "a/b", "url": "https://bugbarn.example/api/v1/monitors/a%2Fb/check-ins"}
+    {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "a/b", "url": "https://bugbarn.example/api/v1/monitors/a%2Fb/check-ins"},
+    {"endpoint": "/api/v1/events", "slug": "sweep", "url": "/api/v1/monitors/sweep/check-ins"},
+    {"endpoint": "/bugbarn/api/v1/events", "slug": "sweep", "url": "/bugbarn/api/v1/monitors/sweep/check-ins"},
+    {"endpoint": "/bugbarn/", "slug": "sweep", "url": "/bugbarn/api/v1/monitors/sweep/check-ins"}
   ],
   "bodies": [
     {"name": "status only", "status": "ok", "wire": {"status": "ok"}},
@@ -29,5 +32,12 @@
     },
     {"name": "cron schedule in UTC", "status": "ok", "schedule": "0 6 * * *", "wire": {"status": "ok", "schedule": "0 6 * * *"}}
   ],
-  "badStatuses": ["fine", "OK", "failed"]
+  "refused": [
+    {"name": "unknown status", "status": "fine"},
+    {"name": "status in capitals", "status": "OK"},
+    {"name": "status failed", "status": "failed"},
+    {"name": "interval and schedule together", "status": "ok", "interval": 3600, "schedule": "0 6 * * *"},
+    {"name": "time zone without a schedule", "status": "ok", "timezone": "Europe/Amsterdam"},
+    {"name": "time zone with an interval", "status": "ok", "interval": 3600, "timezone": "Europe/Amsterdam"}
+  ]
 }
