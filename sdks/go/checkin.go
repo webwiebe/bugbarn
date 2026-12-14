@@ -94,7 +94,7 @@ func CheckIn(slug, status string, options ...CheckInOption) bool {
 	}
 	t.inflight.Add(1)
 	go func() {
-		defer t.inflight.Done()
+		defer t.inflight.Add(-1)
 		if err := t.sendCheckIn(slug, body); err != nil {
 			t.drops.record("check-in", t.endpoint, err)
 		}

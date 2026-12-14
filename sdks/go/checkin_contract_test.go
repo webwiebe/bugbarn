@@ -149,3 +149,24 @@ func TestCheckInRefusesWhatTheSharedContractRefuses(t *testing.T) {
 		t.Errorf("%d requests reached the server, want none", n)
 	}
 }
+
+// Flush polls for check-ins in flight while new ones start. It used to wait on a
+// sync.WaitGroup whose count rose from zero meanwhile, which panics with "WaitGroup is
+// reused before previous Wait has returned" in the host application.
+func TestFlushWhileCheckInsStartDoesNotPanic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Millisecond)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	Init(Options{APIKey: "k", Endpoint: srv.URL})
+	defer Shutdown(2 * time.Second)
+
+	for i := 0; i < 100; i++ {
+		CheckIn("job", CheckInOK)
+		Flush(5 * time.Millisecond)
+	}
+	if !Flush(2 * time.Second) {
+		t.Error("check-ins still in flight after two seconds")
+	}
+}
