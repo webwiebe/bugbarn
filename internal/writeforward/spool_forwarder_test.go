@@ -163,7 +163,6 @@ func TestSpoolForwarder_DrainOnce_RespectsContextDeadline(t *testing.T) {
 	defer close(unblock)
 
 	sf := newTestSpool(t, upstream.URL)
-	sf.client = &http.Client{Timeout: 5 * time.Second}
 	spoolRecord(t, sf)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
