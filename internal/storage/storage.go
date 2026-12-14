@@ -3,28 +3,16 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/XSAM/otelsql"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/metric"
-	semconv "go.opentelemetry.io/otel/semconv/v1.21.0"
-	"go.opentelemetry.io/otel/trace"
 	_ "modernc.org/sqlite"
 
-	"github.com/wiebe-xyz/bugbarn/internal/domain"
-	"github.com/wiebe-xyz/bugbarn/internal/event"
 	"github.com/wiebe-xyz/bugbarn/internal/sqlitedb"
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 const (
@@ -51,47 +39,6 @@ var (
 	pathNumber      = regexp.MustCompile(`/\d+`)
 	trimPunctuation = regexp.MustCompile(`^[\s:;,_\-]+|[\s:;,_\-]+$`)
 )
-
-// dbStatsRegs tracks the otelsql connection-pool metric registrations keyed
-// by the *sql.DB they observe, so Close can unregister the callback and stop
-// the gauges from reporting stats for a closed pool.
-var (
-	dbStatsRegsMu sync.Mutex
-	dbStatsRegs   = map[*sql.DB]metric.Registration{}
-)
-
-// registerDBStats wires otelsql's observable connection-pool gauges
-// (open/idle/in-use connections, wait counts, etc.) for db, tagged with a
-// "pool" attribute so the read-only and read-write pools are distinguishable
-// in exported metrics. Failures are logged, not fatal: metrics are best
-// effort and must never block opening the database.
-func registerDBStats(db *sql.DB, pool string) {
-	reg, err := otelsql.RegisterDBStatsMetrics(db,
-		otelsql.WithAttributes(semconv.DBSystemSqlite, attribute.String("pool", pool)),
-		otelsql.WithMeterProvider(otel.GetMeterProvider()),
-	)
-	if err != nil {
-		slog.Warn("otelsql db stats metrics registration failed", "pool", pool, "err", err)
-		return
-	}
-	dbStatsRegsMu.Lock()
-	dbStatsRegs[db] = reg
-	dbStatsRegsMu.Unlock()
-}
-
-// unregisterDBStats stops the connection-pool gauges registered for db, if
-// any were registered.
-func unregisterDBStats(db *sql.DB) {
-	dbStatsRegsMu.Lock()
-	reg, ok := dbStatsRegs[db]
-	if ok {
-		delete(dbStatsRegs, db)
-	}
-	dbStatsRegsMu.Unlock()
-	if ok {
-		_ = reg.Unregister()
-	}
-}
 
 // OpenReadOnly opens a read-only connection to an existing SQLite database.
 // The returned Store has no write connection (db is nil) and skips schema
@@ -122,11 +69,11 @@ func openReadOnlyDSN(dsn string) (*Store, error) {
 	// rest, so a page that fires 3 or 4 requests at once reopened a connection with
 	// a cold page cache each time.
 	roDB.SetMaxIdleConns(4)
-	registerDBStats(roDB, "read")
+	poolStats.register(roDB, "read")
 
 	// Verify the database is reachable.
 	if err := roDB.Ping(); err != nil {
-		unregisterDBStats(roDB)
+		poolStats.unregister(roDB)
 		_ = roDB.Close()
 		return nil, wrapErr(err, "openReadOnlyDSN")
 	}
@@ -161,11 +108,11 @@ func open(path string, autoMigrate bool) (*Store, error) {
 		return nil, wrapErr(err, "open")
 	}
 	db.SetMaxOpenConns(1)
-	registerDBStats(db, "write")
+	poolStats.register(db, "write")
 
 	roDB, err := sql.Open(sqlitedb.DriverName(), sqliteReadOnlyDSN(absPath))
 	if err != nil {
-		unregisterDBStats(db)
+		poolStats.unregister(db)
 		_ = db.Close()
 		return nil, wrapErr(err, "open")
 	}
@@ -174,7 +121,7 @@ func open(path string, autoMigrate bool) (*Store, error) {
 	// rest, so a page that fires 3 or 4 requests at once reopened a connection with
 	// a cold page cache each time.
 	roDB.SetMaxIdleConns(4)
-	registerDBStats(roDB, "read")
+	poolStats.register(roDB, "read")
 
 	c := &core{
 		db: db, roDB: roDB,
@@ -182,8 +129,8 @@ func open(path string, autoMigrate bool) (*Store, error) {
 	}
 	ctx := context.Background()
 	if err := c.init(ctx); err != nil {
-		unregisterDBStats(roDB)
-		unregisterDBStats(db)
+		poolStats.unregister(roDB)
+		poolStats.unregister(db)
 		_ = roDB.Close()
 		_ = db.Close()
 		return nil, wrapErr(err, "open")
@@ -229,13 +176,13 @@ func (s *core) Close() error {
 	s.bg.Wait()
 	var firstErr error
 	if s.roDB != nil {
-		unregisterDBStats(s.roDB)
+		poolStats.unregister(s.roDB)
 		if err := s.roDB.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	if s.db != nil {
-		unregisterDBStats(s.db)
+		poolStats.unregister(s.db)
 		if err := s.db.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -258,153 +205,4 @@ func (s *core) DefaultProjectID() int64 {
 // DB returns the underlying *sql.DB. Use sparingly — prefer Store methods.
 func (s *core) DB() *sql.DB {
 	return s.db
-}
-
-// PersistProcessedEvent stores a processed event and upserts the related issue.
-// It returns the upserted issue, the stored event, a flag indicating whether this
-// was a brand-new issue, a flag indicating whether the issue regressed, and any error.
-func (s *core) PersistProcessedEvent(
-	ctx context.Context, processed event.ProcessedEvent,
-) (domain.Issue, domain.Event, bool, bool, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "storage.PersistProcessedEvent",
-		trace.WithAttributes(attribute.String("fingerprint", processed.Fingerprint)),
-	)
-	defer span.End()
-
-	if s == nil || s.db == nil {
-		span.SetStatus(codes.Error, "storage is nil")
-		return domain.Issue{}, domain.Event{}, false, false, errors.New("storage is nil")
-	}
-
-	projectID, ok := domain.ProjectIDFromContext(ctx)
-	if !ok {
-		projectID = s.defaultProjectID
-	}
-	span.SetAttributes(attribute.Int64("project_id", projectID))
-
-	issue, issueID, regressed, err := s.upsertIssueTraced(ctx, projectID, processed)
-	if err != nil {
-		return persistFailed(span, err)
-	}
-
-	// The upsert works entirely from the numeric project id, so the returned
-	// issue carries no project slug. Populate it here so every consumer of the
-	// published IssueCreated/IssueRegressed event — notably the cross-project
-	// admin alert email, which spans all projects — can name the project.
-	issue.ProjectSlug = s.projectSlugByID(ctx, projectID)
-
-	if regressed {
-		s.recordRegression(ctx, projectID, issueID, issue.LastRegressedAt)
-	}
-
-	isNew := issue.EventCount == 1 && !regressed
-
-	// Sampling decision. issue.EventCount was incremented by the upsert above and
-	// is the issue's lifetime total, so it is the only input the ladder needs —
-	// no extra query, no counter, no coordination. Skipping the event row leaves
-	// the issue itself untouched: the count stays exact, alerts read it rather
-	// than counting rows, the regression row is already written, and the facet
-	// projection has not depended on an event row since migration 00013. The
-	// issue also keeps representative_event_json, so there is always a full
-	// example payload to look at.
-	keep, weight := sampleFor(int64(issue.EventCount), s.sampleAfterFor(ctx, projectID))
-	var eventRow domain.Event
-	if keep {
-		if eventRow, err = s.insertEventTraced(ctx, projectID, issueID, issue.ID, regressed, weight, processed); err != nil {
-			return persistFailed(span, err)
-		}
-	} else {
-		span.SetAttributes(attribute.Bool("sampled_out", true))
-	}
-
-	if err := s.persistFacetsFor(ctx, projectID, issueID, processed.Event); err != nil {
-		return persistFailed(span, err)
-	}
-
-	span.SetAttributes(attribute.Bool("is_new", isNew), attribute.Bool("regressed", regressed))
-	return issue, eventRow, isNew, regressed, nil
-}
-
-// persistFailed marks the span failed and returns PersistProcessedEvent's
-// error result: no issue, no event, and the error wrapped for the caller.
-func persistFailed(span trace.Span, err error) (domain.Issue, domain.Event, bool, bool, error) {
-	span.SetStatus(codes.Error, err.Error())
-	return domain.Issue{}, domain.Event{}, false, false, wrapErr(err, "PersistProcessedEvent")
-}
-
-// insertEventTraced runs insertEvent under its own span.
-func (s *core) insertEventTraced(
-	ctx context.Context, projectID, issueRowID int64, issueID string, regressed bool, weight int64,
-	processed event.ProcessedEvent,
-) (domain.Event, error) {
-	_, span := tracing.Tracer().Start(ctx, "storage.InsertEvent")
-	defer span.End()
-	row, err := s.insertEvent(ctx, projectID, issueRowID, issueID, regressed, weight, processed)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-	}
-	return row, err
-}
-
-// upsertIssueTraced runs upsertIssue under its own span.
-func (s *core) upsertIssueTraced(
-	ctx context.Context, projectID int64, processed event.ProcessedEvent,
-) (domain.Issue, int64, bool, error) {
-	_, span := tracing.Tracer().Start(ctx, "storage.UpsertIssue")
-	defer span.End()
-	issue, issueID, regressed, err := s.upsertIssue(ctx, projectID, processed)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return domain.Issue{}, 0, false, wrapErr(err, "upsertIssueTraced")
-	}
-	span.SetAttributes(attribute.String("issue_id", issue.ID), attribute.Bool("regressed", regressed))
-	return issue, issueID, regressed, nil
-}
-
-// recordRegression writes the regression_events row. It is best-effort: a
-// failure is logged and does not fail the persist.
-func (s *core) recordRegression(ctx context.Context, projectID, issueID int64, at time.Time) {
-	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO regression_events (project_id, issue_id, regressed_at) VALUES (?, ?, ?)`,
-		projectID, issueID, formatTime(at),
-	); err != nil {
-		slog.WarnContext(ctx, "storage: failed to record regression_event", "error", err)
-	}
-}
-
-// persistFacetsFor writes both facet projections for an issue: the flattened
-// payload and the curated key set. It runs whether or not the event itself was
-// stored — a sampled-out event still tells us the issue was seen on this host,
-// in this environment, on this release, and that is exactly the kind of fact the
-// projection exists to answer.
-func (s *core) persistFacetsFor(ctx context.Context, projectID, issueID int64, evt event.Event) error {
-	_, facetSpan := tracing.Tracer().Start(ctx, "storage.InsertFacets")
-	defer facetSpan.End()
-
-	if err := s.insertFacets(ctx, projectID, issueID, evt); err != nil {
-		facetSpan.SetStatus(codes.Error, err.Error())
-		return wrapErr(err, "persistFacetsFor")
-	}
-	if err := s.PersistFacets(ctx, issueID, extractFacets(evt)); err != nil {
-		facetSpan.SetStatus(codes.Error, err.Error())
-		return wrapErr(err, "persistFacetsFor")
-	}
-	s.ensureRelease(ctx, projectID, evt)
-	return nil
-}
-
-// projectSlugByID returns the project's slug for a persisted issue. It is
-// best-effort: a lookup failure yields an empty slug (and a warning) rather
-// than failing the persist, since the slug is cosmetic to the write path and
-// only decorates the published event. The lookup is a primary-key hit, so it
-// adds negligible cost to ingest.
-func (s *core) projectSlugByID(ctx context.Context, projectID int64) string {
-	var slug string
-	if err := s.readDB().QueryRowContext(ctx,
-		`SELECT slug FROM projects WHERE id = ?`, projectID).Scan(&slug); err != nil {
-		slog.WarnContext(ctx, "storage: failed to look up project slug for issue event",
-			"project_id", projectID, "error", err)
-		return ""
-	}
-	return slug
 }
