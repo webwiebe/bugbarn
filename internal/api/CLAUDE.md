@@ -26,4 +26,5 @@ Rules:
 - Some ingest paths answer a wrong method with 405 before authentication (`rejectMethods`, `methodNotAllowed`). List the methods explicitly: a method-less pattern overlaps wildcard patterns such as `GET /api/v1/setup/{slug...}` and panics at registration.
 - A handler never re-checks the method or the path prefix. Use `r.Pattern` or a route flag.
 - Add a protected GET route to `scopedReadRoutes` or `routesCoveredElsewhere` in `keybind_routes_test.go`, and to `routes_characterization.tsv` (`go test ./internal/api -run TestRoutesCharacterization -update-routes`, then review the diff).
+- A route whose `{slug}` is a project goes through `inProjectScope` in the route table (`registerProjectRoutes`), which answers a key bound to another project 403. `TestBoundKeysAreRefusedEveryProjectRoute` walks the route table for project, group and alias routes, so a new one is checked without an edit.
 - Tests that call a handler directly have no `PathValue`; go through `server.ServeHTTP`.

@@ -105,21 +105,24 @@ func (s *Server) registerIssueRoutes(g group) {
 	g.handle("GET /api/v1/issues/{id}/releases", s.inIssueScope(s.listIssueReleases))
 }
 
+// registerProjectRoutes wraps every route whose {slug} is a project in
+// inProjectScope: a caller confined to one project is refused another project
+// here, in the route table, whatever the handler does.
 func (s *Server) registerProjectRoutes(g group) {
 	g.handle("GET /api/v1/projects", s.listProjects)
 	g.handle("POST /api/v1/projects", s.createProject)
 	g.handle("GET /api/v1/projects/pending-count", s.servePendingProjectCount)
-	g.handle("POST /api/v1/projects/{slug}/approve", s.approveProject)
-	g.handle("POST /api/v1/projects/{slug}/merge", s.mergeProject)
-	g.handle("POST /api/v1/projects/{slug}/archive", s.archiveProject)
-	g.handle("POST /api/v1/projects/{slug}/unarchive", s.unarchiveProject)
-	g.handle("PUT /api/v1/projects/{slug}/limits", s.updateProjectLimits)
-	g.handle("PUT /api/v1/projects/{slug}/funnelbarn", s.updateProjectFunnelBarnURL)
+	g.handle("POST /api/v1/projects/{slug}/approve", s.inProjectScope(s.approveProject))
+	g.handle("POST /api/v1/projects/{slug}/merge", s.inProjectScope(s.mergeProject))
+	g.handle("POST /api/v1/projects/{slug}/archive", s.inProjectScope(s.archiveProject))
+	g.handle("POST /api/v1/projects/{slug}/unarchive", s.inProjectScope(s.unarchiveProject))
+	g.handle("PUT /api/v1/projects/{slug}/limits", s.inProjectScope(s.updateProjectLimits))
+	g.handle("PUT /api/v1/projects/{slug}/funnelbarn", s.inProjectScope(s.updateProjectFunnelBarnURL))
 	g.handle("GET /api/v1/projects/{slug}/silence-watch", s.inProjectScope(s.getSilenceWatch))
-	g.handle("PUT /api/v1/projects/{slug}/silence-watch", s.putSilenceWatch)
-	g.handle("PUT /api/v1/projects/{slug}", s.renameProject)
-	g.handle("DELETE /api/v1/projects/{slug}", s.deleteProject)
-	g.fallback("DELETE /api/v1/projects/{slug}/{$}", s.deleteProject)
+	g.handle("PUT /api/v1/projects/{slug}/silence-watch", s.inProjectScope(s.putSilenceWatch))
+	g.handle("PUT /api/v1/projects/{slug}", s.inProjectScope(s.renameProject))
+	g.handle("DELETE /api/v1/projects/{slug}", s.inProjectScope(s.deleteProject))
+	g.fallback("DELETE /api/v1/projects/{slug}/{$}", s.inProjectScope(s.deleteProject))
 }
 
 func (s *Server) registerAlertRoutes(g group) {
