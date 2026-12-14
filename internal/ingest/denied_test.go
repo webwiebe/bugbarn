@@ -31,7 +31,7 @@ func TestDeniedKeyLogsCallerWithoutTheKey(t *testing.T) {
 
 	req := deniedRequest("wrong-key-value")
 	req.Header.Set("Origin", "http://localhost:4321")
-	h.APIKeyProjectScope(req)
+	h.CheckAPIKey(req)
 
 	sum := sha256.Sum256([]byte("wrong-key-value"))
 	out := buf.String()
@@ -50,7 +50,7 @@ func TestDeniedProbeKeyIsRefusedWithoutAWarning(t *testing.T) {
 	h := NewHandler(auth.New("secret"), mustSpool(t), 1024)
 	h.logger = slog.New(slog.NewTextHandler(&buf, nil))
 
-	if _, _, ok := h.APIKeyProjectScope(deniedRequest("key-probe-invalid")); ok {
+	if _, _, ok, _ := h.CheckAPIKey(deniedRequest("key-probe-invalid")); ok {
 		t.Fatal("the probe key was accepted")
 	}
 
@@ -65,7 +65,7 @@ func TestDeniedMissingKeyIsNamedMissing(t *testing.T) {
 	h := NewHandler(auth.New("secret"), mustSpool(t), 1024)
 	h.logger = slog.New(slog.NewTextHandler(&buf, nil))
 
-	h.APIKeyProjectScope(deniedRequest(""))
+	h.CheckAPIKey(deniedRequest(""))
 
 	if !strings.Contains(buf.String(), "key=missing") {
 		t.Fatalf("log %q lacks key=missing", buf.String())
@@ -80,14 +80,14 @@ func TestDeniedLogIsThrottledPerCaller(t *testing.T) {
 	h.now = func() time.Time { return now }
 
 	for i := 0; i < 50; i++ {
-		h.APIKeyProjectScope(deniedRequest("wrong-key-value"))
+		h.CheckAPIKey(deniedRequest("wrong-key-value"))
 	}
 	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
 		t.Fatalf("logged %d times within the window, want 1", n)
 	}
 
 	now = now.Add(deniedLogEvery + time.Second)
-	h.APIKeyProjectScope(deniedRequest("wrong-key-value"))
+	h.CheckAPIKey(deniedRequest("wrong-key-value"))
 	if n := strings.Count(buf.String(), "level=WARN"); n != 2 {
 		t.Fatalf("logged %d times after the window, want 2", n)
 	}

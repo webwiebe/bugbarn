@@ -17,8 +17,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
-	funnelbarn "github.com/webwiebe/funnelbarn/sdks/go"
-
 	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/ingestresp"
 	"github.com/wiebe-xyz/bugbarn/internal/normalize"
@@ -74,55 +72,13 @@ type Handler struct {
 	// clientIP names a caller's address in that line; nil uses the remote address.
 	clientIP func(*http.Request) string
 
-	// funnelbarnLastFired throttles the "event_ingested" product event: see
-	// trackEventIngested.
-	funnelbarnLastFired sync.Map // map[int64]time.Time, keyed by project ID
+	// activation reports the "event_ingested" product event, throttled per project.
+	activation *activationTracker
 
 	// foreign measures bound keys that name another project (#235); nil disables it.
 	foreign *foreignProjectObserver
 	// foreignShip also sends the first sighting of each pair to the log store.
 	foreignShip func(msg string, attrs map[string]any)
-}
-
-// funnelbarnEventThrottle bounds how often the "event_ingested" product event
-// fires for a given project. Ingest volume is unbounded (this is the
-// error/event intake path, potentially many requests per second per
-// project), so tracking every accepted request would flood FunnelBarn with
-// noise disproportionate to its value.
-//
-// There is deliberately no per-event DB lookup here to distinguish a
-// project's genuinely *first* event from a routine one: this handler only
-// touches the on-disk spool by design (event persistence happens later,
-// off the request path, so the single SQLite writer connection is never
-// contended by ingest traffic — see cmd/bugbarn/main.go). Adding a query per
-// accepted request to check "is this the first event for this project"
-// would undo that separation, and a project-level "has received an event"
-// flag would need a schema migration. Instead this fires a coarse "project
-// is actively sending events" ping at most once per throttle window per
-// project — enough for an activation/engagement signal without a migration
-// or a hot-path DB read.
-const funnelbarnEventThrottle = 5 * time.Minute
-
-// trackEventIngested reports "event_ingested" to FunnelBarn for projectID, at
-// most once per funnelbarnEventThrottle window. projectID<=0 means the
-// request used the global/static API key rather than a specific project, so
-// there is no project to attribute the event to and it is skipped.
-func (h *Handler) trackEventIngested(projectID int64, scope, projectSlug string) {
-	if projectID <= 0 {
-		return
-	}
-	now := h.now()
-	if last, ok := h.funnelbarnLastFired.Load(projectID); ok {
-		if now.Sub(last.(time.Time)) < funnelbarnEventThrottle {
-			return
-		}
-	}
-	h.funnelbarnLastFired.Store(projectID, now)
-	funnelbarn.Track("event_ingested", map[string]any{
-		"project_id":   projectID,
-		"project_slug": projectSlug,
-		"scope":        scope,
-	})
 }
 
 func NewHandler(authorizer *auth.Authorizer, eventSpool *spool.Spool, maxBodyBytes int64) *Handler {
@@ -138,6 +94,7 @@ func NewHandler(authorizer *auth.Authorizer, eventSpool *spool.Spool, maxBodyByt
 		logger:       slog.Default(),
 		deniedAt:     map[string]time.Time{},
 		keyUseAt:     map[keyUseCaller]time.Time{},
+		activation:   newActivationTracker(),
 	}
 }
 
@@ -146,11 +103,6 @@ func NewHandler(authorizer *auth.Authorizer, eventSpool *spool.Spool, maxBodyByt
 // synchronously inside ServeHTTP.
 func (h *Handler) Start(ctx context.Context) {
 	<-ctx.Done()
-}
-
-func (h *Handler) ValidAPIKey(r *http.Request) bool {
-	_, ok := h.APIKeyProject(r)
-	return ok
 }
 
 // RecordKindRelease marks a spool record as a release marker rather than an
@@ -190,22 +142,8 @@ func (h *Handler) SpoolRelease(projectID int64, contentType, remoteAddr string, 
 	return record.IngestID, nil
 }
 
-// APIKeyProject validates the API key from the request and returns the
-// associated project ID. For env-var static keys, projectID=0 is returned.
-// Both full-scope and ingest-scope keys are accepted here.
-func (h *Handler) APIKeyProject(r *http.Request) (projectID int64, ok bool) {
-	pid, _, valid := h.APIKeyProjectScope(r)
-	return pid, valid
-}
-
-// APIKeyProjectScope validates the API key and returns project ID, scope, and ok.
-func (h *Handler) APIKeyProjectScope(r *http.Request) (projectID int64, scope string, ok bool) {
-	projectID, scope, ok, _ = h.CheckAPIKey(r)
-	return projectID, scope, ok
-}
-
-// CheckAPIKey is APIKeyProjectScope that tells a rejected key from a key check
-// that failed: when the key store errors, ok is false and err wraps
+// CheckAPIKey returns the project and scope of the request's API key. It tells a
+// rejected key from a key check that failed: when the key store errors, ok is false and err wraps
 // auth.ErrKeyLookup. Callers answer that with a retryable status (503), because
 // a 401 makes an SDK drop the event or check-in for good.
 func (h *Handler) CheckAPIKey(r *http.Request) (projectID int64, scope string, ok bool, err error) {
@@ -360,7 +298,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	spoolSpan.End()
 
 	recordIngestReceived(ctx, "accepted")
-	h.trackEventIngested(req.key.ProjectID, req.key.Scope, record.ProjectSlug)
+	h.activation.eventIngested(h.now(), req.key.ProjectID, req.key.Scope, record.ProjectSlug)
 	ingestresp.WriteAccepted(w, record.IngestID)
 }
 
@@ -403,7 +341,7 @@ func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	recordIngestReceived(ctx, "accepted")
-	h.trackEventIngested(req.key.ProjectID, req.key.Scope, slug)
+	h.activation.eventIngested(h.now(), req.key.ProjectID, req.key.Scope, slug)
 	ingestresp.WriteAccepted(w, "")
 }
 
