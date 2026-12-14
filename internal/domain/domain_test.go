@@ -45,7 +45,7 @@ func TestRequestInfoRoundTrip(t *testing.T) {
 
 func TestIssueCountsFor(t *testing.T) {
 	c := IssueCounts{Open: 1, Regressed: 2, Resolved: 3, Muted: 4, All: 10}
-	for status, want := range map[string]int{
+	for status, want := range map[IssueStatus]int{
 		"open": 1, "regressed": 2, "resolved": 3, "muted": 4, "all": 10, "": 10, "bogus": 10,
 	} {
 		if got := c.For(status); got != want {

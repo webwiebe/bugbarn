@@ -41,7 +41,8 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 		projectID = s.defaultProjectID
 	}
 	groupIDs, hasGroup := domain.ProjectIDsFromContext(ctx)
-	conditions, args := issueWhereConditions(domain.IssueFilter{}, projectID, projectID == 0, groupIDs, hasGroup)
+	shape := newListShape(domain.IssueFilter{}, projectID == 0, hasGroup, 0)
+	conditions, args := issueWhereConditions(domain.IssueFilter{}, shape, projectID, groupIDs)
 
 	query := issueStatusCountsSQL(conditions)
 	rows, err := s.queryTimed(ctx, query, args...)

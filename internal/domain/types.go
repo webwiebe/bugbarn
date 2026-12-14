@@ -43,8 +43,8 @@ type Issue struct {
 
 // IssueFilter holds optional filters and sort order for listing issues.
 type IssueFilter struct {
-	Sort   string
-	Status string
+	Sort   IssueSort
+	Status IssueStatus
 	Query  string
 	Facets map[string]string
 	Limit  int
@@ -74,15 +74,15 @@ type IssueCounts struct {
 
 // For returns the count that matches a list status filter. An empty or unknown
 // filter means all issues.
-func (c IssueCounts) For(status string) int {
+func (c IssueCounts) For(status IssueStatus) int {
 	switch status {
-	case "open":
+	case IssueStatusOpen:
 		return c.Open
-	case "regressed":
+	case IssueStatusRegressed:
 		return c.Regressed
-	case "resolved":
+	case IssueStatusResolved:
 		return c.Resolved
-	case "muted":
+	case IssueStatusMuted:
 		return c.Muted
 	}
 	return c.All

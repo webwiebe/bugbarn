@@ -128,7 +128,7 @@ func TestIssueStatusCountsMatchTheOpenFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, status := range []string{"open", "regressed", "resolved", "muted", ""} {
+	for _, status := range []domain.IssueStatus{"open", "regressed", "resolved", "muted", ""} {
 		listed, err := store.ListIssuesFiltered(ctx, domain.IssueFilter{Status: status})
 		if err != nil {
 			t.Fatal(err)

@@ -24,13 +24,13 @@ func TestOpenIssueListUsesOrderIndex(t *testing.T) {
 	defer store.Close()
 
 	filter := domain.IssueFilter{Status: "open", Limit: 101}
-	if !useOpenOrderIndex(filter, true, false, 0) {
+	if !newListShape(filter, true, false, 0).usesOpenOrderIndex() {
 		t.Fatal("the all-projects open list does not use the index")
 	}
 	sql := buildIssueListQuery(
 		"issues i INDEXED BY "+openOrderIndexName+" LEFT JOIN projects p ON p.id = i.project_id",
 		[]string{"i.status IN ('unresolved', 'regressed')"},
-		issueOrderBy(filter), filter)
+		newListShape(filter, true, false, 0).orderBy(), filter)
 	plan := queryPlan(t, store, "EXPLAIN QUERY PLAN "+sql)
 	if !strings.Contains(plan, openOrderIndexName) {
 		t.Fatalf("the open list does not use "+openOrderIndexName+".\nplan: %s", plan)
@@ -77,8 +77,8 @@ func TestUseOpenOrderIndexOnlyForTheDefaultAllProjectsOpenList(t *testing.T) {
 		{"all statuses", domain.IssueFilter{}, true, false, 0, false},
 	}
 	for _, tc := range cases {
-		if got := useOpenOrderIndex(tc.filter, tc.allProjects, tc.group, tc.facetFilters); got != tc.want {
-			t.Errorf("%s: useOpenOrderIndex = %v, want %v", tc.name, got, tc.want)
+		if got := newListShape(tc.filter, tc.allProjects, tc.group, tc.facetFilters).usesOpenOrderIndex(); got != tc.want {
+			t.Errorf("%s: usesOpenOrderIndex = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

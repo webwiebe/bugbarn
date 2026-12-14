@@ -134,8 +134,8 @@ func (s *Server) addIssueTotals(ctx context.Context, resp map[string]any, filter
 // the caller-requested page size.
 func buildIssueFilter(q url.Values) (domain.IssueFilter, int) {
 	filter := domain.IssueFilter{
-		Sort:   q.Get("sort"),
-		Status: q.Get("status"),
+		Sort:   domain.IssueSort(q.Get("sort")),
+		Status: domain.IssueStatus(q.Get("status")),
 		Query:  q.Get("q"),
 		Lean:   true,
 	}
