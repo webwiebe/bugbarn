@@ -7,7 +7,7 @@ fire-and-forget with a 2s timeout, so a slow or down ingest endpoint delays a lo
 at most 2s and never fails it.
 
 It is installed only when both `BUGBARN_SELF_ENDPOINT` and `BUGBARN_SELF_API_KEY` are set
-(`BUGBARN_SELF_PROJECT` picks the project slug), in `cmd/bugbarn/main.go` (single-process
+(`BUGBARN_SELF_PROJECT` picks the project slug), in `cmd/bugbarn/run_writer.go` (`startSelfReporting`, single-process
 and writer) and `cmd/bugbarn/reader.go` (reader). Both call `slog.SetDefault`, so
 package-level `slog.Error` calls are captured too.
 

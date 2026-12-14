@@ -13,6 +13,12 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
 )
 
+// startIngestHealthMonitor wires the ingest-liveness monitor and publishes its
+// snapshot into the health endpoint. It runs in both reader and writer pods: the
+// writer additionally sees the WAL, but the reader is what the external health
+// probe hits, so it must independently detect a stall (no event persisted for
+// too long, or a growing write-queue backlog) even when the writer is wedged,
+// the gap that hid the 2026-06-21 outage for five days.
 func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *storage.Store, apiServer *api.Server, logger *slog.Logger, wg *sync.WaitGroup) {
 	deps := ingesthealth.Deps{
 		LastEventAt: store.LastEventReceivedAt,
