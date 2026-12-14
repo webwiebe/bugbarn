@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -16,6 +17,8 @@ type transport struct {
 	endpoint    string
 	projectSlug string
 	queue       chan envelope
+	queueMu     sync.RWMutex // held for reading by enqueue, for writing by the close of queue
+	closed      bool         // queue is closed; guarded by queueMu
 	done        chan struct{}
 	client      *http.Client
 	inflight    atomic.Int64 // check-ins being delivered
@@ -36,7 +39,15 @@ func newTransport(apiKey, endpoint, projectSlug string, queueSize int) *transpor
 	return t
 }
 
+// enqueue queues an event without blocking. It reports false when the queue is
+// full or already closed by shutdown: a capture can hold a transport that Init
+// or Shutdown has replaced in the meantime.
 func (t *transport) enqueue(env envelope) bool {
+	t.queueMu.RLock()
+	defer t.queueMu.RUnlock()
+	if t.closed {
+		return false
+	}
 	select {
 	case t.queue <- env:
 		return true
@@ -72,7 +83,12 @@ func (t *transport) flush(timeout time.Duration) bool {
 }
 
 func (t *transport) shutdown(timeout time.Duration) bool {
-	close(t.queue)
+	t.queueMu.Lock()
+	if !t.closed {
+		t.closed = true
+		close(t.queue)
+	}
+	t.queueMu.Unlock()
 	deadline := time.After(timeout)
 	select {
 	case <-t.done:
