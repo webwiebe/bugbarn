@@ -98,7 +98,7 @@ func TestIssueVolumeSourceFailsForAnUnknownIssue(t *testing.T) {
 func TestShipForeignHeaderLinesNeedsBothSelfReportSettings(t *testing.T) {
 	handler := ingest.NewHandler(nil, nil, 1024)
 	shipForeignHeaderLines(handler, config.Config{}, "writer")
-	shipForeignHeaderLines(handler, config.Config{SelfEndpoint: "http://127.0.0.1:1", SelfAPIKey: "k"}, "reader")
+	shipForeignHeaderLines(handler, config.Config{Self: config.SelfReport{Endpoint: "http://127.0.0.1:1", APIKey: "k"}}, "reader")
 }
 
 func TestStartCloudflarePollerStartsOnlyWhenConfiguredAndStorable(t *testing.T) {
@@ -121,14 +121,14 @@ func TestStartCloudflarePollerStartsOnlyWhenConfiguredAndStorable(t *testing.T) 
 }
 
 func TestNewUserAuthenticatorRejectsAnInvalidAdminConfig(t *testing.T) {
-	_, err := newUserAuthenticator(config.Config{SmokeUsername: "smoke"})
+	_, err := newUserAuthenticator(config.Config{Logins: config.Logins{SmokeUsername: "smoke"}})
 	if err == nil {
 		t.Fatal("a smoke login without a hash was accepted")
 	}
 }
 
 func TestNewUserAuthenticatorRejectsAMalformedAdminBcryptHash(t *testing.T) {
-	_, err := newUserAuthenticator(config.Config{AdminUsername: "admin", AdminPasswordBcrypt: "not-a-bcrypt-hash"})
+	_, err := newUserAuthenticator(config.Config{Logins: config.Logins{AdminUsername: "admin", AdminPasswordBcrypt: "not-a-bcrypt-hash"}})
 	if err == nil || !strings.Contains(err.Error(), "BUGBARN_ADMIN_PASSWORD_BCRYPT") {
 		t.Fatalf("err = %v, want startup to fail naming the variable", err)
 	}

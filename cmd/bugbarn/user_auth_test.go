@@ -13,7 +13,7 @@ func TestNewUserAuthenticatorAddsTheSmokeLoginOnlyWhenConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{AdminUsername: "admin", AdminPassword: "admin-pass"}
+	cfg := config.Config{Logins: config.Logins{AdminUsername: "admin", AdminPassword: "admin-pass"}}
 
 	users, err := newUserAuthenticator(cfg)
 	if err != nil {
@@ -23,8 +23,8 @@ func TestNewUserAuthenticatorAddsTheSmokeLoginOnlyWhenConfigured(t *testing.T) {
 		t.Fatal("the smoke login must be disabled by default")
 	}
 
-	cfg.SmokeUsername = "smoke"
-	cfg.SmokePasswordHash = string(hash)
+	cfg.Logins.SmokeUsername = "smoke"
+	cfg.Logins.SmokePasswordHash = string(hash)
 	users, err = newUserAuthenticator(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestNewUserAuthenticatorAddsTheSmokeLoginOnlyWhenConfigured(t *testing.T) {
 		t.Fatal("both logins must work once the smoke login is configured")
 	}
 
-	cfg.SmokePasswordHash = ""
+	cfg.Logins.SmokePasswordHash = ""
 	if _, err := newUserAuthenticator(cfg); err == nil {
 		t.Fatal("a smoke username without a hash must stop startup")
 	}

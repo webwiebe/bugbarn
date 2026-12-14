@@ -18,17 +18,14 @@ func TestAPIOptionsMapsConfig(t *testing.T) {
 		SessionSecret:       "s",
 		PublicURL:           "https://bb.example",
 		Environment:         "production",
-		OIDCRefreshGrace:    90 * time.Minute,
+		OIDC:                config.OIDC{RefreshGrace: 90 * time.Minute},
 		TrustedProxies:      []*net.IPNet{cidr},
 		AutoApproveProjects: true,
 		EventRetentionDays:  30,
 		MaxSourceMapBytes:   123,
-		FunnelBarnEndpoint:  "fb",
-		FunnelBarnAPIKey:    "fbk",
+		FunnelBarn:          config.FunnelBarn{Endpoint: "fb", APIKey: "fbk"},
 		BrandTraceSiteKey:   "btk",
-		FrontendTracesURL:   "spans",
-		FrontendTracesKey:   "spk",
-		SpanBarnUIURL:       "ui",
+		FrontendTraces:      config.FrontendTraces{URL: "spans", Key: "spk", SpanBarnUIURL: "ui"},
 	}
 
 	got := apiOptions(cfg)

@@ -13,10 +13,10 @@ import (
 // reading over days does not depend on one pod's lifetime. It does nothing
 // without self-reporting.
 func shipForeignHeaderLines(handler *ingest.Handler, cfg config.Config, component string) {
-	if cfg.SelfEndpoint == "" || cfg.SelfAPIKey == "" {
+	if cfg.Self.Endpoint == "" || cfg.Self.APIKey == "" {
 		return
 	}
-	shipper := selflog.NewLogShipper(cfg.SelfEndpoint, cfg.SelfAPIKey, cfg.SelfProject)
+	shipper := selflog.NewLogShipper(cfg.Self.Endpoint, cfg.Self.APIKey, cfg.Self.Project)
 	pod, _ := os.Hostname()
 	handler.SetForeignHeaderShipper(func(msg string, attrs map[string]any) {
 		attrs["pod"], attrs["component"], attrs["environment"] = pod, component, cfg.Environment

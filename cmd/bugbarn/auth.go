@@ -32,11 +32,11 @@ func batchedKeyTouch(ctx context.Context, store *storage.Store, wg *sync.WaitGro
 
 func buildOIDCClient(cfg config.Config, logger *slog.Logger) *auth.OIDCClient {
 	oc := auth.OIDCConfig{
-		Issuer:                 cfg.OIDCIssuer,
-		ClientID:               cfg.OIDCClientID,
-		ClientSecret:           cfg.OIDCClientSecret,
-		RedirectURL:            cfg.OIDCRedirectURL,
-		RequiredOrganizationID: cfg.OIDCOrganizationID,
+		Issuer:                 cfg.OIDC.Issuer,
+		ClientID:               cfg.OIDC.ClientID,
+		ClientSecret:           cfg.OIDC.ClientSecret,
+		RedirectURL:            cfg.OIDC.RedirectURL,
+		RequiredOrganizationID: cfg.OIDC.OrganizationID,
 	}
 	if !oc.Enabled() {
 		return nil
