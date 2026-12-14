@@ -285,11 +285,13 @@ func (s *Spool) drainStep(ctx context.Context) {
 		return
 	}
 
-	ackedTo := s.forwardRecords(ctx, records, offset)
-	if ackedTo > offset {
-		if err := writeCursor(s.dir, ackedTo); err != nil {
-			s.logger.Error("spool drain write cursor", "error", err)
-		}
+	failed, fwdErr, curErr := s.advance(ctx, records, offset)
+	if curErr != nil {
+		s.logger.Error("spool drain write cursor", "error", curErr)
+	}
+	if fwdErr != nil && ctx.Err() == nil {
+		s.logger.Warn("spool drain forward failed", "error", fwdErr, "path", records[failed].req.Path)
+		sleepCtx(ctx, drainErrBackoff)
 	}
 }
 
@@ -309,16 +311,17 @@ func (s *Spool) drainBatch(ctx context.Context, records []spooledRequestAt, from
 	return ackedTo, len(records), nil
 }
 
-// forwardRecords forwards a batch for the drain loop and returns the offset
-// after the last record the writer took. On a failure it backs off, unless the
-// context ended, and the next pass retries from the cursor.
-func (s *Spool) forwardRecords(ctx context.Context, records []spooledRequestAt, from int64) int64 {
-	ackedTo, failed, err := s.drainBatch(ctx, records, from)
-	if err != nil && ctx.Err() == nil {
-		s.logger.Warn("spool drain forward failed", "error", err, "path", records[failed].req.Path)
-		sleepCtx(ctx, drainErrBackoff)
+// advance forwards a batch in order and saves the cursor over the records the
+// writer took, also when a later record failed: a record sent twice is a
+// duplicate write. It is the one path the drain loop and the shutdown flush share.
+// failed is the index of the record that failed, fwdErr its error and curErr the
+// error of saving the cursor.
+func (s *Spool) advance(ctx context.Context, records []spooledRequestAt, from int64) (failed int, fwdErr, curErr error) {
+	ackedTo, failed, fwdErr := s.drainBatch(ctx, records, from)
+	if ackedTo > from {
+		curErr = writeCursor(s.dir, ackedTo)
 	}
-	return ackedTo
+	return failed, fwdErr, curErr
 }
 
 // DrainOnce drains everything currently in the spool and returns. Used at
@@ -340,12 +343,12 @@ func (s *Spool) DrainOnce(ctx context.Context) error {
 		if len(records) == 0 {
 			return nil
 		}
-		ackedTo, _, err := s.drainBatch(ctx, records, offset)
-		if err != nil {
-			return err
+		_, fwdErr, curErr := s.advance(ctx, records, offset)
+		if curErr != nil {
+			return curErr
 		}
-		if err := writeCursor(s.dir, ackedTo); err != nil {
-			return err
+		if fwdErr != nil {
+			return fwdErr
 		}
 	}
 }
