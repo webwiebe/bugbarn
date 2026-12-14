@@ -115,7 +115,7 @@ func (s *Server) registerProjectRoutes(g group) {
 	g.handle("POST /api/v1/projects/{slug}/unarchive", s.unarchiveProject)
 	g.handle("PUT /api/v1/projects/{slug}/limits", s.updateProjectLimits)
 	g.handle("PUT /api/v1/projects/{slug}/funnelbarn", s.updateProjectFunnelBarnURL)
-	g.handle("GET /api/v1/projects/{slug}/silence-watch", s.getSilenceWatch)
+	g.handle("GET /api/v1/projects/{slug}/silence-watch", s.inProjectScope(s.getSilenceWatch))
 	g.handle("PUT /api/v1/projects/{slug}/silence-watch", s.putSilenceWatch)
 	g.handle("PUT /api/v1/projects/{slug}", s.renameProject)
 	g.handle("DELETE /api/v1/projects/{slug}", s.deleteProject)
