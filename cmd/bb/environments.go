@@ -12,12 +12,9 @@ func cmdEnvironments(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	client, err := newClient()
+	client, err := newProjectClient(*project)
 	if err != nil {
 		return err
-	}
-	if *project != "" {
-		client = client.withProject(*project)
 	}
 	data, err := client.get("/api/v1/environments")
 	if err != nil {

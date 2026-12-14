@@ -238,6 +238,7 @@ As a user, I want releases, alerts, settings, issue resolution, source-map uploa
 | Storage choices may evolve | Assumptions | SQLite with one writer and read-only readers behind a Redis write queue (specs 006, 007) |
 | Raspberry Pi-class resource budget | NFR-003 | No budget or gate measures it; production runs on a cluster. Not established |
 | Ingest latency target | NFR-001 | No gate measures latency. Not established |
+| `bb environments` and `bb monitors` scope to the project the other commands use | FR-040, docs/cli.md | They resolve the project from `--project`, then `.bugbarn.json`, then the global config (`newProjectClient`); before, only the flag set it and an unflagged call carried no project. Test: `cmd/bb/project_scope_test.go::TestProjectCommandsResolveTheProjectLikeTheOthers` |
 
 ## Proof contract
 
