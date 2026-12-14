@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -149,23 +150,32 @@ func stringFromMap(m map[string]any, key string) string {
 	return stringFromMap(nested, parts[1])
 }
 
-// PersistFacets records the curated facet key/value pairs for an event's issue
-// in the issue-level projection, enforcing per-project cardinality caps (T030).
-// The projection is a distinct set, so re-persisting a pair an issue already
-// carries is a no-op rather than another row.
+// PersistFacets records facet key/value pairs for an issue in the issue-level
+// projection. The projection is a distinct set, so re-persisting a pair an
+// issue already carries is a no-op rather than another row.
 func (s *core) PersistFacets(ctx context.Context, issueID int64, facets map[string]string) error {
 	if len(facets) == 0 {
 		return nil
 	}
-
 	projectID, ok := domain.ProjectIDFromContext(ctx)
 	if !ok {
 		projectID = s.defaultProjectID
 	}
+	rows := make([]facetRow, 0, len(facets))
+	for k, v := range facets {
+		rows = append(rows, facetRow{key: k, value: v})
+	}
+	return s.projectFacets(ctx, projectID, issueID, rows)
+}
 
+// projectFacets is the one writer of issue_facets: every pair goes through the
+// exclusions (facetProjectionExcluded) and the per-project key and per-key value
+// caps (persistFacet), in one transaction. Rows are applied in the order given,
+// so a caller that wants some keys to win the cap lists them first.
+func (s *core) projectFacets(ctx context.Context, projectID, issueID int64, rows []facetRow) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return wrapErr(err, "PersistFacets")
+		return wrapErr(err, "projectFacets")
 	}
 	defer tx.Rollback()
 
@@ -179,16 +189,16 @@ func (s *core) PersistFacets(ctx context.Context, issueID int64, facets map[stri
 	// persistFacet below.
 	keyCount := lazyFacetKeyCount(ctx, tx, projectID)
 
-	for k, v := range facets {
-		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+	for _, row := range rows {
+		if strings.TrimSpace(row.key) == "" || strings.TrimSpace(row.value) == "" {
 			continue
 		}
-		if facetProjectionExcluded(k, v) {
+		if facetProjectionExcluded(row.key, row.value) {
 			continue
 		}
-		inserted, err := persistFacet(ctx, tx, projectID, issueID, k, v, keyCount)
+		inserted, err := persistFacet(ctx, tx, projectID, issueID, row.key, row.value, keyCount)
 		if err != nil {
-			return wrapErr(err, "PersistFacets")
+			return wrapErr(err, "projectFacets")
 		}
 		if inserted {
 			keyCount.inc()
@@ -269,6 +279,20 @@ func (c *facetKeyCounter) inc() {
 func persistFacet(
 	ctx context.Context, tx *sql.Tx, projectID, issueID int64, k, v string, keyCount *facetKeyCounter,
 ) (newKeyInserted bool, err error) {
+	// An issue that already carries the pair needs nothing: the common case for
+	// every event after the first of an issue. One lookup on the primary key
+	// (project, key, value, issue) answers it, before any cap is consulted.
+	var carried bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM issue_facets WHERE project_id = ? AND facet_key = ? AND facet_value = ? AND issue_id = ?)`,
+		projectID, k, v, issueID,
+	).Scan(&carried); err != nil {
+		return false, wrapErr(err, "persistFacet")
+	}
+	if carried {
+		return false, nil
+	}
+
 	// Determine whether this key is new to this project. EXISTS stops at the
 	// first matching row; the old COUNT(*) counted every row for the key,
 	// which on a high-frequency facet key meant scanning hundreds of
@@ -384,18 +408,23 @@ func (s *FacetStore) ListFacetValues(ctx context.Context, projectID int64, key s
 	return values, rows.Err()
 }
 
-// insertFacets projects the event's whole flattened payload into the issue's
-// facet set. It is issue-level and deduplicated by the primary key, so the
-// second and every later event of an issue that carries the same values writes
-// nothing. Keys the projection does not accept are skipped rather than stored.
-func (s *core) insertFacets(ctx context.Context, projectID int64, issueID int64, processed event.Event) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return wrapErr(err, "insertFacets")
+// eventFacetRows lists the pairs an event contributes to its issue's facet set:
+// the curated keys (extractFacets) first, then the event's whole flattened
+// payload. The curated keys come first because the filters of the UI read them,
+// so they take their place under the per-project key cap before payload keys can
+// fill it.
+func eventFacetRows(processed event.Event) []facetRow {
+	curated := extractFacets(processed)
+	keys := make([]string, 0, len(curated))
+	for k := range curated {
+		keys = append(keys, k)
 	}
-	defer tx.Rollback()
-
-	facets := map[string]any{
+	sort.Strings(keys)
+	rows := make([]facetRow, 0, len(keys)+32)
+	for _, k := range keys {
+		rows = append(rows, facetRow{key: k, value: curated[k]})
+	}
+	flattenFacets(&rows, "", map[string]any{
 		"severity":   processed.Severity,
 		"message":    processed.Message,
 		"traceId":    processed.TraceID,
@@ -404,20 +433,8 @@ func (s *core) insertFacets(ctx context.Context, projectID int64, issueID int64,
 		"exception":  processed.Exception,
 		"attributes": processed.Attributes,
 		"resource":   processed.Resource,
-	}
-
-	rows := make([]facetRow, 0, 32)
-	flattenFacets(&rows, "", facets)
-	for _, row := range rows {
-		if facetProjectionExcluded(row.key, row.value) {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, insertIssueFacetSQL, projectID, issueID, row.key, row.value); err != nil {
-			return wrapErr(err, "insertFacets")
-		}
-	}
-
-	return tx.Commit()
+	})
+	return rows
 }
 
 // facetScalar renders a leaf value as facet text. Blank strings and blank
