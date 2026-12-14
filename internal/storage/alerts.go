@@ -209,18 +209,11 @@ func (s *AlertStore) DeleteAlert(ctx context.Context, alertID string) error {
 	if !ok || projectID <= 0 {
 		projectID = s.defaultProjectID
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM alerts WHERE project_id = ? AND id = ?`, projectID, rowID)
-	if err != nil {
-		return wrapErr(err, "delete alert")
-	}
-	deleted, err := res.RowsAffected()
-	if err != nil {
-		return wrapErr(err, "delete alert")
-	}
-	if deleted == 0 {
-		return apperr.NotFound("alert not found", nil)
-	}
-	return nil
+	// RETURNING makes a delete that matched no row come back as no rows, which
+	// wrapNotFound turns into a 404.
+	var deletedID int64
+	err = s.db.QueryRowContext(ctx, `DELETE FROM alerts WHERE project_id = ? AND id = ? RETURNING id`, projectID, rowID).Scan(&deletedID)
+	return wrapNotFound(err, "alert not found")
 }
 
 func scanAlertWithProject(scanner interface {
