@@ -58,9 +58,16 @@ test("check-in bodies follow the shared contract", async () => {
       assert.deepEqual(body, c.wire, c.name);
     }
 
-    for (const status of contract.badStatuses) {
-      await assert.rejects(() => checkIn("job", status), RangeError, status);
+    for (const c of contract.refused) {
+      const options = {};
+      for (const key of ["interval", "schedule", "timezone"]) {
+        if (c[key] !== undefined) {
+          options[key] = c[key];
+        }
+      }
+      assert.equal(await checkIn("job", c.status, options), false, c.name);
     }
+    assert.deepEqual(sent, [], "a refused check-in must send nothing");
   } finally {
     await shutdown();
   }

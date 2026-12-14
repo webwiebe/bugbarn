@@ -142,13 +142,14 @@ def check_in(
     5-field cron expression, with *timezone* as an IANA name such as ``"Europe/Amsterdam"``
     (UTC when left out). Use *interval* or *schedule* on a monitor, not both. Delivery is
     asynchronous like events: call ``flush()`` before a short-lived process exits. Returns
-    False when the client is not initialised, the queue is full or the transport cannot
-    carry check-ins.
+    False, and sends nothing, when the client is not initialised, the queue is full, the
+    transport cannot carry check-ins, the status is unknown, *interval* and *schedule* are
+    both given, *timezone* has no *schedule* or a duration is not positive.
     """
     item = build_check_in(
         slug, status, interval=interval, grace=grace, schedule=schedule, timezone=timezone, message=message
     )
-    if _transport is None:
+    if item is None or _transport is None:
         return False
     submit = getattr(_transport, "submit_check_in", None)
     if submit is None:

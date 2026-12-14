@@ -15,14 +15,6 @@ import type { SourceMapUploadOptions, SourceMapUploaderConfig } from "./types.js
 
 const DEFAULT_ENDPOINT = "/api/v1/source-maps";
 
-function resolveUrl(endpoint: string): string {
-  if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
-    return endpoint;
-  }
-
-  return `http://127.0.0.1${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
-}
-
 async function toBlob(sourceMap: SourceMapUploadOptions["sourceMap"], sourceMapPath?: string): Promise<Blob> {
   if (sourceMapPath) {
     const { readFile } = await import("node:fs/promises");
@@ -57,7 +49,7 @@ export async function uploadSourceMap(options: SourceMapUploadOptions): Promise<
   if (options.project) {
     headers["x-bugbarn-project"] = options.project;
   }
-  const response = await fetch(resolveUrl(options.endpoint ?? DEFAULT_ENDPOINT), {
+  const response = await fetch(options.endpoint ?? DEFAULT_ENDPOINT, {
     method: "POST",
     headers,
     body: formData,

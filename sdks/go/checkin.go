@@ -77,26 +77,20 @@ type checkInBody struct {
 //
 //	bb.CheckIn("nightly-export", bb.CheckInOK, bb.CheckInSchedule("0 6 * * *", "Europe/Amsterdam"), bb.CheckInGrace(10*time.Minute))
 //
-// Delivery is asynchronous and never blocks the caller. It returns false when
-// Init has not run or the status is unknown. Flush and Shutdown wait
+// Delivery is asynchronous and never blocks the caller. It returns false, and
+// sends nothing, when Init has not run, the status is unknown, an interval and a
+// schedule are both set, or a time zone has no schedule. Flush and Shutdown wait
 // for check-ins in flight.
 func CheckIn(slug, status string, options ...CheckInOption) bool {
 	mu.Lock()
 	t := tp
 	mu.Unlock()
-	if t == nil || slug == "" || (status != CheckInOK && status != CheckInError) {
+	if t == nil || slug == "" {
 		return false
 	}
-	var co checkInOpts
-	for _, o := range options {
-		o(&co)
-	}
-	body := checkInBody{Status: status, Message: co.message, Schedule: co.schedule, Timezone: co.timezone}
-	if co.interval > 0 {
-		body.Interval = co.interval.String()
-	}
-	if co.grace > 0 {
-		body.Grace = co.grace.String()
+	body, ok := buildCheckInBody(status, options)
+	if !ok {
+		return false
 	}
 	t.inflight.Add(1)
 	go func() {
@@ -106,6 +100,30 @@ func CheckIn(slug, status string, options ...CheckInOption) bool {
 		}
 	}()
 	return true
+}
+
+// buildCheckInBody applies the options and shapes the request body. It reports
+// false for a check-in the server would answer 400, the "refused" cases of
+// sdks/check-in-contract.json.
+func buildCheckInBody(status string, options []CheckInOption) (checkInBody, bool) {
+	if status != CheckInOK && status != CheckInError {
+		return checkInBody{}, false
+	}
+	var co checkInOpts
+	for _, o := range options {
+		o(&co)
+	}
+	if (co.interval > 0 && co.schedule != "") || (co.timezone != "" && co.schedule == "") {
+		return checkInBody{}, false
+	}
+	body := checkInBody{Status: status, Message: co.message, Schedule: co.schedule, Timezone: co.timezone}
+	if co.interval > 0 {
+		body.Interval = co.interval.String()
+	}
+	if co.grace > 0 {
+		body.Grace = co.grace.String()
+	}
+	return body, true
 }
 
 // checkInURL derives the monitors endpoint from the events endpoint.

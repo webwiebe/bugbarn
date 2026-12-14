@@ -341,15 +341,16 @@ test("checkIn sends a cron schedule with its time zone", async () => {
   assert.equal(await checkIn("nightly", "ok", { schedule: "0 6 * * *" }), true);
   assert.deepEqual(sent[0].body, { status: "ok", grace: "10m", schedule: "0 6 * * *", timezone: "Europe/Amsterdam" });
   assert.deepEqual(sent[1].body, { status: "ok", schedule: "0 6 * * *" });
-  await assert.rejects(() => checkIn("nightly", "ok", { interval: 3600, schedule: "0 6 * * *" }), RangeError);
-  await assert.rejects(() => checkIn("nightly", "ok", { timezone: "Europe/Amsterdam" }), RangeError);
+  assert.equal(await checkIn("nightly", "ok", { interval: 3600, schedule: "0 6 * * *" }), false);
+  assert.equal(await checkIn("nightly", "ok", { timezone: "Europe/Amsterdam" }), false);
+  assert.equal(sent.length, 2);
 });
 
 test("checkIn rejects bad input and reports transports that cannot carry it", async () => {
   init({ apiKey: "k", transport: { async send() {}, async flush() {} }, installDefaultHandlers: false });
   assert.equal(await checkIn("nightly"), false);
-  await assert.rejects(() => checkIn("nightly", "fine"), RangeError);
-  await assert.rejects(() => checkIn("nightly", "ok", { interval: 0 }), RangeError);
+  assert.equal(await checkIn("nightly", "fine"), false);
+  assert.equal(await checkIn("nightly", "ok", { interval: 0 }), false);
 
   await shutdown();
   assert.equal(await checkIn("nightly"), false);
@@ -390,4 +391,23 @@ test("a failing check-in request never throws into the caller", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("default transport leaves a relative endpoint relative and adds only the /api/ suffix", async () => {
+  const urls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return { ok: true, status: 200 };
+  };
+  try {
+    for (const endpoint of ["/api/v1/events", "/bugbarn", "/bugbarn/"]) {
+      const transport = createTransport("k", endpoint);
+      await transport.send({ message: "x" });
+      await transport.flush({ timeoutMs: 2000 });
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(urls, ["/api/v1/events", "/bugbarn/api/v1/events", "/bugbarn/api/v1/events"]);
 });

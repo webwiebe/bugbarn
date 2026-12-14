@@ -1,7 +1,7 @@
 """The shared check-in contract, sdks/check-in-contract.json, run against this SDK.
 
-The Go and TypeScript SDKs run the same cases, so the three copies of the URL and body
-rules cannot drift apart.
+The Go and TypeScript SDKs run the same cases, so the three copies of the URL, body and
+refusal rules cannot drift apart.
 """
 
 from __future__ import annotations
@@ -42,10 +42,10 @@ class CheckInContractTests(unittest.TestCase):
                     body[key] = wire_seconds(body[key])
             self.assertEqual(body, case["wire"], case["name"])
 
-    def test_bad_statuses_are_refused(self) -> None:
-        for status in CONTRACT["badStatuses"]:
-            with self.assertRaises(ValueError, msg=status):
-                build_check_in("job", status)
+    def test_refused_check_ins_return_none_and_raise_nothing(self) -> None:
+        for case in CONTRACT["refused"]:
+            options = {key: case[key] for key in ("interval", "schedule", "timezone") if key in case}
+            self.assertIsNone(build_check_in("job", case["status"], **options), case["name"])
 
 
 if __name__ == "__main__":

@@ -94,7 +94,7 @@ test("uploadSourceMap rejects with the status when the server refuses", async ()
   });
 });
 
-test("uploadSourceMap resolves a relative endpoint against the loopback host", async () => {
+test("uploadSourceMap leaves a relative endpoint as given", async () => {
   const originalFetch = globalThis.fetch;
   const urls = [];
   globalThis.fetch = async (input) => {
@@ -110,9 +110,9 @@ test("uploadSourceMap resolves a relative endpoint against the loopback host", a
     globalThis.fetch = originalFetch;
   }
   assert.deepEqual(urls, [
-    "http://127.0.0.1/custom/maps",
-    "http://127.0.0.1/custom/maps",
-    "http://127.0.0.1/api/v1/source-maps",
+    "/custom/maps",
+    "custom/maps",
+    "/api/v1/source-maps",
   ]);
 });
 

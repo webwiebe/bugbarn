@@ -4,7 +4,8 @@ import { DEFAULT_SHUTDOWN_TIMEOUT_MS, installDefaultHandlers } from "./process-h
 import { createTransport } from "./transport.js";
 import type { BugBarnClientOptions, CaptureOptions, CheckInBody, CheckInOptions, CheckInStatus, Transport } from "./types.js";
 
-function durationText(value: number | string | undefined, name: string): string | undefined {
+/** The wire text of a duration, `undefined` when none was given and `null` when it is not a positive number. */
+function durationText(value: number | string | undefined): string | undefined | null {
   if (value === undefined || value === "") {
     return undefined;
   }
@@ -12,7 +13,7 @@ function durationText(value: number | string | undefined, name: string): string 
     return value;
   }
   if (!Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`${name} must be a positive number of seconds`);
+    return null;
   }
   return `${value}s`;
 }
@@ -75,18 +76,21 @@ export class Client {
   }
 
   async checkIn(slug: string, status: CheckInStatus = "ok", options: CheckInOptions = {}): Promise<boolean> {
+    // A check-in the server would answer 400 is refused here: false, nothing sent,
+    // nothing thrown, so a monitoring call never breaks the job it reports on
+    // (sdks/check-in-contract.json, "refused").
     if (status !== "ok" && status !== "error") {
-      throw new RangeError(`status must be "ok" or "error", got ${String(status)}`);
+      return false;
     }
-    if (options.interval !== undefined && options.schedule) {
-      throw new RangeError("pass interval or schedule, not both");
+    if ((options.interval !== undefined && options.schedule) || (options.timezone && !options.schedule)) {
+      return false;
     }
-    if (options.timezone && !options.schedule) {
-      throw new RangeError("timezone needs a schedule");
+    const interval = durationText(options.interval);
+    const grace = durationText(options.grace);
+    if (interval === null || grace === null) {
+      return false;
     }
     const body: CheckInBody = { status };
-    const interval = durationText(options.interval, "interval");
-    const grace = durationText(options.grace, "grace");
     if (interval) {
       body.interval = interval;
     }
