@@ -5,11 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 // maxFunnelBarnURLLen bounds the stored link.
@@ -19,22 +15,20 @@ const maxFunnelBarnURLLen = 2048
 // to. Empty clears it. The value must be an absolute http or https URL without
 // credentials; "{surface}" in it is substituted per row by the UI.
 func (s *Service) UpdateFunnelBarnURL(ctx context.Context, slug, raw string) (string, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.UpdateFunnelBarnURL",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
 	link := strings.TrimSpace(raw)
 	if link != "" {
 		if err := validateFunnelBarnURL(link); err != nil {
 			return "", err
 		}
 	}
-	if err := s.repo.UpdateProjectFunnelBarnURL(ctx, slug, link); err != nil {
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "update project funnelbarn url", err, "slug", slug)
-		return "", err
-	}
-	s.logger.InfoContext(ctx, "project funnelbarn url updated", "slug", slug, "set", link != "")
-	return link, nil
+	c := call{span: "UpdateFunnelBarnURL", msg: "update project funnelbarn url", attrs: slugAttr(slug), args: []any{"slug", slug}}
+	return traced(ctx, s, c, func(ctx context.Context) (string, error) {
+		if err := s.repo.UpdateProjectFunnelBarnURL(ctx, slug, link); err != nil {
+			return "", err
+		}
+		s.logger.InfoContext(ctx, "project funnelbarn url updated", "slug", slug, "set", link != "")
+		return link, nil
+	})
 }
 
 func validateFunnelBarnURL(link string) error {
