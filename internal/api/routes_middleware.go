@@ -86,6 +86,16 @@ func hasRouteFlag(r *http.Request, flag routeFlag) bool {
 	return flags&flag != 0
 }
 
+// inProjectScope answers 403 when the caller is confined to one project and the
+// route's {slug} names another. Wrap a route whose {slug} is a project.
+func (s *Server) inProjectScope(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.requireProjectInScope(w, r, projectSlug(r)) {
+			next(w, r)
+		}
+	}
+}
+
 // inIssueScope answers 404 for an issue of another project when the caller is
 // confined to one. It reads the {id} wildcard of the route it wraps.
 func (s *Server) inIssueScope(next http.HandlerFunc) http.HandlerFunc {

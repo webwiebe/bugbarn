@@ -258,13 +258,15 @@ func (s *Server) removeProjectFromGroup(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// listGroupProjects handles GET /api/v1/groups/{slug}/projects. A group spans
+// projects, so a confined caller sees only its own project among the members.
 func (s *Server) listGroupProjects(w http.ResponseWriter, r *http.Request) {
 	projects, err := s.projects.ListGroupProjects(r.Context(), projectSlug(r))
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"projects": projects})
+	writeJSON(w, map[string]any{"projects": projectsInScope(r.Context(), projects)})
 }
 
 // --- Alias endpoints ---

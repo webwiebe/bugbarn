@@ -75,6 +75,26 @@ func (s *Server) projectForSlug(r *http.Request, slug string) (domain.Project, e
 	return proj, nil
 }
 
+// requireProjectInScope answers 403 when a confined caller names a project other
+// than its own by path slug, and for a slug no project has, because a bound key
+// neither reads nor creates another project and the answer must not tell the two
+// apart. It returns false after writing the response.
+func (s *Server) requireProjectInScope(w http.ResponseWriter, r *http.Request, slug string) bool {
+	if _, confined := boundProject(r.Context()); !confined {
+		return true
+	}
+	if _, err := s.projectForSlug(r, slug); err != nil {
+		if errors.Is(err, errForeignProject) {
+			s.logger.Warn("auth: bound key named another project", "method", r.Method, "path", r.URL.Path)
+			http.Error(w, "forbidden: api key is bound to another project", http.StatusForbidden)
+			return false
+		}
+		writeServiceError(w, err)
+		return false
+	}
+	return true
+}
+
 // requireIssueInScope answers 404 for an issue of another project when the
 // caller is confined, so the answer does not reveal that the issue exists. It
 // returns false after writing the response.
