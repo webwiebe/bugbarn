@@ -184,6 +184,28 @@ test("commonjs consumers can require the package entry", async () => {
   assert.equal(typeof sdk.shutdown, "function");
 });
 
+test("a rejected event does not take the rest of its batch down, and flush still resolves", async () => {
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)).body;
+    bodies.push(body);
+    if (body === "second") return new Response("", { status: 500 });
+    if (body === "third") throw new Error("network down");
+    return new Response("", { status: 202 });
+  };
+  try {
+    const transport = createTransport("bb_live_test", "http://127.0.0.1:9000/api/v1/events");
+    for (const body of ["first", "second", "third", "fourth"]) {
+      await transport.send({ timestamp: new Date().toISOString(), severityText: "ERROR", body, exception: { type: "Error", message: body } });
+    }
+    assert.equal(await transport.flush(), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.deepEqual(bodies, ["first", "second", "third", "fourth"]);
+});
+
 test("buildEnvelope includes user context when set", async () => {
   clearUser();
   clearBreadcrumbs();
