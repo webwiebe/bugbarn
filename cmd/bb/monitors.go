@@ -17,15 +17,12 @@ func cmdMonitors(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	client, err := newClient()
+	client, err := newProjectClient(*project)
 	if err != nil {
 		return err
 	}
-	if *project != "" {
-		client = client.withProject(*project)
-	}
 	if *del != "" {
-		if client.project == "" && client.config.Project == "" {
+		if client.project == "" {
 			return errors.New("deleting a monitor needs a project: pass --project <slug>")
 		}
 		if _, err := client.do("DELETE", "/api/v1/monitors/"+url.PathEscape(*del), nil); err != nil {

@@ -237,7 +237,9 @@ As a user, I want releases, alerts, settings, issue resolution, source-map uploa
 | Single-tenant, production deployment and multi-user roles out of scope | Assumptions | Projects, multiple users, OIDC and a production cluster deployment exist (`internal/auth/`, `deploy/`) |
 | Storage choices may evolve | Assumptions | SQLite with one writer and read-only readers behind a Redis write queue (specs 006, 007) |
 | Raspberry Pi-class resource budget | NFR-003 | No budget or gate measures it; production runs on a cluster. Not established |
+| A source map upload carries release, dist, bundle URL and the map (User Story acceptance 2) | Success scenarios | The web upload form posted `files`, `environment` and `urlPrefix`, which `POST /api/v1/source-maps` does not read, so every submit got 400. It now sends one request per file with `release`, `dist`, `bundle_url` (URL prefix plus the file name without `.map`), `source_map_name` and `source_map` |
 | Ingest latency target | NFR-001 | No gate measures latency. Not established |
+| `bb environments` and `bb monitors` scope to the project the other commands use | FR-040, docs/cli.md | They resolve the project from `--project`, then `.bugbarn.json`, then the global config (`newProjectClient`); before, only the flag set it and an unflagged call carried no project. Test: `cmd/bb/project_scope_test.go::TestProjectCommandsResolveTheProjectLikeTheOthers` |
 
 ## Proof contract
 

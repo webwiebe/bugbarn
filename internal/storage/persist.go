@@ -127,8 +127,8 @@ func (s *core) recordRegression(ctx context.Context, projectID, issueID int64, a
 	}
 }
 
-// persistFacetsFor writes both facet projections for an issue: the flattened
-// payload and the curated key set. It runs whether or not the event itself was
+// persistFacetsFor writes the facet projection for an issue: the curated key
+// set and the flattened payload, through one writer with one set of caps. It runs whether or not the event itself was
 // stored — a sampled-out event still tells us the issue was seen on this host,
 // in this environment, on this release, and that is exactly the kind of fact the
 // projection exists to answer.
@@ -136,11 +136,7 @@ func (s *core) persistFacetsFor(ctx context.Context, projectID, issueID int64, e
 	_, facetSpan := tracing.Tracer().Start(ctx, "storage.InsertFacets")
 	defer facetSpan.End()
 
-	if err := s.insertFacets(ctx, projectID, issueID, evt); err != nil {
-		facetSpan.SetStatus(codes.Error, err.Error())
-		return wrapErr(err, "persistFacetsFor")
-	}
-	if err := s.PersistFacets(ctx, issueID, extractFacets(evt)); err != nil {
+	if err := s.projectFacets(ctx, projectID, issueID, eventFacetRows(evt)); err != nil {
 		facetSpan.SetStatus(codes.Error, err.Error())
 		return wrapErr(err, "persistFacetsFor")
 	}

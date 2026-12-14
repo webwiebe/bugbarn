@@ -68,28 +68,28 @@ func Init(o Options) {
 // CaptureError captures an error and enqueues it for delivery.
 func CaptureError(err error, options ...CaptureOption) bool {
 	mu.Lock()
-	t := tp
+	t, o := tp, opts
 	mu.Unlock()
 	if t == nil || err == nil {
 		return false
 	}
 	co := applyOpts(options)
-	co.release = opts.Release
-	co.environment = opts.Environment
+	co.release = o.Release
+	co.environment = o.Environment
 	return t.enqueue(buildEnvelope(err, co))
 }
 
 // CaptureMessage captures a plain string message.
 func CaptureMessage(msg string, options ...CaptureOption) bool {
 	mu.Lock()
-	t := tp
+	t, o := tp, opts
 	mu.Unlock()
 	if t == nil {
 		return false
 	}
 	co := applyOpts(options)
-	co.release = opts.Release
-	co.environment = opts.Environment
+	co.release = o.Release
+	co.environment = o.Environment
 	return t.enqueue(buildMessageEnvelope(msg, co))
 }
 

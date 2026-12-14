@@ -115,6 +115,7 @@ bus.Publish(domainevents.IssueEventRecorded{Issue: issue, ProjectID: projectID})
 | A sender whose requests are refused (401 or 403) is not mailed | none | FR-308 sees only log-shipping projects; refused requests are logged by readers and raise nothing |
 | Issues filed by `BUGBARN_SILENCE_RULES=file` (FR-309) exist in production | none | Staging and production writer manifests set `file` since #252. Testing keeps the `dry-run` default. Dry run in production, 11-14 to 12-06: 479 sweeps over 40 projects, one project would have fired (events rule, then it reported again) |
 | SC-303 shows the count in the Slack fields block | Success Criteria | `TestDeliverer_SlackPayload` covers the Slack shape; a test of the count field specifically does not exist |
+| Deleting an alert removes it | none | `DELETE /api/v1/alerts/{id}` answers 404 when no alert with that id exists in the project of the request. Until this change it answered 200 and deleted nothing, and the web client sent no project header on DELETE, so deleting an alert of a non-default project reported success |
 
 ## Proof contract
 
