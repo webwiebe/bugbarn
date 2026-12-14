@@ -423,6 +423,7 @@ BUGBARN_SELF_PROJECT=bugbarn
 | Alert delivery is webhook only | P2-1 | `internal/alert/` also sends admin email for new issues, regressions and event-count milestones |
 | Status Draft | Header | Phase 2 and the dogfooding story ship; FR-111 does not |
 | Event model carries `user` with `id`, `email`, `username` | FR-110 | `normalize` also accepts `user_id` and `name` as fallbacks |
+| `Shutdown()` is safe while other goroutines capture | FR-117 | The Go transport guards its queue with a RWMutex and a closed flag: a capture that races `Shutdown()` is refused instead of panicking on a closed channel. Test: `sdks/go/transport_closed_test.go::TestCapturesRacingShutdownNeverPanic` |
 
 ## Proof contract
 
