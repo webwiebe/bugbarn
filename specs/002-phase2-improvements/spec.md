@@ -423,7 +423,7 @@ BUGBARN_SELF_PROJECT=bugbarn
 | Alert delivery is webhook only | P2-1 | `internal/alert/` also sends admin email for new issues, regressions and event-count milestones |
 | Status Draft | Header | Phase 2 and the dogfooding story ship; FR-111 does not |
 | Event model carries `user` with `id`, `email`, `username` | FR-110 | `normalize` also accepts `user_id` and `name` as fallbacks |
-| An SDK send never loses events it was handed to a failed neighbour | FR-105 | The TypeScript transport sends each event of a tick on its own; a rejected or dropped event is lost alone and `flush()` resolves. Test: `sdks/typescript/test/sdk.test.mjs::a rejected event does not take the rest of its batch down, and flush still resolves` |
+| A failed event in an SDK batch is lost alone | FR-114 (TypeScript SDK) | The TypeScript transport sends each event of a tick on its own; a rejected or dropped event is lost alone and `flush()` resolves. Test: `sdks/typescript/test/sdk.test.mjs::a rejected event does not take the rest of its batch down, and flush still resolves` |
 
 ## Proof contract
 
