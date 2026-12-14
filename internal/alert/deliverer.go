@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
@@ -24,13 +23,10 @@ type Deliverer struct {
 	vol     EventVolumeSource
 	env     string // this BugBarn instance's environment (production/staging/testing), labels emails
 
-	// Email sends are bounded (see mail_limit.go): mailSlots caps concurrent
-	// SMTP sends, mailQueue caps how many more may wait.
-	sendEmail    func(ctx context.Context, mc mail.Config, to, subject, plain, html string) error
-	mailSlots    chan struct{}
-	mailQueue    int64
-	emailWaiting atomic.Int64
-	emailDropped atomic.Int64
+	// sendEmail is the SMTP send; tests replace it.
+	sendEmail func(ctx context.Context, mc mail.Config, to, subject, plain, html string) error
+	// limiter bounds the concurrent and waiting email sends (see mail_limit.go).
+	limiter *mailLimiter
 
 	// budget caps mails per day; nil sends without a cap.
 	budget MailBudget
@@ -52,8 +48,8 @@ func NewDeliverer(mailCfg mail.Config) *Deliverer {
 		client:    &http.Client{Timeout: 5 * time.Second},
 		mailCfg:   mailCfg,
 		sendEmail: mail.Send,
+		limiter:   newMailLimiter(defaultMailConcurrency, defaultMailQueue),
 	}
-	d.setMailLimits(defaultMailConcurrency, defaultMailQueue)
 	return d
 }
 
