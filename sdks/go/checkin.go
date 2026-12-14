@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -113,7 +114,7 @@ func checkInURL(endpoint, slug string) string {
 	if i := strings.Index(endpoint, "/api/"); i >= 0 {
 		base = endpoint[:i]
 	}
-	return strings.TrimRight(base, "/") + "/api/v1/monitors/" + slug + "/check-ins"
+	return strings.TrimRight(base, "/") + "/api/v1/monitors/" + url.PathEscape(slug) + "/check-ins"
 }
 
 func (t *transport) sendCheckIn(slug string, body checkInBody) error {

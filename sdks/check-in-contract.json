@@ -1,0 +1,33 @@
+{
+  "about": "What every SDK's check-in must put on the wire. The Go, TypeScript and Python test suites each run these cases against their own implementation, so the three copies of the rules cannot drift apart. Durations are whole seconds here: an SDK may spell them 3600s, 1h or 1h0m0s, and its test parses its own text back to seconds before comparing.",
+  "urls": [
+    {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "sweep", "url": "https://bugbarn.example/api/v1/monitors/sweep/check-ins"},
+    {"endpoint": "http://127.0.0.1:9/api/v1/events/", "slug": "sweep", "url": "http://127.0.0.1:9/api/v1/monitors/sweep/check-ins"},
+    {"endpoint": "https://bugbarn.example:8443/prefix/api/v1/events", "slug": "sweep", "url": "https://bugbarn.example:8443/prefix/api/v1/monitors/sweep/check-ins"},
+    {"endpoint": "https://bugbarn.example", "slug": "sweep", "url": "https://bugbarn.example/api/v1/monitors/sweep/check-ins"},
+    {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "pending sweep", "url": "https://bugbarn.example/api/v1/monitors/pending%20sweep/check-ins"},
+    {"endpoint": "https://bugbarn.example/api/v1/events", "slug": "a/b", "url": "https://bugbarn.example/api/v1/monitors/a%2Fb/check-ins"}
+  ],
+  "bodies": [
+    {"name": "status only", "status": "ok", "wire": {"status": "ok"}},
+    {
+      "name": "error with interval, grace and message",
+      "status": "error",
+      "interval": 3600,
+      "grace": 600,
+      "message": "disk full",
+      "wire": {"status": "error", "interval": 3600, "grace": 600, "message": "disk full"}
+    },
+    {"name": "interval that is not a whole minute", "status": "ok", "interval": 90, "wire": {"status": "ok", "interval": 90}},
+    {
+      "name": "cron schedule with time zone and grace",
+      "status": "ok",
+      "schedule": "0 6 * * *",
+      "timezone": "Europe/Amsterdam",
+      "grace": 600,
+      "wire": {"status": "ok", "schedule": "0 6 * * *", "timezone": "Europe/Amsterdam", "grace": 600}
+    },
+    {"name": "cron schedule in UTC", "status": "ok", "schedule": "0 6 * * *", "wire": {"status": "ok", "schedule": "0 6 * * *"}}
+  ],
+  "badStatuses": ["fine", "OK", "failed"]
+}
