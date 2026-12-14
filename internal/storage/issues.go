@@ -28,20 +28,14 @@ func (s *IssueStore) ListIssuesFiltered(ctx context.Context, filter domain.Issue
 	}()
 	facetFilters := collectFacetFilters(filter)
 
-	projectID, ok := domain.ProjectIDFromContext(ctx)
-	if !ok {
-		projectID = s.defaultProjectID
-	}
-	allProjects := projectID == 0
+	scope := issueScopeFromContext(ctx, s.defaultProjectID)
 
-	groupIDs, hasGroupFilter := domain.ProjectIDsFromContext(ctx)
-
-	shape := newListShape(filter, allProjects, hasGroupFilter, len(facetFilters))
-	conditions, whereArgs := issueWhereConditions(filter, shape, projectID, groupIDs)
+	shape := newListShape(filter, scope.allProjects(), scope.hasGroup(), len(facetFilters))
+	conditions, whereArgs := issueWhereConditions(filter, shape, scope)
 
 	// fromArgs holds bindings for subquery ?-placeholders in the FROM clause.
 	// They must come before whereArgs in the final args slice.
-	fromClause, fromArgs := buildIssueFromClause(facetFilters, projectID)
+	fromClause, fromArgs := buildIssueFromClause(facetFilters, scope)
 	fromClause = s.listIndexHint(ctx, fromClause, shape)
 
 	// Combine: subquery bindings first (appear in FROM clause), then WHERE bindings.
@@ -203,21 +197,28 @@ func collectFacetFilters(filter domain.IssueFilter) []facetFilter {
 // buildIssueFromClause builds the FROM clause (and its subquery bind args) for
 // the issue list query. When facet filters are present it joins an INTERSECT
 // subquery that enforces AND semantics across all filters.
-func buildIssueFromClause(facetFilters []facetFilter, projectID int64) (string, []any) {
+func buildIssueFromClause(facetFilters []facetFilter, scope issueScope) (string, []any) {
 	if len(facetFilters) == 0 {
 		return "issues i LEFT JOIN projects p ON p.id = i.project_id", nil
 	}
 	// Build an INTERSECT subquery: one branch per facet filter that returns
 	// matching issue_ids. The join enforces AND semantics across all filters.
-	// Always project-scoped — facet filtering across all projects is intentionally
-	// unsupported (no backing index, no caller needs it). With projectID==0 the
-	// subquery matches nothing rather than full-scanning every project's facets.
+	// Each branch is confined to the request's scope (one project or a group's
+	// projects), which is what the index on issue_facets serves. Facet filtering
+	// across all projects is intentionally unsupported (no backing index, no
+	// caller needs it): with every project as the scope the subquery matches
+	// nothing rather than full-scanning every project's facets.
+	scopeCond, scopeArgs, scoped := scope.condition("project_id")
+	if !scoped {
+		scopeCond, scopeArgs = "project_id = ?", []any{int64(0)}
+	}
 	var fromArgs []any
 	var subqueries []string
 	for _, f := range facetFilters {
 		subqueries = append(subqueries,
-			`SELECT issue_id FROM issue_facets WHERE project_id = ? AND facet_key = ? AND facet_value = ?`)
-		fromArgs = append(fromArgs, projectID, f.k, f.v)
+			`SELECT issue_id FROM issue_facets WHERE `+scopeCond+` AND facet_key = ? AND facet_value = ?`)
+		fromArgs = append(fromArgs, scopeArgs...)
+		fromArgs = append(fromArgs, f.k, f.v)
 	}
 	fromClause := fmt.Sprintf(`issues i INNER JOIN (%s) ef ON i.id = ef.issue_id LEFT JOIN projects p ON p.id = i.project_id`,
 		strings.Join(subqueries, " INTERSECT "))
@@ -227,18 +228,11 @@ func buildIssueFromClause(facetFilters []facetFilter, projectID int64) (string, 
 // issueWhereConditions builds the WHERE conditions and their bound args from the
 // project/group scope and the filter's status/query.
 func issueWhereConditions(
-	filter domain.IssueFilter, shape listShape, projectID int64, groupIDs []int64,
+	filter domain.IssueFilter, shape listShape, scope issueScope,
 ) (conditions []string, whereArgs []any) {
-	if shape.hasGroup {
-		placeholders := make([]string, len(groupIDs))
-		for i, id := range groupIDs {
-			placeholders[i] = "?"
-			whereArgs = append(whereArgs, id)
-		}
-		conditions = append(conditions, "i.project_id IN ("+strings.Join(placeholders, ",")+")")
-	} else if !shape.allProjects {
-		conditions = append(conditions, "i.project_id = ?")
-		whereArgs = append(whereArgs, projectID)
+	if cond, args, ok := scope.condition("i.project_id"); ok {
+		conditions = append(conditions, cond)
+		whereArgs = append(whereArgs, args...)
 	}
 
 	if cond, ok := shape.statusCondition(); ok {
