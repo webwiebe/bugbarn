@@ -42,17 +42,52 @@ test("a failing preferences save reports it", async () => {
   delete routes["POST /api/v1/settings"];
 });
 
-test("uploading source maps posts the form data, and a failure is reported", async () => {
+/** Puts files into the form's file input, as a browser does after the user picks them. */
+function chooseFiles(form, ...files) {
+  Object.defineProperty(form.querySelector("[name=files]"), "files", { value: files, configurable: true });
+}
+
+test("uploading source maps sends one request per file in the shape the server reads", async () => {
   const form = await open("#source-map-form");
+  form.querySelector("[name=release]").value = "1.4.0";
+  form.querySelector("[name=dist]").value = "web";
+  form.querySelector("[name=urlPrefix]").value = "https://app.example.com/static";
+  chooseFiles(form, new win.File(["{}"], "app.js.map"), new win.File(["{}"], "vendor.js.map"));
+  const before = callsTo("POST", "/api/v1/source-maps").length;
   submit(form);
   await settleAll();
-  assert.equal(callsTo("POST", "/api/v1/source-maps").length, 1);
-  assert.match(text("#status-text"), /Source maps uploaded/);
+  const sent = callsTo("POST", "/api/v1/source-maps").slice(before).map((c) => c.init.body);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(
+    sent.map((b) => [b.get("release"), b.get("dist"), b.get("bundle_url"), b.get("source_map_name"), b.get("source_map")?.name, b.has("files")]),
+    [
+      ["1.4.0", "web", "https://app.example.com/static/app.js", "app.js.map", "app.js.map", false],
+      ["1.4.0", "web", "https://app.example.com/static/vendor.js", "vendor.js.map", "vendor.js.map", false],
+    ],
+  );
+  assert.match(text("#status-text"), /2 source maps uploaded/);
   assert.ok(tracked.some((t) => t[0] === "sourcemaps_uploaded"));
-  routes["POST /api/v1/source-maps"] = { status: 413, body: "" };
+});
+
+test("uploading source maps without a file sends nothing and says so", async () => {
+  const form = await open("#source-map-form");
+  chooseFiles(form);
+  const before = callsTo("POST", "/api/v1/source-maps").length;
   submit(form);
   await settleAll();
-  assert.match(text("#status-text"), /Source map upload unavailable/);
+  assert.equal(callsTo("POST", "/api/v1/source-maps").length, before);
+  assert.match(text("#status-text"), /Choose at least one source map file/);
+});
+
+test("a failing source map upload is reported with the file that failed", async () => {
+  const form = await open("#source-map-form");
+  form.querySelector("[name=release]").value = "1.4.0";
+  form.querySelector("[name=urlPrefix]").value = "https://app.example.com/";
+  chooseFiles(form, new win.File(["{}"], "app.js.map"));
+  routes["POST /api/v1/source-maps"] = { status: 413, body: "too big" };
+  submit(form);
+  await settleAll();
+  assert.match(text("#status-text"), /Source map upload unavailable: app\.js\.map: 413/);
   delete routes["POST /api/v1/source-maps"];
 });
 
