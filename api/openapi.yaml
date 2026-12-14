@@ -1514,6 +1514,8 @@ paths:
                 properties:
                   deleted:
                     type: boolean
+        "404":
+          description: No alert with this ID in the project of the request, so nothing was deleted
 
   # ──────────────────────────────────────────────
   # Logs

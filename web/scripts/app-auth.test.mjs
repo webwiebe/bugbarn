@@ -197,6 +197,61 @@ test("postFormData posts the form without a JSON content type", async () => {
   await assert.rejects(http.postFormData("/api/v1/up-401", form));
 });
 
+test("every verb sends the project of the current scope, and a group wins over a project", async () => {
+  const form = new win.FormData();
+  form.set("file", "x");
+  const verbs = [
+    ["POST", "/api/v1/scoped-post", () => http.postJson("/api/v1/scoped-post", {})],
+    ["DELETE", "/api/v1/scoped-delete", () => http.deleteJson("/api/v1/scoped-delete")],
+    ["POST", "/api/v1/scoped-form", () => http.postFormData("/api/v1/scoped-form", form)],
+    ["PATCH", "/api/v1/scoped-patch", () => http.apiFetch("/api/v1/scoped-patch", { method: "PATCH" })],
+  ];
+  for (const [method, url] of verbs) routes[`${method} ${url}`] = { ok: 1 };
+  const before = [core.state.currentProject, core.state.currentGroup];
+  try {
+    core.state.currentGroup = "";
+    core.state.currentProject = "web";
+    for (const [method, url, send] of verbs) {
+      await send();
+      const call = callsTo(method, url).at(-1);
+      assert.equal(call.init.headers.get("X-BugBarn-Project"), "web", `${method} ${url} project header`);
+      assert.equal(call.init.headers.get("X-BugBarn-Group"), null, `${method} ${url} group header`);
+    }
+    core.state.currentGroup = "team";
+    for (const [method, url, send] of verbs) {
+      await send();
+      const call = callsTo(method, url).at(-1);
+      assert.equal(call.init.headers.get("X-BugBarn-Group"), "team", `${method} ${url} group header`);
+      assert.equal(call.init.headers.get("X-BugBarn-Project"), null, `${method} ${url} project header`);
+    }
+    core.state.currentGroup = "";
+    core.state.currentProject = "default";
+    for (const [method, url, send] of verbs) {
+      await send();
+      assert.equal(callsTo(method, url).at(-1).init.headers.get("X-BugBarn-Project"), null, `${method} ${url} default scope`);
+    }
+  } finally {
+    [core.state.currentProject, core.state.currentGroup] = before;
+  }
+});
+
+test("deleteJson and postFormData refresh the CSRF token once and show the login on a 401", async () => {
+  let attempts = 0;
+  routes["DELETE /api/v1/del-retry"] = () => (++attempts === 1 ? { status: 403, body: "CSRF token mismatch" } : { gone: true });
+  assert.deepEqual(await http.deleteJson("/api/v1/del-retry"), { gone: true });
+  assert.equal(attempts, 2);
+  attempts = 0;
+  const form = new win.FormData();
+  form.set("file", "x");
+  routes["POST /api/v1/form-retry"] = () => (++attempts === 1 ? { status: 403, body: "CSRF token mismatch" } : { gone: true });
+  assert.deepEqual(await http.postFormData("/api/v1/form-retry", form), { gone: true });
+  assert.equal(attempts, 2);
+  core.state.authenticated = true;
+  routes["DELETE /api/v1/del-401"] = { status: 401, body: "" };
+  await assert.rejects(http.deleteJson("/api/v1/del-401"));
+  assert.equal(core.state.authenticated, false);
+});
+
 test("apiFetch retries a CSRF rejection and returns other responses untouched", async () => {
   let attempts = 0;
   routes["PATCH /api/v1/p"] = () => (++attempts === 1 ? { status: 403, body: "CSRF" } : { fine: true });
