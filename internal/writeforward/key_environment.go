@@ -12,25 +12,27 @@ import (
 // SetEnvironmentResolver wires the API-key → environment lookup used on the
 // queue path. The HTTP path replays the key, so the writer resolves it itself.
 func (s *Spool) SetEnvironmentResolver(fn func(ctx context.Context, apiKey string) (string, error)) {
-	s.resolveEnvironment = fn
+	if q, ok := s.sink.(*queueSink); ok {
+		q.resolveEnvironment = fn
+	}
 }
 
 // keyEnvironment returns the environment the record's key is bound to. An error
 // keeps the record in the spool, so a bound key is never published unstamped.
-func (s *Spool) keyEnvironment(ctx context.Context, rec spooledRequest) (string, error) {
-	if s.resolveEnvironment == nil {
+func (q *queueSink) keyEnvironment(ctx context.Context, rec spooledRequest) (string, error) {
+	if q.resolveEnvironment == nil {
 		return "", nil
 	}
-	return s.resolveEnvironment(ctx, rec.Headers[apiKeyHeader])
+	return q.resolveEnvironment(ctx, rec.Headers[apiKeyHeader])
 }
 
 // stampEnvironment returns the body to publish for an event or log record: the
 // spooled one, rewritten when its key is bound to an environment.
-func (s *Spool) stampEnvironment(ctx context.Context, rec spooledRequest, kind string) (string, error) {
+func (q *queueSink) stampEnvironment(ctx context.Context, rec spooledRequest, kind string) (string, error) {
 	if kind != queue.KindEvent && kind != queue.KindLog {
 		return rec.BodyBase64, nil
 	}
-	env, err := s.keyEnvironment(ctx, rec)
+	env, err := q.keyEnvironment(ctx, rec)
 	if err != nil || env == "" {
 		return rec.BodyBase64, err
 	}

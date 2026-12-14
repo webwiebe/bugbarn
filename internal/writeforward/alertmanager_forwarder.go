@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
 	"github.com/wiebe-xyz/bugbarn/internal/normalize"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
@@ -14,7 +11,7 @@ import (
 
 // publishAlertmanager expands a webhook envelope only when a reader drains it
 // into Redis. HTTP forwarding preserves the envelope for the writer to expand.
-func (s *Spool) publishAlertmanager(ctx context.Context, rec spooledRequest) error {
+func (q *queueSink) publishAlertmanager(ctx context.Context, rec spooledRequest) error {
 	body, err := base64.StdEncoding.DecodeString(rec.BodyBase64)
 	if err != nil {
 		return nil // corrupt local spool record; dropping avoids blocking all ingest
@@ -23,7 +20,7 @@ func (s *Spool) publishAlertmanager(ctx context.Context, rec spooledRequest) err
 	if err != nil {
 		return nil // malformed input is permanently rejected by the writer
 	}
-	env, err := s.keyEnvironment(ctx, rec)
+	env, err := q.keyEnvironment(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -36,11 +33,5 @@ func (s *Spool) publishAlertmanager(ctx context.Context, rec spooledRequest) err
 			BodyBase64: base64.StdEncoding.EncodeToString(payload),
 		})
 	}
-	err = s.queue.Publish(ctx, items)
-	outcome := "success"
-	if err != nil {
-		outcome = "error"
-	}
-	produceCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
-	return err
+	return q.publish(ctx, items)
 }

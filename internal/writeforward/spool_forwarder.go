@@ -1,26 +1,20 @@
 package writeforward
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
 	"github.com/wiebe-xyz/bugbarn/internal/ingestresp"
@@ -61,12 +55,10 @@ type spooledRequest struct {
 // when it exceeds rotateBytes so we never replay an unbounded log.
 type Spool struct {
 	dir         string
-	writerURL   string
-	queue       *queue.RedisQueue // spec 007: when set, drain publishes to Redis instead of HTTP
+	sink        sink // where drain takes the records: the writer over HTTP or the Redis write queue (spec 007)
 	maxBodyByte int64
 	rotateBytes int64
 	logger      *slog.Logger
-	client      *http.Client
 
 	mu      sync.Mutex
 	file    *os.File
@@ -78,11 +70,6 @@ type Spool struct {
 	// env-var keys). An error means the lookup itself failed and the request
 	// is retried. Optional; nil disables key-based project resolution.
 	resolveSlug func(ctx context.Context, apiKey string) (string, error)
-
-	// resolveEnvironment maps an ingest API key to the environment it is bound
-	// to, or "". A queue item carries no key, so what a bound key sent is
-	// stamped before it is published. Optional.
-	resolveEnvironment func(ctx context.Context, apiKey string) (string, error)
 }
 
 // SetProjectResolver wires the API-key → project-slug lookup used to stamp a
@@ -144,11 +131,10 @@ func NewSpool(dir, writerURL string, maxBodyBytes int64, logger *slog.Logger) (*
 	}
 	return &Spool{
 		dir:         dir,
-		writerURL:   writerURL,
+		sink:        &httpSink{writerURL: writerURL, client: &http.Client{Timeout: 5 * time.Second}, logger: logger},
 		maxBodyByte: maxBodyBytes,
 		rotateBytes: defaultRotateBytes,
 		logger:      logger,
-		client:      &http.Client{Timeout: 5 * time.Second},
 		file:        file,
 		path:        path,
 	}, nil
@@ -171,7 +157,7 @@ func NewRedisSpool(dir string, q *queue.RedisQueue, maxBodyBytes int64, logger *
 	}
 	return &Spool{
 		dir:         dir,
-		queue:       q,
+		sink:        &queueSink{queue: q, logger: logger},
 		maxBodyByte: maxBodyBytes,
 		rotateBytes: defaultRotateBytes,
 		logger:      logger,
@@ -210,16 +196,10 @@ func (s *Spool) Forward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Logs need a project to land in. Reject now rather than accept with a 202
-	// and drop the batch in the consumer, which loses the data silently. This
-	// mirrors the direct (non-queue) path, which 400s on the same condition.
-	//
-	// Queue mode only: HTTP mode replays the whole request, API key included, so
-	// the writer resolves the project itself and nothing is lost. Only queue.Item
-	// narrows the request down to a slug. Events pass either way — they fall back
-	// to the Default Project instead of dropping.
-	if s.queue != nil && kindForPath(r.URL.Path) == queue.KindLog && headers[projectHeader] == "" {
-		http.Error(w, "project required: provide X-BugBarn-Project header or use a project-scoped API key", http.StatusBadRequest)
+	// A sink may turn a request away now rather than accept it with a 202 and
+	// lose it later (the queue sink refuses logs with no project).
+	if reason := s.sink.refuse(r.URL.Path, headers); reason != "" {
+		http.Error(w, reason, http.StatusBadRequest)
 		return
 	}
 
@@ -320,7 +300,7 @@ func (s *Spool) drainStep(ctx context.Context) {
 func (s *Spool) drainBatch(ctx context.Context, records []spooledRequestAt, from int64) (ackedTo int64, failed int, err error) {
 	ackedTo = from
 	for i, r := range records {
-		if err := s.forwardOne(ctx, r.req); err != nil {
+		if err := s.sink.send(ctx, r.req); err != nil {
 			return ackedTo, i, err
 		}
 		ackedTo = r.endOffset
@@ -368,85 +348,6 @@ func (s *Spool) DrainOnce(ctx context.Context) error {
 			return err
 		}
 	}
-}
-
-func (s *Spool) forwardOne(ctx context.Context, rec spooledRequest) error {
-	if s.queue != nil {
-		return s.publishOne(ctx, rec)
-	}
-	ctx, span := tracing.Tracer().Start(ctx, "forwarder.ForwardOne",
-		trace.WithAttributes(
-			attribute.String("http.target", s.writerURL+rec.Path),
-			attribute.String("http.method", rec.Method),
-		),
-	)
-	defer span.End()
-
-	body, err := base64.StdEncoding.DecodeString(rec.BodyBase64)
-	if err != nil {
-		// Record is corrupt — drop it so we don't get stuck.
-		s.logger.Error("spool record corrupt, dropping", "error", err, "path", rec.Path)
-		return nil
-	}
-	url := s.writerURL + rec.Path
-	req, err := http.NewRequestWithContext(ctx, rec.Method, url, bytes.NewReader(body))
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return err
-	}
-	for k, v := range rec.Headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
-	if resp.StatusCode >= 500 {
-		err := fmt.Errorf("writer returned %d", resp.StatusCode)
-		span.SetStatus(codes.Error, err.Error())
-		return err
-	}
-	// 4xx is a permanent failure for this record — drop and advance.
-	if resp.StatusCode >= 400 {
-		s.logger.Warn("writer rejected spooled request", "status", resp.StatusCode, "path", rec.Path)
-	}
-	return nil
-}
-
-// publishOne converts a spooled ingest request into a queue.Item and LPUSHes it.
-// Returning nil acks the record (cursor advances); returning an error retries.
-func (s *Spool) publishOne(ctx context.Context, rec spooledRequest) error {
-	if strings.HasPrefix(rec.Path, "/api/v1/alertmanager") {
-		return s.publishAlertmanager(ctx, rec)
-	}
-	kind := kindForPath(rec.Path)
-	if kind == "" {
-		// Not an ingest path we route through the queue — drop and advance.
-		s.logger.Warn("spool record has no queue kind, dropping", "path", rec.Path)
-		return nil
-	}
-	bodyBase64, err := s.stampEnvironment(ctx, rec, kind)
-	if err != nil {
-		return err
-	}
-	item := queue.Item{
-		Kind:        kind,
-		ReceivedAt:  rec.ReceivedAt,
-		ContentType: rec.Headers["Content-Type"],
-		ProjectSlug: rec.Headers[projectHeader],
-		BodyBase64:  bodyBase64,
-	}
-	err = s.queue.Publish(ctx, []queue.Item{item})
-	outcome := "success"
-	if err != nil {
-		outcome = "error"
-	}
-	produceCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
-	return err
 }
 
 func (s *Spool) Close() error {

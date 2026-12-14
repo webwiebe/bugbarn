@@ -78,12 +78,12 @@ func TestStampEnvironmentReportsAFailedLookup(t *testing.T) {
 		{Path: "/api/v1/alertmanager", BodyBase64: base64.StdEncoding.EncodeToString(
 			[]byte(`{"alerts":[{"labels":{"alertname":"A"}}]}`))},
 	} {
-		if err := sf.publishOne(context.Background(), rec); !errors.Is(err, want) {
+		if err := sf.sink.send(context.Background(), rec); !errors.Is(err, want) {
 			t.Errorf("%s: err = %v, want the lookup error", rec.Path, err)
 		}
 	}
 	// Telemetry kinds carry no environment, so no lookup happens for them.
-	body, err := sf.stampEnvironment(context.Background(), spooledRequest{BodyBase64: "eA=="}, queue.KindSecurity)
+	body, err := sf.sink.(*queueSink).stampEnvironment(context.Background(), spooledRequest{BodyBase64: "eA=="}, queue.KindSecurity)
 	if err != nil || body != "eA==" {
 		t.Errorf("security: %q %v", body, err)
 	}
@@ -92,7 +92,7 @@ func TestStampEnvironmentReportsAFailedLookup(t *testing.T) {
 func TestStampEnvironmentKeepsACorruptRecord(t *testing.T) {
 	sf, _ := newTestRedisForwarder(t)
 	sf.SetEnvironmentResolver(func(context.Context, string) (string, error) { return "staging", nil })
-	body, err := sf.stampEnvironment(context.Background(), spooledRequest{BodyBase64: "%%%"}, queue.KindEvent)
+	body, err := sf.sink.(*queueSink).stampEnvironment(context.Background(), spooledRequest{BodyBase64: "%%%"}, queue.KindEvent)
 	if err != nil || body != "%%%" {
 		t.Errorf("corrupt record: %q %v", body, err)
 	}
