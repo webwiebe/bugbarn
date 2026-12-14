@@ -102,15 +102,21 @@ func TestForwardDetachedAnswersAtOnceWhenTheHoldIsFull(t *testing.T) {
 }
 
 // A reader that is shutting down waits for the check-in it holds.
+//
+// The forward stays held until the writer listens again, which the test does
+// itself once it has seen the slot taken. It used to set a 50ms hold and poll for
+// the slot, and under host load the hold ended between two polls (main
+// pipeline 1678: "answered 503 without holding").
 func TestWaitDetachedCoversAHeldCheckIn(t *testing.T) {
-	fwd := NewProxy("http://" + closedAddr(t))
-	fwd.hold, fwd.redial = 50*time.Millisecond, 5*time.Millisecond
+	addr := closedAddr(t)
+	fwd := NewProxy("http://" + addr)
+	fwd.redial = 5 * time.Millisecond
 
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		fwd.ForwardDetached(rec, checkIn(), time.Second)
+		fwd.ForwardDetached(rec, checkIn(), 5*time.Second)
 	}()
 	for len(fwd.held) == 0 {
 		select {
@@ -125,11 +131,26 @@ func TestWaitDetachedCoversAHeldCheckIn(t *testing.T) {
 	if err := fwd.WaitDetached(expired); !errors.Is(err, context.Canceled) {
 		t.Errorf("wait with an ended context: %v", err)
 	}
+
+	// The writer comes back: the held check-in is delivered and the wait ends.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})}
+	defer func() { _ = srv.Close() }()
+	go func() { _ = srv.Serve(ln) }()
+
 	if err := fwd.WaitDetached(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	<-done
+	if rec.Code != http.StatusOK {
+		t.Errorf("held check-in answered %d, want 200", rec.Code)
 	}
 	if n := fwd.detached.Load(); n != 0 {
 		t.Errorf("%d forwards still counted", n)
 	}
-	<-done
 }
