@@ -1,8 +1,10 @@
 package monitorwatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -96,6 +98,26 @@ func TestCheckLogsAListErrorAndStops(t *testing.T) {
 	NewDetector(Config{}, store, rep, quiet).Check(context.Background())
 	if store.missed != 0 || rep.reports != 0 {
 		t.Fatalf("a failed list marked %d and reported %d", store.missed, rep.reports)
+	}
+}
+
+func TestCheckStaysQuietWhenTheScanIsCanceled(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 10, 13, 10, 0, 0, 0, time.UTC)
+	for name, store := range map[string]*fakeStore{
+		"list":        {listErr: context.Canceled},
+		"mark missed": {monitors: []domain.Monitor{overdueMonitor(now)}, applied: true, missedErr: context.Canceled},
+	} {
+		var out bytes.Buffer
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		d := NewDetector(Config{StartupGrace: 0}, store, &fakeReporter{}, slog.New(slog.NewJSONHandler(&out, nil)))
+		d.SetClock(func() time.Time { return now })
+		d.markMissed(ctx, overdueMonitor(now), now)
+		d.Check(ctx)
+		if out.Len() != 0 {
+			t.Fatalf("%s: a canceled scan logged %q, want nothing", name, out.String())
+		}
 	}
 }
 
