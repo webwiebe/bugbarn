@@ -22,7 +22,7 @@ func TestMutateIssueQueuesWhenTheStoreIsSlow(t *testing.T) {
 		t.Fatalf("mutqueue: %v", err)
 	}
 	defer q.Close()
-	srv := &Server{mutQueue: q}
+	srv := &Server{writePath: writePath{mutQueue: q}}
 
 	release := make(chan struct{})
 	defer close(release)

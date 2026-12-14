@@ -41,12 +41,6 @@ func (s *Server) SetFrontendTraces(baseURL, apiKey, service string) {
 	}
 }
 
-// SetSpanBarnUIURL sets the public SpanBarn address the Logs view links a
-// trace id to (<url>/traces/<id>). Empty leaves the id as plain text.
-func (s *Server) SetSpanBarnUIURL(u string) {
-	s.spanBarnUIURL = strings.TrimRight(strings.TrimSpace(u), "/")
-}
-
 // relayFrontendTraces relays one browser span batch to SpanBarn, once
 // serveFrontendTraces (routes_protected.go) has matched POST on the spans path.
 //

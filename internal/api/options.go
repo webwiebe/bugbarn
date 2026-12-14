@@ -2,6 +2,7 @@ package api
 
 import (
 	"net"
+	"strings"
 	"time"
 )
 
@@ -40,7 +41,9 @@ type Options struct {
 	FrontendTracesURL     string
 	FrontendTracesKey     string
 	FrontendTracesService string
-	SpanBarnUIURL         string
+	// SpanBarnUIURL is the public SpanBarn address the Logs view links a trace id
+	// to (<url>/traces/<id>). Empty leaves the id as plain text.
+	SpanBarnUIURL string
 }
 
 // Apply sets every option through the same setters the tests and the role
@@ -59,5 +62,5 @@ func (s *Server) Apply(o Options) {
 	s.SetFunnelBarnConfig(o.FunnelBarnEndpoint, o.FunnelBarnAPIKey)
 	s.SetBrandTraceSiteKey(o.BrandTraceSiteKey)
 	s.SetFrontendTraces(o.FrontendTracesURL, o.FrontendTracesKey, o.FrontendTracesService)
-	s.SetSpanBarnUIURL(o.SpanBarnUIURL)
+	s.spanBarnUIURL = strings.TrimRight(strings.TrimSpace(o.SpanBarnUIURL), "/")
 }

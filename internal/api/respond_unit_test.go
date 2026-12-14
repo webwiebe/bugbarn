@@ -85,7 +85,7 @@ func TestClientIPTrustsForwardedForOnlyFromProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{trustedProxies: []*net.IPNet{proxy}}
+	s := &Server{authState: authState{trustedProxies: []*net.IPNet{proxy}}}
 
 	req := httptest.NewRequest("GET", "/", nil)
 	req.RemoteAddr = "10.1.2.3:5555"
