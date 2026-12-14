@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -91,41 +92,108 @@ func TestCheckpointAttemptStallIsBoundedByPolicyBusyTimeout(t *testing.T) {
 	}
 }
 
+// tickRecorder is a slog handler that keeps the checkpoint tick records and runs
+// onBlocked when a TRUNCATE attempt reports that a reader blocked it. The test
+// waits on those records, the transitions the checkpoint code itself reports,
+// where it used to wait on wall-clock deadlines and file sizes.
+type tickRecorder struct {
+	mu        sync.Mutex
+	ticks     []tickRecord
+	onBlocked func()
+}
+
+type tickRecord struct{ mode, result string }
+
+func (r *tickRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r *tickRecorder) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *tickRecorder) WithGroup(string) slog.Handler            { return r }
+
+func (r *tickRecorder) Handle(_ context.Context, rec slog.Record) error {
+	var tick tickRecord
+	rec.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "mode":
+			tick.mode = a.Value.String()
+		case "result":
+			tick.result = a.Value.String()
+		}
+		return true
+	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case strings.HasPrefix(rec.Message, "wal checkpoint blocked by reader") && r.onBlocked != nil:
+		r.onBlocked()
+	case rec.Message == "wal checkpoint":
+		r.ticks = append(r.ticks, tick)
+	}
+	return nil
+}
+
+func (r *tickRecorder) last() tickRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.ticks) == 0 {
+		return tickRecord{}
+	}
+	return r.ticks[len(r.ticks)-1]
+}
+
 // The other side of the bound: a short wait only helps if the WAL still shrinks.
-// PASSIVE ticks never reset the file; the Nth tick does, once the snapshot that
+// PASSIVE ticks never ask for a reset; the Nth tick does, once the snapshot that
 // blocked it is gone. This is the 377MB case from 2026-07-16.
+//
+// Nothing here waits on a clock. The blocked tick ends when its own "blocked by
+// reader" record shows up (the retry wait is cut by canceling the context at
+// that point), and every later tick has no snapshot to wait for and runs to
+// completion. The ticks are checked by the mode and result they report, because
+// the WAL file's size after a PASSIVE tick is SQLite's business, and reading it
+// there failed under host load (main pipeline 1651) without a change in the code.
 func TestWALTruncatesWithinNTicksAfterSnapshotReleased(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "bugbarn.db")
 	db := openWriter(t, dbPath)
 	release := pinSnapshot(t, db, dbPath)
 
 	policy := CheckpointPolicy{TruncateEvery: 3, TruncateBusyTimeout: 100 * time.Millisecond}
-	runTick := func(tick int) {
+	rec := &tickRecorder{}
+	log := slog.New(rec)
+	runTick := func(ctx context.Context, tick int) {
 		t.Helper()
-		// 500ms: one 100ms attempt, then the 5s retry wait is cut by the deadline.
-		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		checkpointTick(ctx, db, tick, &checkpointState{}, policy, quietLogger())
+		checkpointTick(ctx, db, tick, &checkpointState{}, policy, log)
 	}
 
 	// Ticks 1 and 2 are PASSIVE, tick 3 is TRUNCATE and the snapshot blocks it.
-	for tick := 1; tick <= 3; tick++ {
-		runTick(tick)
+	for tick := 1; tick <= 2; tick++ {
+		runTick(context.Background(), tick)
+		if got := rec.last(); got.mode != "PASSIVE" {
+			t.Fatalf("tick %d ran %q, want PASSIVE", tick, got.mode)
+		}
+	}
+	blockedCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rec.onBlocked = cancel
+	runTick(blockedCtx, 3)
+	if got := rec.last(); got.mode != "TRUNCATE" || got.result != "blocked" {
+		t.Fatalf("tick 3 = %+v, want a TRUNCATE blocked by the held snapshot", got)
 	}
 	if got := walSize(t, dbPath); got == 0 {
 		t.Fatal("WAL was truncated while a reader snapshot was held; the scenario does not block TRUNCATE")
 	}
 
 	release()
+	rec.onBlocked = nil
 
-	// Ticks 4 and 5 are PASSIVE and leave the file alone; tick 6 truncates.
+	// Ticks 4 and 5 are PASSIVE; tick 6 is the Nth and truncates.
 	for tick := 4; tick <= 5; tick++ {
-		runTick(tick)
-		if got := walSize(t, dbPath); got == 0 {
-			t.Fatalf("tick %d (PASSIVE) truncated the WAL; TruncateEvery is not honored", tick)
+		runTick(context.Background(), tick)
+		if got := rec.last(); got.mode != "PASSIVE" {
+			t.Fatalf("tick %d ran %q, want PASSIVE: TruncateEvery is not honored", tick, got.mode)
 		}
 	}
-	runTick(6)
+	runTick(context.Background(), 6)
+	if got := rec.last(); got.mode != "TRUNCATE" || got.result != "truncated" {
+		t.Fatalf("tick 6 = %+v, want a TRUNCATE that truncated", got)
+	}
 	if got := walSize(t, dbPath); got != 0 {
 		t.Errorf("WAL is %d bytes after the Nth tick with no snapshot held, want 0", got)
 	}
