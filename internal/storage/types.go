@@ -198,9 +198,3 @@ type IssueHourlyCounts struct {
 	IssueID string
 	Counts  [24]int // index 0 = 23h ago, index 23 = current partial hour
 }
-
-// facetRow is an internal struct used when inserting raw facets.
-type facetRow struct {
-	key   string
-	value string
-}

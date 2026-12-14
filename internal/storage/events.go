@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -265,90 +263,6 @@ func (s *core) insertEvent(
 		Regressed:              regressed,
 		Payload:                processed.Event,
 	}, nil
-}
-
-// insertFacets projects the event's whole flattened payload into the issue's
-// facet set. It is issue-level and deduplicated by the primary key, so the
-// second and every later event of an issue that carries the same values writes
-// nothing. Keys the projection does not accept are skipped rather than stored.
-func (s *core) insertFacets(ctx context.Context, projectID int64, issueID int64, processed event.Event) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return wrapErr(err, "insertFacets")
-	}
-	defer tx.Rollback()
-
-	facets := map[string]any{
-		"severity":   processed.Severity,
-		"message":    processed.Message,
-		"traceId":    processed.TraceID,
-		"spanId":     processed.SpanID,
-		"sdkName":    processed.SDKName,
-		"exception":  processed.Exception,
-		"attributes": processed.Attributes,
-		"resource":   processed.Resource,
-	}
-
-	rows := make([]facetRow, 0, 32)
-	flattenFacets(&rows, "", facets)
-	for _, row := range rows {
-		if facetProjectionExcluded(row.key, row.value) {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, insertIssueFacetSQL, projectID, issueID, row.key, row.value); err != nil {
-			return wrapErr(err, "insertFacets")
-		}
-	}
-
-	return tx.Commit()
-}
-
-// facetScalar renders a leaf value as facet text. Blank strings and blank
-// Stringers, and nil, have no facet; every other scalar is rendered.
-func facetScalar(value any) (string, bool) {
-	switch typed := value.(type) {
-	case nil:
-		return "", false
-	case string:
-		return typed, strings.TrimSpace(typed) != ""
-	case fmt.Stringer:
-		text := typed.String()
-		return text, strings.TrimSpace(text) != ""
-	case bool:
-		return strconv.FormatBool(typed), true
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64), true
-	case int:
-		return strconv.Itoa(typed), true
-	case int64:
-		return strconv.FormatInt(typed, 10), true
-	default:
-		return fmt.Sprint(typed), true
-	}
-}
-
-func flattenFacets(out *[]facetRow, prefix string, value any) {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, nested := range typed {
-			next := key
-			if prefix != "" {
-				next = prefix + "." + key
-			}
-			flattenFacets(out, next, nested)
-		}
-	case []any:
-		for idx, nested := range typed {
-			next := fmt.Sprintf("%s[%d]", prefix, idx)
-			flattenFacets(out, next, nested)
-		}
-	default:
-		text, ok := facetScalar(value)
-		if !ok || strings.TrimSpace(prefix) == "" {
-			return
-		}
-		*out = append(*out, facetRow{key: prefix, value: text})
-	}
 }
 
 func scanEvent(scanner interface {
