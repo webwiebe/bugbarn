@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -108,9 +109,18 @@ func (s *ProjectStore) ensure(ctx context.Context, slug string, create func() (d
 	if err == nil {
 		return p, nil
 	}
+	// Only "no such project" leads on to the alias and the create. A busy
+	// database or a canceled context says nothing about the slug, and creating
+	// on it would fail inside the create path with a message about the wrong step.
+	if !errors.Is(err, apperr.ErrNotFound) {
+		return domain.Project{}, err
+	}
 	targetID, aliasErr := s.ResolveAlias(ctx, slug)
 	if aliasErr == nil {
 		return s.ProjectByID(ctx, targetID)
+	}
+	if !errors.Is(aliasErr, apperr.ErrNotFound) {
+		return domain.Project{}, aliasErr
 	}
 	if s.db == nil {
 		return domain.Project{}, apperr.NotFound("project not found (read-only)", nil)
