@@ -10,6 +10,7 @@ from support import StubIngest, make_event, wait_for
 
 from bugbarn import client
 from bugbarn.client import CheckIn, Transport
+from bugbarn.transport import reason_name
 
 
 class _StallingIngest(StubIngest):
@@ -178,8 +179,8 @@ class CheckInRefusedTests(unittest.TestCase):
 class ReasonNameTests(unittest.TestCase):
     def test_an_unreachable_reason_is_named_by_type_only(self) -> None:
         refused = urllib.error.URLError(ConnectionRefusedError("no route to 10.0.0.1"))
-        self.assertEqual(client._reason_name(refused), "ConnectionRefusedError")
-        self.assertEqual(client._reason_name(urllib.error.URLError("bad host name")), "URLError")
+        self.assertEqual(reason_name(refused), "ConnectionRefusedError")
+        self.assertEqual(reason_name(urllib.error.URLError("bad host name")), "URLError")
 
 
 if __name__ == "__main__":
