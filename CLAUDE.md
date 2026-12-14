@@ -22,7 +22,7 @@ fact; fix the document that is wrong.
 ## Project Layout
 
 ```
-cmd/bugbarn/          Server entrypoint; wires each role (main.go single/writer, reader.go reader, spool_worker.go adapter for the spool worker)
+cmd/bugbarn/          Server entrypoint; wires each role (main.go `run` and subcommands, run_writer.go the writer phases, reader.go reader, spool_worker.go adapter for the spool worker)
 cmd/bb/               The bb CLI
 internal/
   Write path ★ internal/ingest/CLAUDE.md

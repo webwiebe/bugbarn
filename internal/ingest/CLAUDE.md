@@ -1,7 +1,7 @@
 # The ingest write path
 
 Covers `ingest`, `ingestproc`, `ingesthealth`, `ingestresp`, `queue`, `spool`, `worker`,
-`mutqueue` and `logparse`. Wiring is in `cmd/bugbarn/main.go` (single-process and writer)
+`mutqueue` and `logparse`. Wiring is in `cmd/bugbarn/run_writer.go` (single-process and writer; `run` in `main.go` calls its phases)
 and `cmd/bugbarn/reader.go` (reader).
 
 ## Roles

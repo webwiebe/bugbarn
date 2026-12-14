@@ -27,6 +27,9 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
+// runReader starts the server in read-only mode. It opens the writer's SQLite
+// database directly (WAL mode allows concurrent readers) and forwards all
+// writes to the writer pod via HTTP.
 func runReader(cfg config.Config, logHandler slog.Handler) error {
 	logger, selfReporting := startReaderReporting(cfg, logHandler)
 
