@@ -14,7 +14,7 @@ func (s *Service) CreateAlias(ctx context.Context, aliasSlug string, projectID i
 	c := call{span: "CreateAlias", msg: "create alias", args: []any{"alias", aliasSlug, "project_id", projectID},
 		attrs: []attribute.KeyValue{attribute.String("alias", aliasSlug), attribute.Int64("project_id", projectID)}}
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
-		if err := s.repo.CreateAlias(ctx, aliasSlug, projectID); err != nil {
+		if err := s.aliases.CreateAlias(ctx, aliasSlug, projectID); err != nil {
 			return err
 		}
 		s.logger.InfoContext(ctx, "alias created", "alias", aliasSlug, "project_id", projectID)
@@ -26,7 +26,7 @@ func (s *Service) DeleteAlias(ctx context.Context, aliasSlug string) error {
 	c := call{span: "DeleteAlias", msg: "delete alias", args: []any{"alias", aliasSlug},
 		attrs: []attribute.KeyValue{attribute.String("alias", aliasSlug)}}
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
-		if err := s.repo.DeleteAlias(ctx, aliasSlug); err != nil {
+		if err := s.aliases.DeleteAlias(ctx, aliasSlug); err != nil {
 			return err
 		}
 		s.logger.InfoContext(ctx, "alias deleted", "alias", aliasSlug)
@@ -36,10 +36,10 @@ func (s *Service) DeleteAlias(ctx context.Context, aliasSlug string) error {
 
 func (s *Service) ResolveAlias(ctx context.Context, slug string) (int64, error) {
 	return traced(ctx, s, call{span: "ResolveAlias", msg: "resolve alias", attrs: slugAttr(slug)},
-		func(ctx context.Context) (int64, error) { return s.repo.ResolveAlias(ctx, slug) })
+		func(ctx context.Context) (int64, error) { return s.aliases.ResolveAlias(ctx, slug) })
 }
 
 func (s *Service) ListAliases(ctx context.Context) ([]domain.ProjectAlias, error) {
 	return traced(ctx, s, call{span: "ListAliases", msg: "list aliases"},
-		func(ctx context.Context) ([]domain.ProjectAlias, error) { return s.repo.ListAliases(ctx) })
+		func(ctx context.Context) ([]domain.ProjectAlias, error) { return s.aliases.ListAliases(ctx) })
 }

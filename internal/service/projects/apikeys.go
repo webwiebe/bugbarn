@@ -11,13 +11,13 @@ import (
 
 func (s *Service) ListAPIKeys(ctx context.Context) ([]domain.APIKey, error) {
 	return traced(ctx, s, call{span: "ListAPIKeys", msg: "list api keys"},
-		func(ctx context.Context) ([]domain.APIKey, error) { return s.repo.ListAPIKeys(ctx) })
+		func(ctx context.Context) ([]domain.APIKey, error) { return s.keys.ListAPIKeys(ctx) })
 }
 
 func (s *Service) CreateAPIKey(ctx context.Context, name string, projectID int64, keySHA256, scope string) (domain.APIKey, error) {
 	return traced(ctx, s, call{span: "CreateAPIKey", msg: "create api key", args: []any{"name", name}},
 		func(ctx context.Context) (domain.APIKey, error) {
-			key, err := s.repo.CreateAPIKey(ctx, name, projectID, keySHA256, scope)
+			key, err := s.keys.CreateAPIKey(ctx, name, projectID, keySHA256, scope)
 			if err != nil {
 				return domain.APIKey{}, err
 			}
@@ -29,7 +29,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, name string, projectID int64
 func (s *Service) DeleteAPIKey(ctx context.Context, id int64) error {
 	c := call{span: "DeleteAPIKey", msg: "delete api key", args: []any{"id", id},
 		attrs: []attribute.KeyValue{attribute.Int64("api_key_id", id)}}
-	return tracedDo(ctx, s, c, func(ctx context.Context) error { return s.repo.DeleteAPIKey(ctx, id) })
+	return tracedDo(ctx, s, c, func(ctx context.Context) error { return s.keys.DeleteAPIKey(ctx, id) })
 }
 
 // SetAPIKeyEnvironment binds a key to an environment, or releases it with "".
@@ -40,7 +40,7 @@ func (s *Service) SetAPIKeyEnvironment(ctx context.Context, id int64, environmen
 	c := call{span: "SetAPIKeyEnvironment", msg: "set api key environment", args: []any{"id", id},
 		attrs: []attribute.KeyValue{attribute.Int64("api_key_id", id)}}
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
-		if err := s.repo.SetAPIKeyEnvironment(ctx, id, environment); err != nil {
+		if err := s.keys.SetAPIKeyEnvironment(ctx, id, environment); err != nil {
 			return err
 		}
 		s.logger.InfoContext(ctx, "api key environment set", "id", id, "environment", environment)
@@ -50,7 +50,7 @@ func (s *Service) SetAPIKeyEnvironment(ctx context.Context, id int64, environmen
 
 func (s *Service) EnsureSetupAPIKey(ctx context.Context, name string, projectID int64, keySHA256 string) error {
 	return tracedDo(ctx, s, call{span: "EnsureSetupAPIKey", msg: "ensure setup api key"},
-		func(ctx context.Context) error { return s.repo.EnsureSetupAPIKey(ctx, name, projectID, keySHA256) })
+		func(ctx context.Context) error { return s.keys.EnsureSetupAPIKey(ctx, name, projectID, keySHA256) })
 }
 
 func (s *Service) ValidAPIKeySHA256(ctx context.Context, keySHA256 string) (projectID int64, scope string, found bool, err error) {
@@ -61,7 +61,7 @@ func (s *Service) ValidAPIKeySHA256(ctx context.Context, keySHA256 string) (proj
 	}
 	v, err := traced(ctx, s, call{span: "ValidAPIKeySHA256", msg: "validate api key"},
 		func(ctx context.Context) (verdict, error) {
-			projectID, scope, found, err := s.repo.ValidAPIKeySHA256(ctx, keySHA256)
+			projectID, scope, found, err := s.keys.ValidAPIKeySHA256(ctx, keySHA256)
 			return verdict{projectID, scope, found}, err
 		})
 	return v.projectID, v.scope, v.found, err
@@ -69,5 +69,5 @@ func (s *Service) ValidAPIKeySHA256(ctx context.Context, keySHA256 string) (proj
 
 func (s *Service) TouchAPIKey(ctx context.Context, keySHA256 string) error {
 	return tracedDo(ctx, s, call{span: "TouchAPIKey", msg: "touch api key"},
-		func(ctx context.Context) error { return s.repo.TouchAPIKey(ctx, keySHA256) })
+		func(ctx context.Context) error { return s.keys.TouchAPIKey(ctx, keySHA256) })
 }

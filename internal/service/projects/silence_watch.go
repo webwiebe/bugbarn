@@ -15,7 +15,7 @@ const silenceWatchOff = "off"
 // do, "off" when the project opted out.
 func (s *Service) SilenceWatch(ctx context.Context, slug string) (string, error) {
 	return traced(ctx, s, call{span: "SilenceWatch", msg: "read project silence watch", attrs: slugAttr(slug), args: []any{"slug", slug}},
-		func(ctx context.Context) (string, error) { return s.repo.ProjectSilenceWatch(ctx, slug) })
+		func(ctx context.Context) (string, error) { return s.policy.ProjectSilenceWatch(ctx, slug) })
 }
 
 // UpdateSilenceWatch sets whether the silence rules judge a project. The value
@@ -27,7 +27,7 @@ func (s *Service) UpdateSilenceWatch(ctx context.Context, slug, raw string) (str
 		if value != "" && value != silenceWatchOff {
 			return "", apperr.InvalidInput("silence_watch must be empty or \"off\"", nil)
 		}
-		if err := s.repo.UpdateProjectSilenceWatch(ctx, slug, value); err != nil {
+		if err := s.policy.UpdateProjectSilenceWatch(ctx, slug, value); err != nil {
 			return "", err
 		}
 		s.logger.InfoContext(ctx, "project silence watch updated", "slug", slug, "silence_watch", value)
