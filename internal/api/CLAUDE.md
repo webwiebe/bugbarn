@@ -37,4 +37,5 @@ Rules:
 - A handler never re-checks the method or the path prefix. Use `r.Pattern` or a route flag.
 - Add a protected GET route to `scopedReadRoutes` or `routesCoveredElsewhere` in `keybind_routes_test.go`, and to `routes_characterization.tsv` (`go test ./internal/api -run TestRoutesCharacterization -update-routes`, then review the diff).
 - A route whose `{slug}` is a project goes through `inProjectScope` in the route table (`registerProjectRoutes`), which answers a key bound to another project 403. `TestBoundKeysAreRefusedEveryProjectRoute` walks the route table for project, group and alias routes, so a new one is checked without an edit.
+- An ingest-style route checks its API key once with `ingestKey` (`keycheck.go`) and passes the `auth.KeyIdentity` on; a handler never calls `CheckKey` a second time. `requireIngestKey` is the variant for routes that need no identity.
 - Tests that call a handler directly have no `PathValue`; go through `server.ServeHTTP`.

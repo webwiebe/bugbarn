@@ -4,29 +4,41 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/ingestresp"
 )
 
-// requireIngestKey checks the request's API key for the ingest-style routes
-// and writes the refusal itself. A key that was looked up and not found is a
+// requireIngestKey is ingestKey for the routes that do not need the identity.
+func (s *Server) requireIngestKey(w http.ResponseWriter, r *http.Request) bool {
+	_, ok := s.ingestKey(w, r)
+	return ok
+}
+
+// ingestKey checks the request's API key for the ingest-style routes, once, and
+// returns what is known about the key: its project, scope and environment. It
+// writes the refusal itself. A key that was looked up and not found is a
 // permanent 401; a lookup the store failed is a retryable 503, so a client
 // does not drop its data or retire a good key over a blip. A nil ingest
-// handler means no key store is configured and every key passes. A bound key
-// that names another project is refused by requireOwnProject.
-func (s *Server) requireIngestKey(w http.ResponseWriter, r *http.Request) bool {
+// handler means no key store is configured and every key passes with the zero
+// identity. A bound key that names another project is refused by
+// requireOwnProject.
+func (s *Server) ingestKey(w http.ResponseWriter, r *http.Request) (key auth.KeyIdentity, ok bool) {
 	if s.ingestHandler == nil {
-		return true
+		return auth.KeyIdentity{}, true
 	}
-	projectID, scope, ok, err := s.ingestHandler.CheckAPIKey(r)
+	key, ok, err := s.ingestHandler.CheckKey(r)
 	if err != nil {
 		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
-		return false
+		return auth.KeyIdentity{}, false
 	}
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return false
+		return auth.KeyIdentity{}, false
 	}
-	return s.requireOwnProject(w, r, projectID, scope)
+	if !s.requireOwnProject(w, r, key.ProjectID, key.Scope) {
+		return auth.KeyIdentity{}, false
+	}
+	return key, true
 }
 
 // requireOwnProject confines an ingest write by a bound, non-full-scope key to

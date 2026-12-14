@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
@@ -27,41 +28,33 @@ func (s *Server) forwardWrite(w http.ResponseWriter, r *http.Request, local http
 	local(w, r)
 }
 
-// handleLogsIngestPost serves a POST to the log-ingest endpoint: it validates
-// the API key (the route group set the CORS headers), forwards to the spool/writer when configured, and
-// otherwise resolves the project and persists the batch locally.
+// handleLogsIngestPost serves a POST to the log-ingest endpoint: it checks the
+// API key once (the route group set the CORS headers), forwards to the
+// spool/writer when configured, and otherwise persists the batch locally under
+// the key's identity.
 func (s *Server) handleLogsIngestPost(w http.ResponseWriter, r *http.Request) {
-	if !s.requireIngestKey(w, r) {
+	key, ok := s.ingestKey(w, r)
+	if !ok {
 		return
 	}
-	s.deliverWrite(w, r, s.ingestLogsLocally)
+	s.deliverWrite(w, r, func(w http.ResponseWriter, r *http.Request) {
+		s.ingestLogsLocally(w, r, key)
+	})
 }
 
 // ingestLogsLocally persists a log batch in this process: the writer, or the
-// monolith. Readers never get here, deliverWrite sends their batches on.
-func (s *Server) ingestLogsLocally(w http.ResponseWriter, r *http.Request) {
-	// Resolve project from API key / header.
-	var logProjectID int64
-	var keyEnvironment string
-	if s.ingestHandler != nil {
-		key, ok, err := s.ingestHandler.CheckKey(r)
-		if err != nil {
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "api key lookup failed, retry", http.StatusServiceUnavailable)
-			return
-		}
-		if ok && key.ProjectID > 0 {
-			logProjectID = key.ProjectID
-		}
-		keyEnvironment = key.Environment
-	}
+// monolith. Readers never get here, deliverWrite sends their batches on. The
+// batch belongs to the project the key is bound to, or to the project the
+// X-BugBarn-Project header names, which the header creates when it is new.
+func (s *Server) ingestLogsLocally(w http.ResponseWriter, r *http.Request, key auth.KeyIdentity) {
+	projectID := key.ProjectID
 	if slug := r.Header.Get("X-BugBarn-Project"); slug != "" && s.projects != nil {
 		if proj, err := s.projects.Ensure(r.Context(), slug); err == nil {
-			logProjectID = proj.ID
+			projectID = proj.ID
 		}
 	}
-	if logProjectID > 0 {
-		r = r.WithContext(domain.WithProjectID(r.Context(), logProjectID))
+	if projectID > 0 {
+		r = r.WithContext(domain.WithProjectID(r.Context(), projectID))
 	}
-	s.serveLogsIngest(w, r, keyEnvironment)
+	s.serveLogsIngest(w, r, key.Environment)
 }
