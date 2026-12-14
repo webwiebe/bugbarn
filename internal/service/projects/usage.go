@@ -6,10 +6,9 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
-	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 // usageTTL is how long a computed usage snapshot is reused.
@@ -100,21 +99,25 @@ func (c *usageCache) invalidate() {
 // short-lived cache. The bool reports whether the snapshot is stale (a refresh
 // failed and an older one is being served).
 func (s *Service) UsageAll(ctx context.Context) (map[int64]domain.ProjectUsage, bool, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.UsageAll")
-	defer span.End()
-
-	usage, stale, err := s.usage.get(ctx, s.repo.ProjectUsageAll)
+	type snapshot struct {
+		usage map[int64]domain.ProjectUsage
+		stale bool
+	}
+	// A context error means the caller went away mid-query, which is not a fault
+	// of ours: logFailure logs it at WARN, so a client disconnect files no bug.
+	snap, err := traced(ctx, s, call{span: "UsageAll", msg: "usage all"}, func(ctx context.Context) (snapshot, error) {
+		usage, stale, err := s.usage.get(ctx, s.repo.ProjectUsageAll)
+		if err != nil {
+			return snapshot{}, err
+		}
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("usage.stale", stale))
+		if stale {
+			s.logger.WarnContext(ctx, "serving stale project usage: refresh failed")
+		}
+		return snapshot{usage, stale}, nil
+	})
 	if err != nil {
-		tracing.SetError(span, err)
-		// Context errors mean the caller went away mid-query, which is not a
-		// fault of ours; logging them at error level self-reports a bug on
-		// every client disconnect.
-		apperr.LogFailure(ctx, s.logger, "usage all", err)
 		return nil, false, err
 	}
-	span.SetAttributes(attribute.Bool("usage.stale", stale))
-	if stale {
-		s.logger.WarnContext(ctx, "serving stale project usage: refresh failed")
-	}
-	return usage, stale, nil
+	return snap.usage, snap.stale, nil
 }

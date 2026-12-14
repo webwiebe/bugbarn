@@ -7,11 +7,9 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 type Repository interface {
@@ -130,114 +128,74 @@ func (s *Service) replayHeld(ctx context.Context, r HeldReplayer, slug string) {
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Project, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.List")
-	defer span.End()
-	projects, err := s.repo.ListProjects(ctx)
-	if err != nil {
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "list projects", err)
-	}
-	return projects, err
+	return traced(ctx, s, call{span: "List", msg: "list projects"},
+		func(ctx context.Context) ([]domain.Project, error) { return s.repo.ListProjects(ctx) })
 }
 
 func (s *Service) Create(ctx context.Context, name, slug string) (domain.Project, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.Create",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
 	if err := rejectEnvironmentName(name, slug); err != nil {
 		return domain.Project{}, err
 	}
-	proj, err := s.repo.CreateProject(ctx, name, slug)
-	if err != nil {
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "create project", err, "slug", slug)
-		return domain.Project{}, err
-	}
-	s.usage.invalidate()
-	s.logger.InfoContext(ctx, "project created", "slug", slug, "id", proj.ID)
-	return proj, nil
+	return traced(ctx, s, call{span: "Create", msg: "create project", attrs: slugAttr(slug), args: []any{"slug", slug}},
+		func(ctx context.Context) (domain.Project, error) {
+			proj, err := s.repo.CreateProject(ctx, name, slug)
+			if err == nil {
+				s.usage.invalidate()
+				s.logger.InfoContext(ctx, "project created", "slug", slug, "id", proj.ID)
+			}
+			return proj, err
+		})
 }
 
 func (s *Service) Ensure(ctx context.Context, slug string) (domain.Project, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.Ensure",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
-	proj, err := s.repo.EnsureProject(ctx, slug)
-	if err != nil {
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "ensure project", err)
-	}
-	return proj, err
+	return traced(ctx, s, call{span: "Ensure", msg: "ensure project", attrs: slugAttr(slug)},
+		func(ctx context.Context) (domain.Project, error) { return s.repo.EnsureProject(ctx, slug) })
 }
 
 func (s *Service) EnsurePending(ctx context.Context, slug string) (domain.Project, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.EnsurePending",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
-	proj, err := s.repo.EnsureProjectPending(ctx, slug)
-	if err != nil {
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "ensure pending project", err)
-	}
-	return proj, err
+	return traced(ctx, s, call{span: "EnsurePending", msg: "ensure pending project", attrs: slugAttr(slug)},
+		func(ctx context.Context) (domain.Project, error) { return s.repo.EnsureProjectPending(ctx, slug) })
 }
 
 func (s *Service) Delete(ctx context.Context, slug string) error {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.Delete",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
-	if err := s.repo.DeleteProject(ctx, slug); err != nil {
-		// Treat "not found" as success — delete is idempotent.
-		if errors.Is(err, apperr.ErrNotFound) {
-			s.logger.InfoContext(ctx, "project already deleted", "slug", slug)
+	return tracedDo(ctx, s, call{span: "Delete", msg: "delete project", attrs: slugAttr(slug), args: []any{"slug", slug}},
+		func(ctx context.Context) error {
+			if err := s.repo.DeleteProject(ctx, slug); err != nil {
+				// Treat "not found" as success: delete is idempotent.
+				if errors.Is(err, apperr.ErrNotFound) {
+					s.logger.InfoContext(ctx, "project already deleted", "slug", slug)
+					return nil
+				}
+				return err
+			}
+			s.usage.invalidate()
+			s.logger.InfoContext(ctx, "project deleted", "slug", slug)
 			return nil
-		}
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "delete project", err, "slug", slug)
-		return err
-	}
-	s.usage.invalidate()
-	s.logger.InfoContext(ctx, "project deleted", "slug", slug)
-	return nil
+		})
 }
 
 func (s *Service) Approve(ctx context.Context, slug string) error {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.Approve",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
-	if err := s.repo.ApproveProject(ctx, slug); err != nil {
-		tracing.SetError(span, err)
-		apperr.LogFailure(ctx, s.logger, "approve project", err, "slug", slug)
-		return err
-	}
-	s.logger.InfoContext(ctx, "project approved", "slug", slug)
+	return tracedDo(ctx, s, call{span: "Approve", msg: "approve project", attrs: slugAttr(slug), args: []any{"slug", slug}},
+		func(ctx context.Context) error {
+			if err := s.repo.ApproveProject(ctx, slug); err != nil {
+				return err
+			}
+			s.logger.InfoContext(ctx, "project approved", "slug", slug)
 
-	// One path for writer and reader: a reader holds the no-op drain.
-	s.drainHeld(ctx, slug)
-	return nil
+			// One path for writer and reader: a reader holds the no-op drain.
+			s.drainHeld(ctx, slug)
+			return nil
+		})
 }
 
 func (s *Service) BySlug(ctx context.Context, slug string) (domain.Project, error) {
-	ctx, span := tracing.Tracer().Start(ctx, "service.projects.BySlug",
-		trace.WithAttributes(attribute.String("slug", slug)))
-	defer span.End()
-	proj, err := s.repo.ProjectBySlug(ctx, slug)
-	if err != nil {
-		tracing.SetError(span, err)
-		if errors.Is(err, apperr.ErrUnavailable) {
-			// A reader could not read the database even after its retries
-			// (SQLITE_READONLY_RECOVERY, #261), so this request failed with a
-			// 503. ERROR lets selflog file it; the line names the caller. A
-			// retry that recovered is counted in storage and logs nothing.
-			info := domain.RequestInfoFromContext(ctx)
-			s.logger.ErrorContext(ctx, "project by slug: database unavailable on this reader",
-				"slug", slug, "route", info.Route, "user_agent", info.UserAgent, "error", err)
-		} else {
-			apperr.LogFailure(ctx, s.logger, "project by slug", err, "slug", slug)
-		}
-		return domain.Project{}, err
-	}
-	return proj, nil
+	return traced(ctx, s, call{span: "BySlug", msg: "project by slug", attrs: slugAttr(slug), args: []any{"slug", slug}},
+		func(ctx context.Context) (domain.Project, error) { return s.repo.ProjectBySlug(ctx, slug) })
+}
+
+// slugAttr is the span attribute every call on one project carries.
+func slugAttr(slug string) []attribute.KeyValue {
+	return []attribute.KeyValue{attribute.String("slug", slug)}
 }
 
 func (s *Service) DefaultProjectID() int64 {
