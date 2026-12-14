@@ -44,6 +44,9 @@ func NewDirect(db *storage.Store, oidc TokenRefresher) *Direct {
 // the session store before it knows whether OIDC is configured).
 func (d *Direct) SetRefresher(oidc TokenRefresher) { d.oidc = oidc }
 
+// Refresher returns the client wired by SetRefresher or NewDirect, nil when none.
+func (d *Direct) Refresher() TokenRefresher { return d.oidc }
+
 // Create persists a new session row.
 func (d *Direct) Create(ctx context.Context, ws domain.WebSession) error {
 	return d.db.InsertWebSession(ctx, ws)

@@ -117,17 +117,26 @@ func (s *Server) SetMutQueue(q *mutqueue.Queue) {
 // /api/v1/oidc/login on the login screen. Local single-user login still works.
 func (s *Server) SetOIDCClient(c *auth.OIDCClient) {
 	s.oidc = c
-	// The default Direct session store refreshes via the same OIDC client.
-	if direct, ok := s.sessionStore.(*sessionstore.Direct); ok && direct != nil {
-		direct.SetRefresher(c)
-	}
+	s.wireSessionRefresher()
 }
 
 // SetSessionStore overrides the session store (reader mode wires the Remote
 // implementation pointing at the writer's internal endpoints).
 func (s *Server) SetSessionStore(store sessionstore.Store) {
 	s.sessionStore = store
-	if direct, ok := store.(*sessionstore.Direct); ok && direct != nil && s.oidc != nil {
+	s.wireSessionRefresher()
+}
+
+// wireSessionRefresher points a Direct session store at the OIDC client, so it
+// refreshes tokens through the same client the login flow uses. Both setters end
+// here, which makes the wiring independent of the order they run in: whichever
+// of the two comes last finds the other already set. A Remote store refreshes
+// on the writer and needs nothing. Safe to call any number of times.
+func (s *Server) wireSessionRefresher() {
+	if s.oidc == nil {
+		return
+	}
+	if direct, ok := s.sessionStore.(*sessionstore.Direct); ok && direct != nil {
 		direct.SetRefresher(s.oidc)
 	}
 }
