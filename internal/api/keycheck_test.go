@@ -69,11 +69,11 @@ func TestKeyLookupErrorIsRetryableOnEveryKeyedRoute(t *testing.T) {
 
 // A store that answers the first key check and fails the next: the project
 // resolution after authentication must not turn that into a 400 or an
-// unbound request, it answers 503 as well (bugbarn#234).
+// unbound request, it answers 503 as well (bugbarn#234). The log ingest has no
+// second check any more, see TestLogsIngestChecksTheKeyOnce.
 func TestKeyLookupFailureAfterAuthenticationIsRetryable(t *testing.T) {
 	t.Parallel()
 	for _, rt := range []struct{ name, method, path string }{
-		{"logs ingest", http.MethodPost, "/api/v1/logs"},
 		{"monitor check-in", http.MethodPost, "/api/v1/monitors/nightly/check-ins"},
 	} {
 		t.Run(rt.name, func(t *testing.T) {
@@ -153,5 +153,23 @@ func TestCheckInProjectLookupFailureIsRetryable(t *testing.T) {
 	srv.ServeHTTP(rr, req)
 	if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" {
 		t.Errorf("got %d (Retry-After %q), want a retryable 503: %s", rr.Code, rr.Header().Get("Retry-After"), rr.Body.String())
+	}
+}
+
+// The log ingest takes the project and environment from the identity of the
+// first key check. A second lookup would count the request twice on the key
+// observers and could disagree with the first.
+func TestLogsIngestChecksTheKeyOnce(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	srv := keyCheckServer(t, func(context.Context, string) (int64, string, bool, error) {
+		calls.Add(1)
+		return 1, "full", true, nil
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/logs", strings.NewReader(`{"logs":[]}`))
+	req.Header.Set("X-BugBarn-API-Key", "some-key")
+	srv.ServeHTTP(httptest.NewRecorder(), req)
+	if got := calls.Load(); got != 1 {
+		t.Errorf("key lookups = %d, want 1", got)
 	}
 }
