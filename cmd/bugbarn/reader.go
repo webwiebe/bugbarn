@@ -119,7 +119,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 		return shutdownReader(readerShutdown{
 			server: server, forwarder: forwarder, spool: ingestSpool,
 			drainCancel: drainCancel, drainDone: drainDone,
-			selfReporting: selfReporting, funnelbarn: cfg.FunnelBarnAPIKey != "", logger: logger,
+			selfReporting: selfReporting, funnelbarn: cfg.FunnelBarn.APIKey != "", logger: logger,
 		})
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -135,27 +135,27 @@ func startReaderReporting(cfg config.Config, logHandler slog.Handler) (*slog.Log
 	logger := slog.New(logHandler)
 	slog.SetDefault(logger)
 
-	selfReporting := cfg.SelfEndpoint != "" && cfg.SelfAPIKey != ""
+	selfReporting := cfg.Self.Endpoint != "" && cfg.Self.APIKey != ""
 	if selfReporting {
 		bb.Init(bb.Options{
-			APIKey:      cfg.SelfAPIKey,
-			Endpoint:    cfg.SelfEndpoint,
-			ProjectSlug: cfg.SelfProject,
+			APIKey:      cfg.Self.APIKey,
+			Endpoint:    cfg.Self.Endpoint,
+			ProjectSlug: cfg.Self.Project,
 			Release:     Version,
 			Environment: cfg.Environment,
 		})
 		logger = slog.New(selflog.NewHandler(logHandler))
 		slog.SetDefault(logger)
-		logger.Info("self-reporting enabled", "endpoint", cfg.SelfEndpoint)
+		logger.Info("self-reporting enabled", "endpoint", cfg.Self.Endpoint)
 	}
 
-	if cfg.FunnelBarnAPIKey != "" {
+	if cfg.FunnelBarn.APIKey != "" {
 		funnelbarn.Init(funnelbarn.Options{
-			APIKey:      cfg.FunnelBarnAPIKey,
-			Endpoint:    cfg.FunnelBarnEndpoint,
+			APIKey:      cfg.FunnelBarn.APIKey,
+			Endpoint:    cfg.FunnelBarn.Endpoint,
 			ProjectName: funnelbarnProjectName,
 		})
-		logger.Info("funnelbarn tracking enabled", "endpoint", cfg.FunnelBarnEndpoint, "project", funnelbarnProjectName)
+		logger.Info("funnelbarn tracking enabled", "endpoint", cfg.FunnelBarn.Endpoint, "project", funnelbarnProjectName)
 	}
 	return logger, selfReporting
 }

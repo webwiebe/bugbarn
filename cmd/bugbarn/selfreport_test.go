@@ -37,7 +37,7 @@ func TestShareSelfReportKeyOnlySharesAnIngestKey(t *testing.T) {
 
 	runtimeConfig := func(key, endpoint string) string {
 		server := api.NewServer(nil, store, nil)
-		cfg := config.Config{SelfEndpoint: endpoint, SelfAPIKey: key, SelfProject: "bugbarn", Environment: "staging"}
+		cfg := config.Config{Self: config.SelfReport{Endpoint: endpoint, APIKey: key, Project: "bugbarn"}, Environment: "staging"}
 		shareSelfReportKey(context.Background(), server, authorizer, cfg, slog.New(slog.DiscardHandler))
 		rr := httptest.NewRecorder()
 		server.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/runtime-config", nil))

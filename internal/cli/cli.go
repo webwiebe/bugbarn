@@ -40,12 +40,12 @@ const funnelbarnProjectName = "bugbarn"
 // network before the process exits. Gated on the API key being configured,
 // same as the server.
 func trackCLIEvent(cfg config.Config, name string, properties map[string]any) {
-	if cfg.FunnelBarnAPIKey == "" {
+	if cfg.FunnelBarn.APIKey == "" {
 		return
 	}
 	funnelbarn.Init(funnelbarn.Options{
-		APIKey:      cfg.FunnelBarnAPIKey,
-		Endpoint:    cfg.FunnelBarnEndpoint,
+		APIKey:      cfg.FunnelBarn.APIKey,
+		Endpoint:    cfg.FunnelBarn.Endpoint,
 		ProjectName: funnelbarnProjectName,
 	})
 	funnelbarn.Track(name, properties)

@@ -18,12 +18,12 @@ import (
 // finding also goes into the self-report project's logs, so `bb logs` shows it.
 func startSilenceRules(ctx context.Context, cfg config.Config, store *storage.Store, proc *ingestproc.Processor, mails *mailbudget.Budget, wg *sync.WaitGroup, log *slog.Logger) {
 	rulesCfg := silence.DefaultRulesConfig()
-	rulesCfg.Mode = silence.ParseMode(cfg.SilenceRules)
+	rulesCfg.Mode = silence.ParseMode(cfg.Silence.Rules)
 	rulesLog := log.With("component", "silence-rules")
 	projects := store.Domains().Projects
 	rules := silence.NewRules(rulesCfg, silence.StoreSource{ProjectStore: projects}, rulesLog).
-		WithShipper(silence.NewLogShipper(store, store, cfg.SelfProject, rulesLog).WithEnvironment(cfg.Environment)).
-		WithFiler(silence.NewReporter(store, internalPersist(proc), cfg.SilenceProject, rulesLog))
+		WithShipper(silence.NewLogShipper(store, store, cfg.Self.Project, rulesLog).WithEnvironment(cfg.Environment)).
+		WithFiler(silence.NewReporter(store, internalPersist(proc), cfg.Silence.Project, rulesLog))
 	if n := stoppedSenderNotifier(cfg, mails); n != nil {
 		rules.WithNotifier(n, projects)
 	}

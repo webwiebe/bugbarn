@@ -116,11 +116,11 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, ws *writerStor
 	// and Litestream — which used to own checkpointing — is gone. Without this
 	// loop the WAL grows without bound and every write slows down as it walks
 	// an ever-larger WAL index.
-	go store.RunPeriodicCheckpoint(ctx, cfg.WALCheckpointInterval, storage.CheckpointPolicy{
-		TruncateEvery:       cfg.WALTruncateEvery,
-		TruncateBusyTimeout: cfg.WALTruncateBusyTimeout,
+	go store.RunPeriodicCheckpoint(ctx, cfg.WAL.CheckpointInterval, storage.CheckpointPolicy{
+		TruncateEvery:       cfg.WAL.TruncateEvery,
+		TruncateBusyTimeout: cfg.WAL.TruncateBusyTimeout,
 		WALSize:             storage.WALFileSize(cfg.DBPath),
-		WarnBytes:           cfg.WALWarnBytes,
+		WarnBytes:           cfg.WAL.WarnBytes,
 	}, logger)
 
 	eventPub, mails := wireAlerting(cfg, store, logger)
@@ -179,34 +179,34 @@ func wireAlerting(cfg *config.Config, store *storage.Store, logger *slog.Logger)
 // the same gate as the frontend's runtime-config block: only enabled when an API
 // key is configured.
 func startFunnelBarn(cfg config.Config, logger *slog.Logger) {
-	if cfg.FunnelBarnAPIKey == "" {
+	if cfg.FunnelBarn.APIKey == "" {
 		return
 	}
 	funnelbarn.Init(funnelbarn.Options{
-		APIKey:      cfg.FunnelBarnAPIKey,
-		Endpoint:    cfg.FunnelBarnEndpoint,
+		APIKey:      cfg.FunnelBarn.APIKey,
+		Endpoint:    cfg.FunnelBarn.Endpoint,
 		ProjectName: funnelbarnProjectName,
 	})
-	logger.Info("funnelbarn tracking enabled", "endpoint", cfg.FunnelBarnEndpoint, "project", funnelbarnProjectName)
+	logger.Info("funnelbarn tracking enabled", "endpoint", cfg.FunnelBarn.Endpoint, "project", funnelbarnProjectName)
 }
 
 // startSelfReporting turns on BugBarn's reporting of its own errors when an
 // endpoint and key are configured. It returns the logger to use from here on:
 // a handler that also reports every error record.
 func startSelfReporting(cfg config.Config, logHandler slog.Handler, logger *slog.Logger) (*slog.Logger, bool) {
-	if cfg.SelfEndpoint == "" || cfg.SelfAPIKey == "" {
+	if cfg.Self.Endpoint == "" || cfg.Self.APIKey == "" {
 		return logger, false
 	}
 	bb.Init(bb.Options{
-		APIKey:      cfg.SelfAPIKey,
-		Endpoint:    cfg.SelfEndpoint,
-		ProjectSlug: cfg.SelfProject,
+		APIKey:      cfg.Self.APIKey,
+		Endpoint:    cfg.Self.Endpoint,
+		ProjectSlug: cfg.Self.Project,
 		Release:     Version,
 		Environment: cfg.Environment,
 	})
 	logger = slog.New(selflog.NewHandler(logHandler))
 	slog.SetDefault(logger)
-	logger.Info("self-reporting enabled", "endpoint", cfg.SelfEndpoint)
+	logger.Info("self-reporting enabled", "endpoint", cfg.Self.Endpoint)
 	return logger, true
 }
 
@@ -360,7 +360,7 @@ func serveUntilDone(ctx context.Context, stop context.CancelFunc, server *http.S
 		if jobs.selfReporting {
 			bb.Shutdown(2 * time.Second)
 		}
-		if cfg.FunnelBarnAPIKey != "" {
+		if cfg.FunnelBarn.APIKey != "" {
 			if err := funnelbarn.Shutdown(5 * time.Second); err != nil {
 				jobs.logger.Warn("funnelbarn shutdown", "error", err)
 			}

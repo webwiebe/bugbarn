@@ -9,11 +9,13 @@ import (
 
 func TestBuildOIDCClientPassesTheOrganization(t *testing.T) {
 	client := buildOIDCClient(config.Config{
-		OIDCIssuer:         "https://iam.example.com",
-		OIDCClientID:       "bugbarn",
-		OIDCClientSecret:   "sek",
-		OIDCRedirectURL:    "https://bugbarn.example.com/api/v1/oidc/callback",
-		OIDCOrganizationID: "org-home",
+		OIDC: config.OIDC{
+			Issuer:         "https://iam.example.com",
+			ClientID:       "bugbarn",
+			ClientSecret:   "sek",
+			RedirectURL:    "https://bugbarn.example.com/api/v1/oidc/callback",
+			OrganizationID: "org-home",
+		},
 	}, slog.Default())
 	if client == nil {
 		t.Fatal("expected an OIDC client")

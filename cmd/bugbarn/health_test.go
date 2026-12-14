@@ -32,9 +32,9 @@ func TestSpoolBacklogSourcePicksTheWriterSpool(t *testing.T) {
 	}{
 		{"writer reads its own spool", config.Config{Mode: "writer", SpoolDir: writerSpool}, true},
 		{"monolith reads its own spool", config.Config{SpoolDir: writerSpool}, true},
-		{"reader reads the writer spool", config.Config{Mode: "reader", SpoolDir: t.TempDir(), WriterSpoolDir: writerSpool}, true},
+		{"reader reads the writer spool", config.Config{Mode: "reader", SpoolDir: t.TempDir(), IngestHealth: config.IngestHealth{WriterSpoolDir: writerSpool}}, true},
 		{"reader without the writer spool skips the check", config.Config{Mode: "reader", SpoolDir: writerSpool}, false},
-		{"unreadable path skips the check", config.Config{Mode: "reader", WriterSpoolDir: filepath.Join(writerSpool, "missing")}, false},
+		{"unreadable path skips the check", config.Config{Mode: "reader", IngestHealth: config.IngestHealth{WriterSpoolDir: filepath.Join(writerSpool, "missing")}}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -17,14 +17,14 @@ import (
 func shareSelfReportKey(
 	ctx context.Context, server *api.Server, authorizer *auth.Authorizer, cfg config.Config, logger *slog.Logger,
 ) {
-	if cfg.SelfEndpoint == "" || cfg.SelfAPIKey == "" {
+	if cfg.Self.Endpoint == "" || cfg.Self.APIKey == "" {
 		return
 	}
-	key, ok, err := authorizer.CheckIdentity(ctx, cfg.SelfAPIKey, cfg.SelfProject)
+	key, ok, err := authorizer.CheckIdentity(ctx, cfg.Self.APIKey, cfg.Self.Project)
 	if err != nil || !ok || !authorizer.Enabled() || key.Scope != domain.APIKeyScopeIngest {
 		logger.Warn("dashboard error reporting is off: the self-report key is not a known ingest key",
 			"known", ok, "scope", key.Scope, "error", err)
 		return
 	}
-	server.SetSelfReportingConfig(cfg.SelfAPIKey, cfg.SelfProject, cfg.Environment)
+	server.SetSelfReportingConfig(cfg.Self.APIKey, cfg.Self.Project, cfg.Environment)
 }

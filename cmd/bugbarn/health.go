@@ -35,14 +35,14 @@ func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *sto
 	deps.SpoolBacklog = spoolBacklogSource(cfg, logger)
 	monitor := ingesthealth.New(ingesthealth.Config{
 		Environment: cfg.Environment,
-		StaleAfter:  cfg.IngestStaleAfter,
+		StaleAfter:  cfg.IngestHealth.StaleAfter,
 	}, deps, logger)
 	// Out-of-band channels: an alert about ingest being broken cannot be
 	// delivered through ingest (see the ingesthealth package doc). Unconfigured
 	// channels construct to nil and are skipped.
 	monitor.AddNotifier(
-		ingesthealth.NewWebhookNotifier(cfg.IngestAlertWebhookURL),
-		ingesthealth.NewEmailNotifier(cfg.Digest.Mail, cfg.IngestAlertEmail).WithBudget(cfg.Digest.MailBudget),
+		ingesthealth.NewWebhookNotifier(cfg.IngestHealth.AlertWebhookURL),
+		ingesthealth.NewEmailNotifier(cfg.Digest.Mail, cfg.IngestHealth.AlertEmail).WithBudget(cfg.Digest.MailBudget),
 	)
 	apiServer.SetIngestHealth(monitor.Snapshot)
 	if wg != nil {
@@ -74,7 +74,7 @@ func queueHeadSource(q *queue.RedisQueue) func(context.Context) (ingesthealth.Qu
 func spoolBacklogSource(cfg config.Config, logger *slog.Logger) func(context.Context) (ingesthealth.SpoolBacklog, error) {
 	dir := cfg.SpoolDir
 	if cfg.Mode == "reader" {
-		dir = cfg.WriterSpoolDir
+		dir = cfg.IngestHealth.WriterSpoolDir
 	}
 	if dir == "" {
 		return nil

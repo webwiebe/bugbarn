@@ -90,8 +90,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SessionTTL != 12*time.Hour {
 		t.Errorf("SessionTTL default = %v", cfg.SessionTTL)
 	}
-	if cfg.OIDCRefreshGrace != time.Hour {
-		t.Errorf("OIDCRefreshGrace default = %v", cfg.OIDCRefreshGrace)
+	if cfg.OIDC.RefreshGrace != time.Hour {
+		t.Errorf("OIDCRefreshGrace default = %v", cfg.OIDC.RefreshGrace)
 	}
 	if cfg.AnalyticsRetentionDays != 90 {
 		t.Errorf("AnalyticsRetentionDays default = %d", cfg.AnalyticsRetentionDays)
@@ -107,30 +107,30 @@ func TestLoadWALTruncateKnobs(t *testing.T) {
 	t.Setenv("BUGBARN_WAL_TRUNCATE_EVERY", "")
 	t.Setenv("BUGBARN_WAL_TRUNCATE_BUSY_TIMEOUT_MS", "")
 	cfg := load(t)
-	if cfg.WALTruncateEvery != 10 || cfg.WALTruncateBusyTimeout != time.Second {
-		t.Errorf("defaults = every %d, wait %v; want 10 and 1s", cfg.WALTruncateEvery, cfg.WALTruncateBusyTimeout)
+	if cfg.WAL.TruncateEvery != 10 || cfg.WAL.TruncateBusyTimeout != time.Second {
+		t.Errorf("defaults = every %d, wait %v; want 10 and 1s", cfg.WAL.TruncateEvery, cfg.WAL.TruncateBusyTimeout)
 	}
 
-	if cfg.WALWarnBytes != 256<<20 {
-		t.Errorf("WALWarnBytes default = %d, want 256 MiB", cfg.WALWarnBytes)
+	if cfg.WAL.WarnBytes != 256<<20 {
+		t.Errorf("WALWarnBytes default = %d, want 256 MiB", cfg.WAL.WarnBytes)
 	}
 	t.Setenv("BUGBARN_WAL_WARN_BYTES", "1048576")
-	if got := load(t).WALWarnBytes; got != 1<<20 {
+	if got := load(t).WAL.WarnBytes; got != 1<<20 {
 		t.Errorf("WALWarnBytes override = %d", got)
 	}
 
 	t.Setenv("BUGBARN_WAL_TRUNCATE_EVERY", "1")
 	t.Setenv("BUGBARN_WAL_TRUNCATE_BUSY_TIMEOUT_MS", "10000")
 	cfg = load(t)
-	if cfg.WALTruncateEvery != 1 || cfg.WALTruncateBusyTimeout != 10*time.Second {
-		t.Errorf("legacy values = every %d, wait %v; want 1 and 10s", cfg.WALTruncateEvery, cfg.WALTruncateBusyTimeout)
+	if cfg.WAL.TruncateEvery != 1 || cfg.WAL.TruncateBusyTimeout != 10*time.Second {
+		t.Errorf("legacy values = every %d, wait %v; want 1 and 10s", cfg.WAL.TruncateEvery, cfg.WAL.TruncateBusyTimeout)
 	}
 
 	t.Setenv("BUGBARN_WAL_TRUNCATE_EVERY", "0")
 	t.Setenv("BUGBARN_WAL_TRUNCATE_BUSY_TIMEOUT_MS", "-5")
 	cfg = load(t)
-	if cfg.WALTruncateEvery != 10 || cfg.WALTruncateBusyTimeout != time.Second {
-		t.Errorf("invalid values should fall back to defaults, got every %d, wait %v", cfg.WALTruncateEvery, cfg.WALTruncateBusyTimeout)
+	if cfg.WAL.TruncateEvery != 10 || cfg.WAL.TruncateBusyTimeout != time.Second {
+		t.Errorf("invalid values should fall back to defaults, got every %d, wait %v", cfg.WAL.TruncateEvery, cfg.WAL.TruncateBusyTimeout)
 	}
 }
 
@@ -237,9 +237,9 @@ func TestDerivedAlertEmails(t *testing.T) {
 			t.Setenv("BUGBARN_ADMIN_ALERT_EMAIL", tc.admin)
 			t.Setenv("BUGBARN_INGEST_ALERT_EMAIL", tc.ingest)
 			cfg := load(t)
-			if cfg.AdminAlertEmail != tc.wantAdmin || cfg.IngestAlertEmail != tc.wantIngest {
+			if cfg.AdminAlertEmail != tc.wantAdmin || cfg.IngestHealth.AlertEmail != tc.wantIngest {
 				t.Errorf("admin = %q, ingest = %q; want %q, %q",
-					cfg.AdminAlertEmail, cfg.IngestAlertEmail, tc.wantAdmin, tc.wantIngest)
+					cfg.AdminAlertEmail, cfg.IngestHealth.AlertEmail, tc.wantAdmin, tc.wantIngest)
 			}
 		})
 	}
@@ -251,12 +251,12 @@ func TestReadConfigLeavesDerivedSettingsUnset(t *testing.T) {
 	t.Setenv("BUGBARN_ADMIN_ALERT_EMAIL", "")
 	t.Setenv("BUGBARN_INGEST_ALERT_EMAIL", "")
 	cfg := readConfig()
-	if cfg.AdminAlertEmail != "" || cfg.IngestAlertEmail != "" {
-		t.Fatalf("readConfig derived admin = %q, ingest = %q", cfg.AdminAlertEmail, cfg.IngestAlertEmail)
+	if cfg.AdminAlertEmail != "" || cfg.IngestHealth.AlertEmail != "" {
+		t.Fatalf("readConfig derived admin = %q, ingest = %q", cfg.AdminAlertEmail, cfg.IngestHealth.AlertEmail)
 	}
 	cfg.applyDerivedDefaults()
-	if cfg.AdminAlertEmail != "digest@example.com" || cfg.IngestAlertEmail != "digest@example.com" {
-		t.Fatalf("applyDerivedDefaults admin = %q, ingest = %q", cfg.AdminAlertEmail, cfg.IngestAlertEmail)
+	if cfg.AdminAlertEmail != "digest@example.com" || cfg.IngestHealth.AlertEmail != "digest@example.com" {
+		t.Fatalf("applyDerivedDefaults admin = %q, ingest = %q", cfg.AdminAlertEmail, cfg.IngestHealth.AlertEmail)
 	}
 }
 
