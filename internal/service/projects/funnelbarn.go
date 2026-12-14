@@ -23,7 +23,7 @@ func (s *Service) UpdateFunnelBarnURL(ctx context.Context, slug, raw string) (st
 	}
 	c := call{span: "UpdateFunnelBarnURL", msg: "update project funnelbarn url", attrs: slugAttr(slug), args: []any{"slug", slug}}
 	return traced(ctx, s, c, func(ctx context.Context) (string, error) {
-		if err := s.repo.UpdateProjectFunnelBarnURL(ctx, slug, link); err != nil {
+		if err := s.policy.UpdateProjectFunnelBarnURL(ctx, slug, link); err != nil {
 			return "", err
 		}
 		s.logger.InfoContext(ctx, "project funnelbarn url updated", "slug", slug, "set", link != "")

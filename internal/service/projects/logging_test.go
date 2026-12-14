@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
+	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/logtest"
 )
 
@@ -34,7 +35,7 @@ func TestLoggingRule(t *testing.T) {
 		{Name: "CreateAlias", Run: run(func(s *Service) { _ = s.CreateAlias(ctx, "a", 1) })},
 		{Name: "DeleteAlias", Run: run(func(s *Service) { _ = s.DeleteAlias(ctx, "a") })},
 		{Name: "ResolveAlias", Run: func(log *slog.Logger, err error) {
-			_, _ = New(&resolveFailRepo{err: err}, log).ResolveAlias(ctx, "a")
+			_, _ = (&Service{aliases: resolveFailAliases{err: err}, logger: log}).ResolveAlias(ctx, "a")
 		}},
 		{Name: "ListAliases", Run: run(func(s *Service) { _, _ = s.ListAliases(ctx) })},
 		{Name: "Rename", Run: run(func(s *Service) { _ = s.Rename(ctx, "a", "b", "B") })},
@@ -56,13 +57,16 @@ func TestLoggingRule(t *testing.T) {
 	})
 }
 
-// resolveFailRepo fails ResolveAlias with its own error; fakeRepo always answers NotFound.
-type resolveFailRepo struct {
-	fakeRepo
-	err error
-}
+// resolveFailAliases fails ResolveAlias with its own error. It implements only
+// AliasStore, which is all the alias calls of the Service use.
+type resolveFailAliases struct{ err error }
 
-func (r *resolveFailRepo) ResolveAlias(context.Context, string) (int64, error) { return 0, r.err }
+func (r resolveFailAliases) ResolveAlias(context.Context, string) (int64, error) { return 0, r.err }
+func (resolveFailAliases) CreateAlias(context.Context, string, int64) error      { return nil }
+func (resolveFailAliases) DeleteAlias(context.Context, string) error             { return nil }
+func (resolveFailAliases) ListAliases(context.Context) ([]domain.ProjectAlias, error) {
+	return nil, nil
+}
 
 func TestUpdateSilenceWatchValidatesInTheService(t *testing.T) {
 	repo := &fakeRepo{}

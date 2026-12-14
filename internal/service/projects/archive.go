@@ -16,7 +16,7 @@ const ArchiveQuietPeriod = 7 * 24 * time.Hour
 func (s *Service) Archive(ctx context.Context, slug string) (time.Time, error) {
 	c := call{span: "Archive", msg: "archive project", attrs: slugAttr(slug), args: []any{"slug", slug}}
 	return traced(ctx, s, c, func(ctx context.Context) (time.Time, error) {
-		last, err := s.repo.ArchiveProject(ctx, slug, ArchiveQuietPeriod)
+		last, err := s.projects.ArchiveProject(ctx, slug, ArchiveQuietPeriod)
 		if err == nil {
 			s.logger.InfoContext(ctx, "project archived", "slug", slug, "last_event_at", formatLast(last))
 		}
@@ -28,7 +28,7 @@ func (s *Service) Archive(ctx context.Context, slug string) (time.Time, error) {
 func (s *Service) Unarchive(ctx context.Context, slug string) error {
 	c := call{span: "Unarchive", msg: "unarchive project", attrs: slugAttr(slug), args: []any{"slug", slug}}
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
-		if err := s.repo.UnarchiveProject(ctx, slug); err != nil {
+		if err := s.projects.UnarchiveProject(ctx, slug); err != nil {
 			return err
 		}
 		s.logger.InfoContext(ctx, "project unarchived", "slug", slug)

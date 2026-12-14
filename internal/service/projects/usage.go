@@ -106,7 +106,7 @@ func (s *Service) UsageAll(ctx context.Context) (map[int64]domain.ProjectUsage, 
 	// A context error means the caller went away mid-query, which is not a fault
 	// of ours: logFailure logs it at WARN, so a client disconnect files no bug.
 	snap, err := traced(ctx, s, call{span: "UsageAll", msg: "usage all"}, func(ctx context.Context) (snapshot, error) {
-		usage, stale, err := s.usage.get(ctx, s.repo.ProjectUsageAll)
+		usage, stale, err := s.usage.get(ctx, s.policy.ProjectUsageAll)
 		if err != nil {
 			return snapshot{}, err
 		}

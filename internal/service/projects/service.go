@@ -4,73 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
-
-type Repository interface {
-	ListProjects(context.Context) ([]domain.Project, error)
-	CreateProject(ctx context.Context, name, slug string) (domain.Project, error)
-	EnsureProject(ctx context.Context, slug string) (domain.Project, error)
-	EnsureProjectPending(ctx context.Context, slug string) (domain.Project, error)
-	ApproveProject(ctx context.Context, slug string) error
-	DeleteProject(ctx context.Context, slug string) error
-	ProjectBySlug(ctx context.Context, slug string) (domain.Project, error)
-	DefaultProjectID() int64
-
-	// Alias operations
-	CreateAlias(ctx context.Context, aliasSlug string, projectID int64) error
-	DeleteAlias(ctx context.Context, aliasSlug string) error
-	ResolveAlias(ctx context.Context, slug string) (int64, error)
-	ListAliases(ctx context.Context) ([]domain.ProjectAlias, error)
-
-	// Rename and merge
-	RenameProject(ctx context.Context, oldSlug, newSlug, newName string) error
-	MergeProjects(ctx context.Context, sourceSlug, targetSlug string) error
-	MergeProjectsAs(ctx context.Context, sourceSlug, targetSlug, environment string) error
-	MergeProjectsReport(ctx context.Context, sourceSlug, targetSlug, environment string, dryRun bool) (domain.MergeReport, error)
-	ArchiveProject(ctx context.Context, slug string, quietFor time.Duration) (time.Time, error)
-	UnarchiveProject(ctx context.Context, slug string) error
-
-	// Volume policy: retention window and event sampling.
-	UpdateProjectLimits(ctx context.Context, slug string, retentionDays *int, sampling string) error
-	SampleAfter() int64
-
-	// FunnelBarn link shown next to the By surface table.
-	UpdateProjectFunnelBarnURL(ctx context.Context, slug, url string) error
-
-	// Silence rules opt-out (bugbarn#252): empty = watched, "off" = skipped.
-	UpdateProjectSilenceWatch(ctx context.Context, slug, value string) error
-	ProjectSilenceWatch(ctx context.Context, slug string) (string, error)
-
-	// Group operations
-	CreateGroup(ctx context.Context, name, slug string) (domain.ProjectGroup, error)
-	ListGroups(context.Context) ([]domain.ProjectGroup, error)
-	DeleteGroup(ctx context.Context, slug string) error
-	AssignProjectToGroup(ctx context.Context, projectSlug, groupSlug string) error
-	RemoveProjectFromGroup(ctx context.Context, projectSlug string) error
-	ListGroupProjects(ctx context.Context, groupSlug string) ([]domain.Project, error)
-
-	ProjectUsageAll(ctx context.Context) (map[int64]domain.ProjectUsage, error)
-
-	ListAPIKeys(context.Context) ([]domain.APIKey, error)
-	CreateAPIKey(ctx context.Context, name string, projectID int64, keySHA256, scope string) (domain.APIKey, error)
-	DeleteAPIKey(ctx context.Context, id int64) error
-	EnsureSetupAPIKey(ctx context.Context, name string, projectID int64, keySHA256 string) error
-	ValidAPIKeySHA256(ctx context.Context, keySHA256 string) (projectID int64, scope string, found bool, err error)
-	TouchAPIKey(ctx context.Context, keySHA256 string) error
-	APIKeyByID(ctx context.Context, id int64) (domain.APIKey, error)
-	SetAPIKeyEnvironment(ctx context.Context, id int64, environment string) error
-	RevokeSetupKey(ctx context.Context, slug, keySHA256 string) error
-	ListSetupKeyRevocations(ctx context.Context) ([]domain.SetupKeyRevocation, error)
-
-	GetSettings(context.Context) (map[string]string, error)
-	UpdateSettings(context.Context, map[string]string) error
-}
 
 // HeldReplayer drains the held-events backlog accumulated while a project was
 // pending, persisting it through the normal ingest pipeline. It is satisfied by
@@ -80,8 +19,13 @@ type HeldReplayer interface {
 }
 
 type Service struct {
-	repo   Repository
-	logger *slog.Logger
+	projects ProjectStore
+	policy   PolicyStore
+	aliases  AliasStore
+	groups   GroupStore
+	keys     APIKeyStore
+	settings SettingsStore
+	logger   *slog.Logger
 	// drainHeld replays the backlog of an approved project. It is never nil:
 	// readers keep the no-op New installs, since they forward approvals to the
 	// writer, and the writer replaces it through SetHeldReplayer.
@@ -94,7 +38,12 @@ func New(repo Repository, logger *slog.Logger) *Service {
 		logger = slog.Default()
 	}
 	return &Service{
-		repo:      repo,
+		projects:  repo,
+		policy:    repo,
+		aliases:   repo,
+		groups:    repo,
+		keys:      repo,
+		settings:  repo,
 		logger:    logger.With("service", "projects"),
 		drainHeld: func(context.Context, string) {},
 	}
@@ -112,7 +61,7 @@ func (s *Service) SetHeldReplayer(r HeldReplayer) {
 // failure is logged and not returned: the approval already succeeded, the
 // backlog remains and is retried on the next approval call.
 func (s *Service) replayHeld(ctx context.Context, r HeldReplayer, slug string) {
-	proj, err := s.repo.ProjectBySlug(ctx, slug)
+	proj, err := s.projects.ProjectBySlug(ctx, slug)
 	if err != nil {
 		apperr.LogFailure(ctx, s.logger, "approve: lookup project for replay", err, "slug", slug)
 		return
@@ -129,7 +78,7 @@ func (s *Service) replayHeld(ctx context.Context, r HeldReplayer, slug string) {
 
 func (s *Service) List(ctx context.Context) ([]domain.Project, error) {
 	return traced(ctx, s, call{span: "List", msg: "list projects"},
-		func(ctx context.Context) ([]domain.Project, error) { return s.repo.ListProjects(ctx) })
+		func(ctx context.Context) ([]domain.Project, error) { return s.projects.ListProjects(ctx) })
 }
 
 func (s *Service) Create(ctx context.Context, name, slug string) (domain.Project, error) {
@@ -138,7 +87,7 @@ func (s *Service) Create(ctx context.Context, name, slug string) (domain.Project
 	}
 	return traced(ctx, s, call{span: "Create", msg: "create project", attrs: slugAttr(slug), args: []any{"slug", slug}},
 		func(ctx context.Context) (domain.Project, error) {
-			proj, err := s.repo.CreateProject(ctx, name, slug)
+			proj, err := s.projects.CreateProject(ctx, name, slug)
 			if err == nil {
 				s.usage.invalidate()
 				s.logger.InfoContext(ctx, "project created", "slug", slug, "id", proj.ID)
@@ -149,18 +98,18 @@ func (s *Service) Create(ctx context.Context, name, slug string) (domain.Project
 
 func (s *Service) Ensure(ctx context.Context, slug string) (domain.Project, error) {
 	return traced(ctx, s, call{span: "Ensure", msg: "ensure project", attrs: slugAttr(slug)},
-		func(ctx context.Context) (domain.Project, error) { return s.repo.EnsureProject(ctx, slug) })
+		func(ctx context.Context) (domain.Project, error) { return s.projects.EnsureProject(ctx, slug) })
 }
 
 func (s *Service) EnsurePending(ctx context.Context, slug string) (domain.Project, error) {
 	return traced(ctx, s, call{span: "EnsurePending", msg: "ensure pending project", attrs: slugAttr(slug)},
-		func(ctx context.Context) (domain.Project, error) { return s.repo.EnsureProjectPending(ctx, slug) })
+		func(ctx context.Context) (domain.Project, error) { return s.projects.EnsureProjectPending(ctx, slug) })
 }
 
 func (s *Service) Delete(ctx context.Context, slug string) error {
 	return tracedDo(ctx, s, call{span: "Delete", msg: "delete project", attrs: slugAttr(slug), args: []any{"slug", slug}},
 		func(ctx context.Context) error {
-			if err := s.repo.DeleteProject(ctx, slug); err != nil {
+			if err := s.projects.DeleteProject(ctx, slug); err != nil {
 				// Treat "not found" as success: delete is idempotent.
 				if errors.Is(err, apperr.ErrNotFound) {
 					s.logger.InfoContext(ctx, "project already deleted", "slug", slug)
@@ -177,7 +126,7 @@ func (s *Service) Delete(ctx context.Context, slug string) error {
 func (s *Service) Approve(ctx context.Context, slug string) error {
 	return tracedDo(ctx, s, call{span: "Approve", msg: "approve project", attrs: slugAttr(slug), args: []any{"slug", slug}},
 		func(ctx context.Context) error {
-			if err := s.repo.ApproveProject(ctx, slug); err != nil {
+			if err := s.projects.ApproveProject(ctx, slug); err != nil {
 				return err
 			}
 			s.logger.InfoContext(ctx, "project approved", "slug", slug)
@@ -190,7 +139,7 @@ func (s *Service) Approve(ctx context.Context, slug string) error {
 
 func (s *Service) BySlug(ctx context.Context, slug string) (domain.Project, error) {
 	return traced(ctx, s, call{span: "BySlug", msg: "project by slug", attrs: slugAttr(slug), args: []any{"slug", slug}},
-		func(ctx context.Context) (domain.Project, error) { return s.repo.ProjectBySlug(ctx, slug) })
+		func(ctx context.Context) (domain.Project, error) { return s.projects.ProjectBySlug(ctx, slug) })
 }
 
 // slugAttr is the span attribute every call on one project carries.
@@ -199,5 +148,5 @@ func slugAttr(slug string) []attribute.KeyValue {
 }
 
 func (s *Service) DefaultProjectID() int64 {
-	return s.repo.DefaultProjectID()
+	return s.projects.DefaultProjectID()
 }

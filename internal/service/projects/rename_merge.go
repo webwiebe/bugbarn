@@ -16,7 +16,7 @@ func (s *Service) Rename(ctx context.Context, oldSlug, newSlug, newName string) 
 	c := call{span: "Rename", msg: "rename project", args: []any{"old_slug", oldSlug, "new_slug", newSlug},
 		attrs: []attribute.KeyValue{attribute.String("old_slug", oldSlug), attribute.String("new_slug", newSlug)}}
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
-		if err := s.repo.RenameProject(ctx, oldSlug, newSlug, newName); err != nil {
+		if err := s.projects.RenameProject(ctx, oldSlug, newSlug, newName); err != nil {
 			return err
 		}
 		s.logger.InfoContext(ctx, "project renamed", "old_slug", oldSlug, "new_slug", newSlug, "new_name", newName)
@@ -29,7 +29,7 @@ func (s *Service) UpdateLimits(ctx context.Context, slug string, retentionDays *
 	c := call{span: "UpdateLimits", msg: "update project limits", args: []any{"slug", slug},
 		attrs: []attribute.KeyValue{attribute.String("slug", slug), attribute.String("sampling", sampling)}}
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
-		if err := s.repo.UpdateProjectLimits(ctx, slug, retentionDays, sampling); err != nil {
+		if err := s.policy.UpdateProjectLimits(ctx, slug, retentionDays, sampling); err != nil {
 			return err
 		}
 		days := "inherit"
@@ -43,7 +43,7 @@ func (s *Service) UpdateLimits(ctx context.Context, slug string, retentionDays *
 
 // SampleAfter reports the deployment-wide sampling threshold, so the API can
 // show what a project inheriting the default actually gets.
-func (s *Service) SampleAfter() int64 { return s.repo.SampleAfter() }
+func (s *Service) SampleAfter() int64 { return s.policy.SampleAfter() }
 
 func (s *Service) Merge(ctx context.Context, sourceSlug, targetSlug string) error {
 	return s.MergeInto(ctx, sourceSlug, targetSlug, "")
@@ -62,9 +62,9 @@ func (s *Service) MergeInto(ctx context.Context, sourceSlug, targetSlug, environ
 	return tracedDo(ctx, s, c, func(ctx context.Context) error {
 		var err error
 		if environment == "" {
-			err = s.repo.MergeProjects(ctx, sourceSlug, targetSlug)
+			err = s.projects.MergeProjects(ctx, sourceSlug, targetSlug)
 		} else {
-			err = s.repo.MergeProjectsAs(ctx, sourceSlug, targetSlug, environment)
+			err = s.projects.MergeProjectsAs(ctx, sourceSlug, targetSlug, environment)
 		}
 		if err != nil {
 			return err
@@ -87,7 +87,7 @@ func (s *Service) MergeReport(ctx context.Context, sourceSlug, targetSlug, envir
 		attrs: []attribute.KeyValue{attribute.String("source", sourceSlug), attribute.String("target", targetSlug),
 			attribute.String("environment", environment), attribute.Bool("dry_run", dryRun)}}
 	return traced(ctx, s, c, func(ctx context.Context) (domain.MergeReport, error) {
-		rep, err := s.repo.MergeProjectsReport(ctx, sourceSlug, targetSlug, environment, dryRun)
+		rep, err := s.projects.MergeProjectsReport(ctx, sourceSlug, targetSlug, environment, dryRun)
 		if err != nil || dryRun || rep.AlreadyMerged {
 			return rep, err
 		}
