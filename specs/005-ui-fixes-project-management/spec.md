@@ -114,6 +114,7 @@ As a mobile user, I want the issue detail page to be readable on small screens, 
 | Delete of an active project with issues requires confirmation | Story 3, scenario 3 | Confirmation is a UI concern; not established from the API |
 | Project, group and alias routes matched by path prefix and an in-handler method check (`dispatchProtected`) | Earlier routing in `routes_protected.go` | Replaced by ServeMux patterns with `r.PathValue`. A wrong method on a known path answers 405 with `Allow` where it answered 404, ServeMux redirects unclean paths, and `/api/v1/projects/{slug}/` still serves DELETE. Behavior otherwise unchanged; `routes_characterization.tsv` pins it |
 | Layout fixes verified at 375, 600, 1120 and 1440px | tasks.md T003 | Not established |
+| Ensuring a slug creates the project when it is missing | FR-506 | Only a not-found lookup (slug, then alias) leads to the create; any other lookup failure, such as a busy database or a canceled context, is returned as it is. Test: `internal/storage/projects_ensure_error_test.go::TestEnsureProjectReturnsALookupFailureInsteadOfCreating` |
 
 ## Proof contract
 
