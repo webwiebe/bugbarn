@@ -155,84 +155,55 @@ async function refreshCSRFToken(): Promise<void> {
   await fetch(apiUrl("/api/v1/me"), { credentials: "include", headers: { Accept: "application/json" } });
 }
 
-export async function postJson(path: string, body: unknown, _retried = false): Promise<unknown> {
+/** Scope headers of the current view: a group wins over a project; the default and all-projects views send none. */
+function scopeHeaders(): Record<string, string> {
+  if (state.currentGroup) return { "X-BugBarn-Group": state.currentGroup };
+  if (state.currentProject && state.currentProject !== "default" && state.currentProject !== "__all") {
+    return { "X-BugBarn-Project": state.currentProject };
+  }
+  return {};
+}
+
+/**
+ * One request path for every verb that changes data: Accept, CSRF and scope
+ * headers, a single CSRF refresh and retry, the login screen on a 401, and an
+ * error that carries the status and the start of the body.
+ */
+async function sendRequest(path: string, init: RequestInit, extraHeaders: Record<string, string> = {}, retried = false): Promise<unknown> {
+  const headers: Record<string, string> = { Accept: "application/json", ...extraHeaders, ...scopeHeaders() };
   const csrf = getCSRFToken();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-  };
   if (csrf) {
     headers["X-BugBarn-CSRF"] = csrf;
   }
-  if (state.currentGroup) {
-    headers["X-BugBarn-Group"] = state.currentGroup;
-  } else if (state.currentProject && state.currentProject !== "default" && state.currentProject !== "__all") {
-    headers["X-BugBarn-Project"] = state.currentProject;
-  }
-  const response = await fetch(apiUrl(path), {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify(body),
-  });
+  const response = await fetch(apiUrl(path), { ...init, credentials: "include", headers });
   if (response.status === httpUnauthorized) {
     state.authRequired = true;
     state.authenticated = false;
     renderLogin();
   }
-  if (response.status === 403 && !_retried) {
+  if (!response.ok) {
     const text = await response.text().catch(() => "");
-    if (text.includes("CSRF")) {
+    if (response.status === 403 && !retried && text.includes("CSRF")) {
       await refreshCSRFToken();
-      return postJson(path, body, true);
+      return sendRequest(path, init, extraHeaders, true);
     }
-    throw new Error(`${response.status} ${response.statusText}: ${text.slice(0, 200).trim()}`.trim());
-  }
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    const detail = body ? `: ${body.slice(0, 200).trim()}` : "";
+    const detail = text ? `: ${text.slice(0, 200).trim()}` : "";
     throw new Error(`${response.status} ${response.statusText}${detail}`.trim());
   }
   const text = await response.text();
   return text ? JSON.parse(text) as unknown : null;
 }
 
-export async function deleteJson(path: string): Promise<unknown> {
-  const csrf = getCSRFToken();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (csrf) headers["X-BugBarn-CSRF"] = csrf;
-  const response = await fetch(apiUrl(path), { method: "DELETE", credentials: "include", headers });
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    const detail = body ? `: ${body.slice(0, 200).trim()}` : "";
-    throw new Error(`${response.status} ${response.statusText}${detail}`.trim());
-  }
-  const text = await response.text();
-  return text ? JSON.parse(text) as unknown : null;
+export function postJson(path: string, body: unknown): Promise<unknown> {
+  return sendRequest(path, { method: "POST", body: JSON.stringify(body) }, { "Content-Type": "application/json" });
 }
 
-export async function postFormData(path: string, formData: FormData): Promise<unknown> {
-  const csrf = getCSRFToken();
-  const headers: Record<string, string> = {};
-  if (csrf) {
-    headers["X-BugBarn-CSRF"] = csrf;
-  }
-  const response = await fetch(apiUrl(path), {
-    method: "POST",
-    credentials: "include",
-    headers: Object.keys(headers).length ? headers : undefined,
-    body: formData,
-  });
-  if (response.status === httpUnauthorized) {
-    state.authRequired = true;
-    state.authenticated = false;
-    renderLogin();
-  }
-  if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText}`.trim());
-  }
-  const text = await response.text();
-  return text ? JSON.parse(text) as unknown : null;
+export function deleteJson(path: string): Promise<unknown> {
+  return sendRequest(path, { method: "DELETE" });
+}
+
+export function postFormData(path: string, formData: FormData): Promise<unknown> {
+  return sendRequest(path, { method: "POST", body: formData });
 }
 
 export async function apiFetch(path: string, init: RequestInit = {}, _retried = false): Promise<Response> {
@@ -245,11 +216,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, _retried = 
   if (csrf) {
     headers["X-BugBarn-CSRF"] = csrf;
   }
-  if (state.currentGroup) {
-    headers["X-BugBarn-Group"] = state.currentGroup;
-  } else if (state.currentProject && state.currentProject !== "default" && state.currentProject !== "__all") {
-    headers["X-BugBarn-Project"] = state.currentProject;
-  }
+  Object.assign(headers, scopeHeaders());
   const res = await fetch(apiUrl(path), { credentials: "include", ...init, headers });
   if (res.status === 403 && !_retried) {
     const text = await res.clone().text().catch(() => "");
