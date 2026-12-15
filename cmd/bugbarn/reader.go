@@ -12,8 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	funnelbarn "github.com/webwiebe/funnelbarn/sdks/go"
-	bb "github.com/wiebe-xyz/bugbarn-go"
 	"github.com/wiebe-xyz/bugbarn/internal/api"
 	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/config"
@@ -21,10 +19,8 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/keytouch"
 	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
-	"github.com/wiebe-xyz/bugbarn/internal/selflog"
 	"github.com/wiebe-xyz/bugbarn/internal/sessionstore"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
 
 // runReader starts the server in read-only mode. It opens the writer's SQLite
@@ -82,16 +78,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	startIngestHealthMonitor(ctx, cfg, store, apiServer, logger, nil)
 	apiServer.Start(ctx)
 
-	var httpHandler http.Handler = apiServer
-	httpHandler = tracing.Middleware(httpHandler)
-	if selfReporting {
-		httpHandler = bb.RecoverMiddleware(httpHandler)
-	}
-
-	server := &http.Server{
-		Addr:    cfg.Addr,
-		Handler: withMetrics(httpHandler),
-	}
+	server := newHTTPServer(cfg, apiServer, selfReporting)
 
 	logger.Info("starting in reader mode", "addr", cfg.Addr, "writer_url", cfg.WriterURL, "spool_dir", cfg.SpoolDir)
 
@@ -109,10 +96,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 		close(drainDone)
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- server.ListenAndServe()
-	}()
+	errCh := listen(server)
 
 	select {
 	case <-ctx.Done():
@@ -129,35 +113,13 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 	}
 }
 
-// startReaderReporting turns on the opt-in self-report and FunnelBarn
-// clients, the same gates as the writer, and returns the logger to use.
+// startReaderReporting sets the default logger and turns on the opt-in
+// reporting clients, the same gates as the writer, and returns the logger to
+// use.
 func startReaderReporting(cfg config.Config, logHandler slog.Handler) (*slog.Logger, bool) {
 	logger := slog.New(logHandler)
 	slog.SetDefault(logger)
-
-	selfReporting := cfg.Self.Endpoint != "" && cfg.Self.APIKey != ""
-	if selfReporting {
-		bb.Init(bb.Options{
-			APIKey:      cfg.Self.APIKey,
-			Endpoint:    cfg.Self.Endpoint,
-			ProjectSlug: cfg.Self.Project,
-			Release:     Version,
-			Environment: cfg.Environment,
-		})
-		logger = slog.New(selflog.NewHandler(logHandler))
-		slog.SetDefault(logger)
-		logger.Info("self-reporting enabled", "endpoint", cfg.Self.Endpoint)
-	}
-
-	if cfg.FunnelBarn.APIKey != "" {
-		funnelbarn.Init(funnelbarn.Options{
-			APIKey:      cfg.FunnelBarn.APIKey,
-			Endpoint:    cfg.FunnelBarn.Endpoint,
-			ProjectName: funnelbarnProjectName,
-		})
-		logger.Info("funnelbarn tracking enabled", "endpoint", cfg.FunnelBarn.Endpoint, "project", funnelbarnProjectName)
-	}
-	return logger, selfReporting
+	return startReporting(cfg, logHandler, logger)
 }
 
 // openReaderSpool opens the reader's ingest spool, or returns nil when the
@@ -326,14 +288,7 @@ func shutdownReader(s readerShutdown) error {
 		s.logger.Warn("exiting with check-ins still waiting for the writer")
 	}
 
-	if s.selfReporting {
-		bb.Shutdown(2 * time.Second)
-	}
-	if s.funnelbarn {
-		if err := funnelbarn.Shutdown(5 * time.Second); err != nil {
-			s.logger.Warn("funnelbarn shutdown", "error", err)
-		}
-	}
+	flushReporting(s.selfReporting, s.funnelbarn, s.logger)
 	return shutdownErr
 }
 

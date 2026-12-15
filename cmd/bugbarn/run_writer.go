@@ -124,9 +124,8 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, ws *writerStor
 	}, logger)
 
 	eventPub, mails := wireAlerting(cfg, store, logger)
-	startFunnelBarn(*cfg, logger)
 	jobs := &backgroundJobs{logger: logger}
-	jobs.logger, jobs.selfReporting = startSelfReporting(*cfg, logHandler, logger)
+	jobs.logger, jobs.selfReporting = startReporting(*cfg, logHandler, logger)
 	logger = jobs.logger
 
 	jobs.status = worker.NewStatus()
@@ -329,25 +328,14 @@ func buildAPIServer(ctx context.Context, cfg config.Config, ws *writerStorage, j
 	startIngestHealthMonitor(ctx, cfg, store, apiServer, logger, &jobs.wg)
 	apiServer.Start(ctx)
 
-	var httpHandler http.Handler = apiServer
-	httpHandler = tracing.Middleware(httpHandler)
-	if jobs.selfReporting {
-		httpHandler = bb.RecoverMiddleware(httpHandler)
-	}
-	return &http.Server{
-		Addr:    cfg.Addr,
-		Handler: withMetrics(httpHandler),
-	}, nil
+	return newHTTPServer(cfg, apiServer, jobs.selfReporting), nil
 }
 
 // serveUntilDone runs the listener until the context ends or the listener stops
 // on its own, then drains the background jobs before the deferred closes run on
 // the store they write to. stop cancels the context for the second case.
 func serveUntilDone(ctx context.Context, stop context.CancelFunc, server *http.Server, cfg config.Config, jobs *backgroundJobs) error {
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- server.ListenAndServe()
-	}()
+	errCh := listen(server)
 
 	select {
 	case <-ctx.Done():
@@ -357,14 +345,7 @@ func serveUntilDone(ctx context.Context, stop context.CancelFunc, server *http.S
 		// Wait for the worker to finish its current batch (and write its cursor)
 		// before exiting, so a deploy doesn't strand in-flight records.
 		waitForBackground(shutdownCtx, &jobs.wg)
-		if jobs.selfReporting {
-			bb.Shutdown(2 * time.Second)
-		}
-		if cfg.FunnelBarn.APIKey != "" {
-			if err := funnelbarn.Shutdown(5 * time.Second); err != nil {
-				jobs.logger.Warn("funnelbarn shutdown", "error", err)
-			}
-		}
+		flushReporting(jobs.selfReporting, cfg.FunnelBarn.APIKey != "", jobs.logger)
 		return shutdownErr
 	case err := <-errCh:
 		// The listener stopped on its own. Stop the background loops and let
