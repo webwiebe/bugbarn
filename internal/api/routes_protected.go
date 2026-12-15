@@ -132,9 +132,9 @@ func (s *Server) registerAlertRoutes(g group) {
 	g.handle("PUT /api/v1/alerts/{id}", s.updateAlert)
 	g.handle("DELETE /api/v1/alerts/{id}", s.deleteAlert)
 
-	g.handle("GET "+detectionRulesPath, s.listDetectionRules)
-	g.handle("PUT "+detectionRulesPath+"/{id}", s.putDetectionRule)
-	g.handle("DELETE "+detectionRulesPath+"/{id}", s.deleteDetectionRule)
+	g.handle("GET "+detectionRulesPath, s.installLevel(s.listDetectionRules))
+	g.handle("PUT "+detectionRulesPath+"/{id}", s.installLevel(s.putDetectionRule))
+	g.handle("DELETE "+detectionRulesPath+"/{id}", s.installLevel(s.deleteDetectionRule))
 }
 
 func (s *Server) registerLogAndAnalyticsRoutes(g group) {
@@ -160,10 +160,10 @@ func (s *Server) registerLogAndAnalyticsRoutes(g group) {
 // registerTelemetryRoutes registers the authenticated telemetry reads. The POST
 // ingest endpoints on the same paths are key-authenticated (routes_ingest.go).
 func (s *Server) registerTelemetryRoutes(g group) {
-	g.handle("GET "+telemetrySecurityPath, s.searchSecurityTelemetry)
-	g.handle("GET "+telemetryHostsPath, s.listTelemetryHosts)
-	g.handle("GET "+telemetryHostsPath+"/{host}/metrics", s.hostAction((*Server).serveTelemetryHostMetrics))
-	g.handle("GET "+telemetryHostsPath+"/{host}/series", s.hostAction((*Server).serveTelemetrySeries))
+	g.handle("GET "+telemetrySecurityPath, s.installLevel(s.searchSecurityTelemetry))
+	g.handle("GET "+telemetryHostsPath, s.installLevel(s.listTelemetryHosts))
+	g.handle("GET "+telemetryHostsPath+"/{host}/metrics", s.installLevel(s.hostAction((*Server).serveTelemetryHostMetrics)))
+	g.handle("GET "+telemetryHostsPath+"/{host}/series", s.installLevel(s.hostAction((*Server).serveTelemetrySeries)))
 }
 
 // serveFrontendTraces relays one browser span batch for an authenticated
