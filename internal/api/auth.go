@@ -16,6 +16,7 @@ import (
 
 // loginAttempt tracks the rate-limit window for a single IP.
 type loginAttempt struct {
+	mu          sync.Mutex // guards count and windowStart: requests from one IP share the entry
 	count       int
 	windowStart time.Time
 }
@@ -34,6 +35,8 @@ func (s *Server) overRateLimit(limiter *sync.Map, ip string, limit int) bool {
 	now := time.Now()
 	val, _ := limiter.LoadOrStore(ip, &loginAttempt{windowStart: now})
 	attempt := val.(*loginAttempt)
+	attempt.mu.Lock()
+	defer attempt.mu.Unlock()
 	if now.Sub(attempt.windowStart) >= loginRateWindow {
 		attempt.count = 0
 		attempt.windowStart = now
@@ -42,26 +45,35 @@ func (s *Server) overRateLimit(limiter *sync.Map, ip string, limit int) bool {
 	return attempt.count > limit
 }
 
+// stale reports whether the window started before cutoff.
+func (a *loginAttempt) stale(cutoff time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.windowStart.Before(cutoff)
+}
+
+// purgeStaleAttempts drops the entries whose window started before cutoff.
+func purgeStaleAttempts(limiter *sync.Map, cutoff time.Time) {
+	limiter.Range(func(key, value any) bool {
+		if a, ok := value.(*loginAttempt); ok && a.stale(cutoff) {
+			limiter.Delete(key)
+		}
+		return true
+	})
+}
+
 // cleanupLoginLimiter periodically removes stale IP entries from the rate limiters.
 func (s *Server) cleanupLoginLimiter(ctx context.Context) {
 	ticker := time.NewTicker(loginCleanupFreq)
 	defer ticker.Stop()
-	purge := func(limiter *sync.Map, cutoff time.Time) {
-		limiter.Range(func(key, value any) bool {
-			if a, ok := value.(*loginAttempt); ok && a.windowStart.Before(cutoff) {
-				limiter.Delete(key)
-			}
-			return true
-		})
-	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			cutoff := time.Now().Add(-loginRateWindow)
-			purge(&s.loginLimiter, cutoff)
-			purge(&s.setupLimiter, cutoff)
+			purgeStaleAttempts(&s.loginLimiter, cutoff)
+			purgeStaleAttempts(&s.setupLimiter, cutoff)
 		}
 	}
 }
@@ -184,15 +196,23 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // clientIP returns the real client IP. X-Forwarded-For is only trusted when
 // the direct connection comes from a configured trusted proxy CIDR; otherwise
 // RemoteAddr is used so callers cannot rotate their apparent IP to bypass
-// the login rate limiter.
+// the login rate limiter. Each proxy appends the address it saw to the right
+// of the list and the client controls everything to the left, so the client is
+// the rightmost entry that no trusted proxy owns. When every entry is a trusted
+// proxy, the peer's own address is used.
 func (s *Server) clientIP(r *http.Request) string {
 	remoteIP := remoteHost(r.RemoteAddr)
-	if len(s.trustedProxies) > 0 && isTrustedProxy(remoteIP, s.trustedProxies) {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			if idx := strings.Index(forwarded, ","); idx > 0 {
-				return strings.TrimSpace(forwarded[:idx])
-			}
-			return strings.TrimSpace(forwarded)
+	if len(s.trustedProxies) == 0 || !isTrustedProxy(remoteIP, s.trustedProxies) {
+		return remoteIP
+	}
+	var entries []string
+	for _, header := range r.Header.Values("X-Forwarded-For") {
+		entries = append(entries, strings.Split(header, ",")...)
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := strings.TrimSpace(entries[i])
+		if entry != "" && !isTrustedProxy(entry, s.trustedProxies) {
+			return entry
 		}
 	}
 	return remoteIP
