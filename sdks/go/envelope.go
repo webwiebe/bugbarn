@@ -51,6 +51,22 @@ type sdkBlock struct {
 	Version string `json:"version"`
 }
 
+// envelopeAttributes merges the caller's attributes with the release and
+// environment the SDK was initialised with.
+func envelopeAttributes(opts captureOpts) map[string]any {
+	attrs := make(map[string]any)
+	for k, v := range opts.attributes {
+		attrs[k] = v
+	}
+	if _, set := attrs["release"]; !set && opts.release != "" {
+		attrs["release"] = opts.release
+	}
+	if opts.environment != "" {
+		attrs["environment"] = opts.environment
+	}
+	return attrs
+}
+
 func buildEnvelope(err error, opts captureOpts) envelope {
 	msg := ""
 	typ := "Error"
@@ -63,16 +79,7 @@ func buildEnvelope(err error, opts captureOpts) envelope {
 		}
 	}
 
-	attrs := make(map[string]any)
-	for k, v := range opts.attributes {
-		attrs[k] = v
-	}
-	if _, set := attrs["release"]; !set && opts.release != "" {
-		attrs["release"] = opts.release
-	}
-	if opts.environment != "" {
-		attrs["environment"] = opts.environment
-	}
+	attrs := envelopeAttributes(opts)
 
 	env := envelope{
 		Timestamp:    time.Now().UTC().Format(time.RFC3339Nano),
@@ -99,16 +106,20 @@ func buildMessageEnvelope(msg string, opts captureOpts) envelope {
 	return env
 }
 
-func buildPanicEnvelope(recovered any, stack []byte) envelope {
+func buildPanicEnvelope(recovered any, stack []byte, opts captureOpts) envelope {
 	msg := fmt.Sprint(recovered)
 	frames := parsePanicStack(stack)
-	return envelope{
+	env := envelope{
 		Timestamp:    time.Now().UTC().Format(time.RFC3339Nano),
 		SeverityText: "FATAL",
 		Body:         msg,
 		Exception:    exceptionBlock{Type: "panic", Message: msg, Stacktrace: frames},
 		Sender:       senderBlock{SDK: sdkBlock{Name: sdkName, Version: sdkVersion}},
 	}
+	if attrs := envelopeAttributes(opts); len(attrs) > 0 {
+		env.Attributes = attrs
+	}
+	return env
 }
 
 func captureStacktrace(skip int) []stackFrame {

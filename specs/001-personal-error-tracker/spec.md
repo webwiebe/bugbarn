@@ -162,6 +162,7 @@ As a user, I want releases, alerts, settings, issue resolution, source-map uploa
 - **FR-025**: The project MUST provide TypeScript and Python SDKs before the first public release. Issues: [#154](https://github.com/webwiebe/bugbarn/issues/154).
 - **FR-026**: SDKs MUST support default uncaught error handlers and manual capture. Issues: none found. Tests: `sdks/go/middleware_test.go::TestRecoverMiddlewarePanic`.
 - **FR-027**: SDKs MUST send events asynchronously and avoid blocking application execution on network failures. [inferred]
+- **FR-057**: A panic the Go SDK's `RecoverMiddleware` reports MUST carry the `release` and `environment` the SDK was initialised with, like any other capture. The Python SDK MUST retry a check-in the ingest answers with 429 or a 5xx, and MUST NOT retry a permanent refusal. Tests: `sdks/go/envelope_test.go::TestBuildPanicEnvelopeCarriesReleaseAndEnvironment`, `sdks/python/tests/test_check_in_retry_status.py`.
 - **FR-028**: CI MUST run tests, linting, builds, and container image checks. Issues: none found. Gate: `.woodpecker/ci.yaml`.
 - **FR-029**: CI/CD MUST support testing and staging namespaces in the homelab K3S cluster. Issues: none found. Gate: `.woodpecker/build-and-test.yaml` (testing) and `.woodpecker/release.yaml` (staging).
 - **FR-030**: The system MUST support release or notable-event markers so regressions can be correlated with recent deploys or operational changes. Issues: [#223](https://github.com/webwiebe/bugbarn/issues/223). Tests: `internal/storage/events_releases_test.go::TestIssueReleases`.

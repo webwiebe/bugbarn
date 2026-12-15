@@ -129,9 +129,10 @@ class Transport:
                 return
 
     def _post(self, url: str, body: dict[str, Any], what: str, *, timeout: float = 2, warn: bool = True) -> bool:
-        """Send one request. True when the ingest answered, even with an HTTP error;
-        False when the request did not get through (worth a retry). *warn* False holds
-        the warning back for a caller that will try again."""
+        """Send one request. True when the ingest gave a final answer, even a permanent
+        HTTP refusal; False when the request did not get through or the ingest said to
+        try again (429 or a 5xx), which is worth a retry. *warn* False holds the
+        warning back for a caller that will try again."""
         payload = json.dumps(body).encode("utf-8")
         headers = {
             "content-type": "application/json",
@@ -147,7 +148,10 @@ class Transport:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 response.read()
         except urllib.error.HTTPError as err:
-            self._warn_once(what, f"ingest answered HTTP {err.code}")
+            retryable = err.code == 429 or err.code >= 500
+            if warn or not retryable:
+                self._warn_once(what, f"ingest answered HTTP {err.code}")
+            return not retryable
         except urllib.error.URLError as err:
             if warn:
                 self._warn_once(what, f"ingest unreachable: {reason_name(err)}")
