@@ -87,7 +87,7 @@ func run() error {
 	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	jobs := startBackgroundJobs(ctx, &cfg, ws, logHandler, logger)
+	jobs := startBackgroundJobs(ctx, cfg, ws, logHandler, logger)
 	defer jobs.closeTelemetry()
 
 	server, err := buildAPIServer(ctx, cfg, ws, jobs)
