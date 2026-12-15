@@ -9,21 +9,23 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
+// safeKey is an API key as the listing shows it: no hash.
+type safeKey struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	ProjectID  int64     `json:"projectId"`
+	Scope      string    `json:"scope"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastUsedAt time.Time `json:"lastUsedAt,omitzero"`
+	// Environment the key is bound to; absent for none.
+	Environment string `json:"environment,omitempty"`
+}
+
 func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	keys, err := s.projects.ListAPIKeys(r.Context())
 	if err != nil {
 		writeServiceError(w, err)
 		return
-	}
-	type safeKey struct {
-		ID         int64     `json:"id"`
-		Name       string    `json:"name"`
-		ProjectID  int64     `json:"projectId"`
-		Scope      string    `json:"scope"`
-		CreatedAt  time.Time `json:"createdAt"`
-		LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
-		// Environment the key is bound to; absent for none.
-		Environment string `json:"environment,omitempty"`
 	}
 	out := make([]safeKey, 0, len(keys))
 	for _, k := range keys {
