@@ -17,7 +17,7 @@ func TestSafeKeyOmitsZeroLastUsedAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "lastUsedAt") {
-		t.Fatalf("never-used key serialises lastUsedAt: %s", raw)
+		t.Fatalf("never-used key serializes lastUsedAt: %s", raw)
 	}
 	raw, err = json.Marshal(safeKey{Name: "k", LastUsedAt: time.Unix(1700000000, 0).UTC()})
 	if err != nil {
