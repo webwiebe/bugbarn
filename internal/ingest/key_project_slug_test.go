@@ -31,6 +31,7 @@ func TestBoundKeyWithoutAHeaderFilesUnderItsProject(t *testing.T) {
 	}{
 		{"bound key, no header", 7, "", slugOf("alpha"), http.StatusAccepted, "alpha"},
 		{"the header wins", 7, "beta", slugOf("alpha"), http.StatusAccepted, "beta"},
+		{"the header names the key's own project", 7, "alpha", slugOf("alpha"), http.StatusAccepted, "alpha"},
 		{"unbound key, no header", 0, "", slugOf("alpha"), http.StatusAccepted, ""},
 		{"no resolver wired", 7, "", nil, http.StatusAccepted, ""},
 		{"lookup fails, the client retries", 7, "", func(context.Context, int64) (string, error) { return "", errors.New("store busy") }, http.StatusServiceUnavailable, ""},
