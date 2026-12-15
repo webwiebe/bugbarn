@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/analytics"
+	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
 
@@ -71,12 +73,11 @@ func validEnvironment(v string) bool {
 	return true
 }
 
+// resolveAnalyticsProjectID returns the project an analytics read covers. The
+// request pipeline has already resolved X-BugBarn-Project into the context (an
+// unknown slug answered 404, a failed lookup 503), so this never looks the slug
+// up again and never falls back from a named project to the default one.
 func (s *Server) resolveAnalyticsProjectID(r *http.Request) int64 {
-	if slug := r.Header.Get("X-BugBarn-Project"); slug != "" {
-		if proj, err := s.projects.Ensure(r.Context(), slug); err == nil {
-			return proj.ID
-		}
-	}
 	if id, ok := domain.ProjectIDFromContext(r.Context()); ok && id > 0 {
 		return id
 	}
@@ -231,19 +232,22 @@ func sqliteWeekKey(t time.Time) string {
 }
 
 // pageViewProjectID resolves the project a page view belongs to from the
-// X-BugBarn-Project header or the project query parameter, falling back to the
-// default project.
-func (s *Server) pageViewProjectID(r *http.Request) int64 {
+// X-BugBarn-Project header or the project query parameter. A request that names
+// no project belongs to the default project; one that names a project the store
+// cannot resolve is an error, never the default project's page view.
+func (s *Server) pageViewProjectID(r *http.Request) (int64, error) {
 	slug := r.Header.Get("X-BugBarn-Project")
 	if slug == "" {
 		slug = r.URL.Query().Get("project")
 	}
 	if slug != "" {
-		if proj, err := s.projects.Ensure(r.Context(), slug); err == nil && proj.ID != 0 {
-			return proj.ID
+		proj, err := s.projects.Ensure(r.Context(), slug)
+		if err != nil {
+			return 0, err
 		}
+		return proj.ID, nil
 	}
-	return s.projects.DefaultProjectID()
+	return s.projects.DefaultProjectID(), nil
 }
 
 // splitReferrer returns the host and path of a referrer URL, or empty strings
@@ -288,6 +292,22 @@ func setPageViewEnvironment(props map[string]string, field string) {
 	}
 }
 
+// pageViewPayload is the body of a page view collect call.
+type pageViewPayload struct {
+	Pathname         string            `json:"pathname"`
+	Hostname         string            `json:"hostname"`
+	Referrer         string            `json:"referrer"`
+	VisitorID        string            `json:"visitorId"`
+	SessionID        string            `json:"sessionId"`
+	ScreenWidth      int               `json:"screenWidth"`
+	Duration         int64             `json:"duration"`
+	MaxScrollPct     int               `json:"maxScrollPct"`
+	InteractionCount int               `json:"interactionCount"`
+	ExitPathname     string            `json:"exitPathname"`
+	Props            map[string]string `json:"props"`
+	Environment      string            `json:"environment"`
+}
+
 func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
@@ -295,20 +315,7 @@ func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var payload struct {
-		Pathname         string            `json:"pathname"`
-		Hostname         string            `json:"hostname"`
-		Referrer         string            `json:"referrer"`
-		VisitorID        string            `json:"visitorId"`
-		SessionID        string            `json:"sessionId"`
-		ScreenWidth      int               `json:"screenWidth"`
-		Duration         int64             `json:"duration"`
-		MaxScrollPct     int               `json:"maxScrollPct"`
-		InteractionCount int               `json:"interactionCount"`
-		ExitPathname     string            `json:"exitPathname"`
-		Props            map[string]string `json:"props"`
-		Environment      string            `json:"environment"`
-	}
+	var payload pageViewPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
@@ -320,7 +327,17 @@ func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	projectID := s.pageViewProjectID(r)
+	projectID, err := s.pageViewProjectID(r)
+	if err != nil {
+		if errors.Is(err, apperr.ErrInvalidInput) {
+			writeServiceError(w, err)
+			return
+		}
+		// A lookup that failed is the store's trouble; the page view is retryable.
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "project lookup unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	referrerHost, referrerPath := splitReferrer(payload.Referrer)
 	props := capPageViewProps(payload.Props)
 	setPageViewEnvironment(props, payload.Environment)
