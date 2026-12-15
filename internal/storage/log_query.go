@@ -86,6 +86,10 @@ func logQueryWhere(q domain.LogQuery, minID int64) (string, []any) {
 		conditions = append(conditions, "le.id < ?")
 		args = append(args, q.BeforeID)
 	}
+	if q.AfterID > 0 {
+		conditions = append(conditions, "le.id > ?")
+		args = append(args, q.AfterID)
+	}
 	if len(conditions) == 0 {
 		return "", args
 	}

@@ -306,3 +306,22 @@ func TestQueryLogEntriesAllProjects(t *testing.T) {
 		t.Fatalf("all projects histogram: got %+v", h.Buckets)
 	}
 }
+
+// AfterID keeps what is newer than a known entry: the live tail reads with it.
+func TestQueryLogEntriesAfterID(t *testing.T) {
+	t.Parallel()
+	store := openTestStore(t)
+	seedExplorer(t, store)
+
+	all, err := store.QueryLogEntries(context.Background(), domain.LogQuery{}, 100)
+	if err != nil || len(all) != 8 {
+		t.Fatalf("seed: %d entries, err %v", len(all), err)
+	}
+	got, err := store.QueryLogEntries(context.Background(), domain.LogQuery{AfterID: all[2].ID}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != all[0].ID || got[1].ID != all[1].ID {
+		t.Fatalf("after %d: %v, want the two newest, newest first", all[2].ID, messages(got))
+	}
+}

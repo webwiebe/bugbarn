@@ -20,7 +20,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
 	"github.com/wiebe-xyz/bugbarn/internal/ingestproc"
-	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 	"github.com/wiebe-xyz/bugbarn/internal/mailbudget"
 	"github.com/wiebe-xyz/bugbarn/internal/monitorwatch"
 	"github.com/wiebe-xyz/bugbarn/internal/mutqueue"
@@ -314,7 +313,6 @@ func buildAPIServer(ctx context.Context, cfg config.Config, ws *writerStorage, j
 	go handler.Start(ctx)
 
 	apiServer := api.NewServerWithAuth(handler, store, userAuth, sessionManager, cfg.AllowedOrigins, logger)
-	apiServer.SetLogHub(logstream.NewHub())
 	apiServer.Apply(apiOptions(cfg))
 	apiServer.SetTelemetry(jobs.telemetry, cfg.Telemetry.Project)
 	wireWriterTelemetryViews(apiServer, jobs.telemetry)
