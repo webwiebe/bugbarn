@@ -57,21 +57,39 @@ func (r *Replayer) ReplayHeld(ctx context.Context, projectID int64) (int, error)
 			return total, nil
 		}
 		for _, rec := range recs {
-			if err := r.replayOne(ctx, rec); err != nil {
-				r.logger.Error("replay held record", "id", rec.ID, "project_id", projectID, "kind", rec.Kind, "error", err)
+			replayed, err := r.replayRecord(ctx, rec)
+			if err != nil {
 				return total, err
 			}
-			if err := r.store.DeleteHeldEvent(ctx, rec.ID); err != nil {
-				return total, fmt.Errorf("delete held event: %w", err)
+			if replayed {
+				total++
 			}
-			total++
 		}
 	}
 }
 
-// replayOne persists a single held record. A permanent failure (unparseable
-// payload) is logged and dropped so it never blocks the drain; a transient
-// failure is returned so the caller keeps the record for a later retry.
+// replayRecord persists one held record and deletes it. A failure that can
+// never succeed drops the record (ERROR log, replayed false) so it does not hold
+// back the records behind it; a transient failure keeps the record and is
+// returned so a later retry resumes from it.
+func (r *Replayer) replayRecord(ctx context.Context, rec storage.HeldRecord) (replayed bool, err error) {
+	replayErr := r.replayOne(ctx, rec)
+	if replayErr != nil && (ctx.Err() != nil || storage.IsTransient(replayErr)) {
+		return false, replayErr
+	}
+	if replayErr != nil {
+		r.logger.Error("drop held record that cannot persist", "id", rec.ID, "project_id", rec.ProjectID,
+			"kind", rec.Kind, "error", replayErr)
+	}
+	if err := r.store.DeleteHeldEvent(ctx, rec.ID); err != nil {
+		return false, fmt.Errorf("delete held event: %w", err)
+	}
+	return replayErr == nil, nil
+}
+
+// replayOne persists a single held record. An unparseable payload is logged and
+// dropped here; any other failure is returned, and the caller keeps the record
+// only when it is transient.
 func (r *Replayer) replayOne(ctx context.Context, rec storage.HeldRecord) error {
 	switch rec.Kind {
 	case storage.HeldKindEvent:
