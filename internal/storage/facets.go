@@ -178,7 +178,14 @@ func (s *core) projectFacets(ctx context.Context, projectID, issueID int64, rows
 		return wrapErr(err, "projectFacets")
 	}
 	defer tx.Rollback()
+	if err := projectFacetsIn(ctx, tx, projectID, issueID, rows); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// projectFacetsIn is projectFacets inside a transaction the caller commits.
+func projectFacetsIn(ctx context.Context, tx *sql.Tx, projectID, issueID int64, rows []facetRow) error {
 	// The distinct-key count is consulted ONLY to reject a genuinely new key once
 	// the project is at its cap, so resolve it lazily. Counting up-front made
 	// every event pay for a COUNT(DISTINCT facet_key) that scans every facet row
@@ -204,8 +211,7 @@ func (s *core) projectFacets(ctx context.Context, projectID, issueID int64, rows
 			keyCount.inc()
 		}
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 // facetProjectionExcluded reports whether a key/value pair is deliberately left

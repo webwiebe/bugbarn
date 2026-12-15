@@ -24,7 +24,7 @@ type newIssueParams struct {
 }
 
 // insertNewIssue allocates the next issue number and INSERTs a new issue within
-// the open transaction.
+// the open transaction, which the caller commits.
 func (s *core) insertNewIssue(ctx context.Context, tx *sql.Tx, p newIssueParams) (domain.Issue, int64, bool, error) {
 	issueNumber, issuePrefix, err := allocateIssueNumber(ctx, tx, p.projectID)
 	if err != nil {
@@ -52,10 +52,6 @@ func (s *core) insertNewIssue(ctx context.Context, tx *sql.Tx, p newIssueParams)
 		return domain.Issue{}, 0, false, err
 	}
 	issue.ID = displayIssueID(issuePrefix, issueNumber, id)
-
-	if err := tx.Commit(); err != nil {
-		return domain.Issue{}, 0, false, err
-	}
 
 	return issue, id, false, nil
 }

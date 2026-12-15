@@ -14,18 +14,15 @@ import (
 )
 
 // upsertIssue is the ingest write path: it finds-or-creates the issue for an
-// event's fingerprint and applies regression/mute transitions in one tx.
-func (s *core) upsertIssue(ctx context.Context, projectID int64, processed event.ProcessedEvent) (domain.Issue, int64, bool, error) {
+// event's fingerprint and applies regression/mute transitions inside tx. The
+// caller commits, so the issue, its event and its facets land together.
+func (s *core) upsertIssue(
+	ctx context.Context, tx *sql.Tx, projectID int64, processed event.ProcessedEvent,
+) (domain.Issue, int64, bool, error) {
 	in, err := prepareUpsertInputs(processed)
 	if err != nil {
 		return domain.Issue{}, 0, false, wrapErr(err, "upsertIssue")
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Issue{}, 0, false, wrapErr(err, "upsertIssue")
-	}
-	defer tx.Rollback()
 
 	row, existing, err := findExistingIssue(ctx, tx, projectID, in.fingerprintValue)
 	if err != nil {
@@ -257,7 +254,7 @@ type existingIssueParams struct {
 }
 
 // updateExistingIssue computes the regression/mute transition for an existing
-// issue and applies the UPDATE within the open transaction.
+// issue and applies the UPDATE within the open transaction, which the caller commits.
 func (s *core) updateExistingIssue(ctx context.Context, tx *sql.Tx, p existingIssueParams) (domain.Issue, int64, bool, error) {
 	issue, err := hydrateExistingIssue(p)
 	if err != nil {
@@ -271,9 +268,6 @@ func (s *core) updateExistingIssue(ctx context.Context, tx *sql.Tx, p existingIs
 		return domain.Issue{}, 0, false, wrapErr(err, "updateExistingIssue")
 	}
 
-	if err := tx.Commit(); err != nil {
-		return domain.Issue{}, 0, false, wrapErr(err, "updateExistingIssue")
-	}
 	issue.Fingerprint = p.fingerprintValue
 	issue.RepresentativeEvent = p.evt
 	// Set display ID for existing issue.
