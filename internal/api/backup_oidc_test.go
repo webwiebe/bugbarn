@@ -40,6 +40,7 @@ func TestDBBackupOnAnOIDCOnlyDeploymentNeedsASession(t *testing.T) {
 	}
 	readKey := addKey("home-read", domain.APIKeyScopeRead)
 	fullKey := addKey("home-full", domain.APIKeyScopeFull)
+	ingestKey := addKey("home-ingest", domain.APIKeyScopeIngest)
 
 	idp, err := oidctest.New("bugbarn-test")
 	if err != nil {
@@ -77,7 +78,7 @@ func TestDBBackupOnAnOIDCOnlyDeploymentNeedsASession(t *testing.T) {
 	if got := get(func(*http.Request) {}); got != http.StatusUnauthorized {
 		t.Errorf("no credentials = %d, want 401", got)
 	}
-	for name, key := range map[string]string{"read key": readKey, "full key": fullKey} {
+	for name, key := range map[string]string{"read key": readKey, "full key": fullKey, "ingest key": ingestKey} {
 		if got := get(func(r *http.Request) { r.Header.Set("x-bugbarn-api-key", key) }); got != http.StatusForbidden {
 			t.Errorf("%s = %d, want 403", name, got)
 		}
