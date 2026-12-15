@@ -74,11 +74,11 @@ var routesCoveredElsewhere = map[string]string{
 	"/api/v1/events/stream":                  "SSE stream of the request's project",
 	"/api/v1/events/timeline":                "aggregate counts of the request's project",
 	"/api/v1/live/events":                    "events of the request's project",
-	"/api/v1/detection/rules":                "detection rules are global, not per project",
-	"/api/v1/telemetry/security":             "infrastructure telemetry is global, not per project",
-	"/api/v1/telemetry/hosts":                "infrastructure telemetry is global, not per project",
-	"/api/v1/telemetry/hosts/{host}/metrics": "infrastructure telemetry is global, not per project",
-	"/api/v1/telemetry/hosts/{host}/series":  "infrastructure telemetry is global, not per project",
+	"/api/v1/detection/rules":                "installLevel refuses a project-bound key: TestBoundKeysAreRefusedInstallLevelRoutes",
+	"/api/v1/telemetry/security":             "installLevel refuses a project-bound key: TestBoundKeysAreRefusedInstallLevelRoutes",
+	"/api/v1/telemetry/hosts":                "installLevel refuses a project-bound key: TestBoundKeysAreRefusedInstallLevelRoutes",
+	"/api/v1/telemetry/hosts/{host}/metrics": "installLevel refuses a project-bound key: TestBoundKeysAreRefusedInstallLevelRoutes",
+	"/api/v1/telemetry/hosts/{host}/series":  "installLevel refuses a project-bound key: TestBoundKeysAreRefusedInstallLevelRoutes",
 	"/internal/v1/db-backup":                 "not reachable with an API key",
 }
 
