@@ -128,6 +128,25 @@ test("fetchJson shares one request between concurrent callers", async () => {
   assert.equal(callsTo("GET", "/api/v1/shared").length - before, 1);
 });
 
+test("fetchJson keeps concurrent callers of different projects or groups apart", async () => {
+  routes["GET /api/v1/scoped"] = { n: 1 };
+  const before = callsTo("GET", "/api/v1/scoped").length;
+  core.state.currentGroup = null;
+  core.state.currentProject = "alpha";
+  const first = http.fetchJson("/api/v1/scoped");
+  core.state.currentProject = "beta";
+  const second = http.fetchJson("/api/v1/scoped");
+  core.state.currentProject = "";
+  core.state.currentGroup = "frontend";
+  const third = http.fetchJson("/api/v1/scoped");
+  const sameAsThird = http.fetchJson("/api/v1/scoped");
+  core.state.currentGroup = null;
+  await Promise.all([first, second, third, sameAsThird]);
+  const headers = callsTo("GET", "/api/v1/scoped").slice(before).map((c) => [c.init.headers.get("X-BugBarn-Group"), c.init.headers.get("X-BugBarn-Project")]);
+  assert.deepEqual(headers, [[null, "alpha"], [null, "beta"], ["frontend", null]]);
+  core.state.currentProject = "web";
+});
+
 test("fetchJson maps 404 to null when allowed, throws otherwise, and tolerates empty and plain bodies", async () => {
   routes["GET /api/v1/missing"] = { status: 404, body: {} };
   assert.equal(await http.fetchJson("/api/v1/missing", true), null);

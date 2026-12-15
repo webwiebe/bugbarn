@@ -99,20 +99,15 @@ async function fetchIAMBarnEndSessionURL(): Promise<string> {
 /** `unscoped` leaves out the project and group headers, for views that span all projects. */
 export async function fetchJson(path: string, allowMissing = false, unscoped = false): Promise<unknown> {
   const url = apiUrl(path);
-  const key = unscoped ? `${url}#unscoped` : url;
+  const scope = unscoped ? {} : scopeHeaders();
+  // The scope is part of the key: the same URL under another project or group is another request.
+  const key = `${url}#${unscoped ? "unscoped" : JSON.stringify(scope)}`;
   const existing = state.inFlight.get(key);
   if (existing) {
     return existing;
   }
 
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (unscoped) {
-    // no scope headers
-  } else if (state.currentGroup) {
-    headers["X-BugBarn-Group"] = state.currentGroup;
-  } else if (state.currentProject && state.currentProject !== "default" && state.currentProject !== "__all") {
-    headers["X-BugBarn-Project"] = state.currentProject;
-  }
+  const headers: Record<string, string> = { Accept: "application/json", ...scope };
   const request = fetch(url, { credentials: "include", headers }).then(async (response) => {
     if (response.status === httpUnauthorized) {
       state.authRequired = true;
