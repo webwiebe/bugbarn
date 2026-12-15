@@ -21,7 +21,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/event"
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
-	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 )
 
 // The routing characterization table pins what the HTTP surface answers for a
@@ -125,7 +124,6 @@ func newRouteFixture(t *testing.T) *routeFixture {
 		s := NewServerWithAuth(ingest.NewHandler(authorizer, nil, 1<<20), store, users, sessions, nil, nil)
 		s.SetInternalSessionSecret("internal-secret")
 		s.SetSetupConfig("setup-secret", "https://bugbarn.example")
-		s.SetLogHub(logstream.NewHub())
 		s.SetFrontendTraces(traces.URL, "k", "bugbarn-web")
 		return s
 	}

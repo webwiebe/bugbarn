@@ -14,7 +14,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
 	"github.com/wiebe-xyz/bugbarn/internal/ingesthealth"
-	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 	"github.com/wiebe-xyz/bugbarn/internal/mutqueue"
 	alertsvc "github.com/wiebe-xyz/bugbarn/internal/service/alerts"
 	analyticssvc "github.com/wiebe-xyz/bugbarn/internal/service/analytics"
@@ -46,7 +45,9 @@ type Server struct {
 	healthSources
 
 	logger *slog.Logger
-	logHub *logstream.Hub
+	// logTailEvery is how often the live log tail reads the store; zero means
+	// logTailInterval.
+	logTailEvery time.Duration
 
 	// globalRetentionDays is the deployment-wide event retention window. The API
 	// clamps per-project overrides to it and reports it so the UI can show what

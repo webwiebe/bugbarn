@@ -62,12 +62,6 @@ func (s *Server) serveLogsIngest(w http.ResponseWriter, r *http.Request, keyEnvi
 		return
 	}
 
-	if s.logHub != nil {
-		for _, e := range entries {
-			s.logHub.Publish(projectID, e)
-		}
-	}
-
 	w.WriteHeader(http.StatusNoContent)
 }
 
