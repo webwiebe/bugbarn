@@ -32,14 +32,10 @@ func (s *Server) serveLogsStream(w http.ResponseWriter, r *http.Request) {
 	// The tail starts after the newest stored entry. The first read happens
 	// before the headers, so a store that cannot be read answers 5xx like any
 	// other read instead of opening a stream that never delivers.
-	var last int64
-	newest, err := s.logs.Query(r.Context(), domain.LogQuery{ProjectID: projectID}, 1)
+	last, err := s.newestLogID(r, projectID)
 	if err != nil {
 		writeServiceError(w, err)
 		return
-	}
-	if len(newest) > 0 {
-		last = newest[0].ID
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -49,11 +45,7 @@ func (s *Server) serveLogsStream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	ctx := r.Context()
-	every := s.logTailEvery
-	if every <= 0 {
-		every = logTailInterval
-	}
-	poll := time.NewTicker(every)
+	poll := time.NewTicker(s.logTailPeriod())
 	defer poll.Stop()
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
@@ -80,13 +72,30 @@ func (s *Server) serveLogsStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// newestLogID is the id of the newest stored entry, 0 for an empty store.
+func (s *Server) newestLogID(r *http.Request, projectID int64) (int64, error) {
+	newest, err := s.logs.Query(r.Context(), domain.LogQuery{ProjectID: projectID}, 1)
+	if err != nil || len(newest) == 0 {
+		return 0, err
+	}
+	return newest[0].ID, nil
+}
+
+func (s *Server) logTailPeriod() time.Duration {
+	if s.logTailEvery > 0 {
+		return s.logTailEvery
+	}
+	return logTailInterval
+}
+
 // sendLogEntries writes entries, newest first as the store returns them, oldest
 // first on the wire. It reports false once the client is gone.
 func (s *Server) sendLogEntries(w http.ResponseWriter, flusher http.Flusher, entries []domain.LogEntry) bool {
 	for i := len(entries) - 1; i >= 0; i-- {
 		data, err := json.Marshal(entries[i])
 		if err != nil {
-			s.logger.Warn("logs: failed to marshal live log entry; skipping", "log_id", entries[i].ID, "project_id", entries[i].ProjectID, "error", err)
+			s.logger.Warn("logs: failed to marshal live log entry; skipping",
+				"log_id", entries[i].ID, "project_id", entries[i].ProjectID, "error", err)
 			continue
 		}
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
