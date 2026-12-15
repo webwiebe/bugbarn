@@ -200,8 +200,7 @@ type authorizedBody struct {
 func (h *Handler) readAuthorizedBody(w http.ResponseWriter, r *http.Request, span trace.Span) (req authorizedBody, ok bool) {
 	ctx := r.Context()
 	if h == nil || h.auth == nil || h.spool == nil {
-		recordIngestReceived(ctx, ingestresp.DropUnavailable.Reason)
-		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
+		refuse(ctx, w, span, ingestresp.DropUnavailable, "")
 		return authorizedBody{}, false
 	}
 
@@ -213,9 +212,7 @@ func (h *Handler) readAuthorizedBody(w http.ResponseWriter, r *http.Request, spa
 
 	key, deny := h.authorize(r)
 	if deny != nil {
-		span.SetStatus(codes.Error, deny.Reason)
-		recordIngestReceived(ctx, deny.Reason)
-		ingestresp.WriteDropped(w, *deny)
+		refuse(ctx, w, span, *deny, deny.Reason)
 		return authorizedBody{}, false
 	}
 
@@ -225,13 +222,11 @@ func (h *Handler) readAuthorizedBody(w http.ResponseWriter, r *http.Request, spa
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			recordIngestReceived(ctx, ingestresp.DropTooLarge.Reason)
-			ingestresp.WriteDropped(w, ingestresp.DropTooLarge)
+			refuse(ctx, w, span, ingestresp.DropTooLarge, "")
 			return authorizedBody{}, false
 		}
 
-		recordIngestReceived(ctx, ingestresp.DropMalformed.Reason)
-		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
+		refuse(ctx, w, span, ingestresp.DropMalformed, "")
 		return authorizedBody{}, false
 	}
 	return authorizedBody{body: body, key: key}, true
@@ -244,6 +239,26 @@ func spoolDrop(err error) ingestresp.Drop {
 		return ingestresp.DropSpoolFull
 	}
 	return ingestresp.DropUnavailable
+}
+
+// refuse ends a request that is not accepted: it counts the drop's reason on the
+// received counter and writes the response. A non-empty spanStatus also marks
+// the request's span as failed with that description.
+func refuse(ctx context.Context, w http.ResponseWriter, span trace.Span, drop ingestresp.Drop, spanStatus string) {
+	if spanStatus != "" {
+		span.SetStatus(codes.Error, spanStatus)
+	}
+	recordIngestReceived(ctx, drop.Reason)
+	ingestresp.WriteDropped(w, drop)
+}
+
+// accept ends a request whose events are in the spool: it counts the outcome,
+// tells the project's activation tracker and writes the 202 with the ingest ID
+// ("" for a batch).
+func (h *Handler) accept(ctx context.Context, w http.ResponseWriter, key auth.KeyIdentity, slug, ingestID string) {
+	recordIngestReceived(ctx, "accepted")
+	h.activation.eventIngested(h.now(), key.ProjectID, key.Scope, slug)
+	ingestresp.WriteAccepted(w, ingestID)
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -263,9 +278,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// so the 202 below honestly means "accepted".
 	if err := normalize.Validate(body); err != nil {
 		drop := EventDrop(err)
-		span.SetStatus(codes.Error, drop.Reason)
-		recordIngestReceived(ctx, drop.Reason)
-		ingestresp.WriteDropped(w, drop)
+		refuse(ctx, w, span, drop, drop.Reason)
 		return
 	}
 	body = normalize.StampEnvironment(body, req.key.Environment)
@@ -290,16 +303,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.spool.Append(record); err != nil {
 		spoolSpan.SetStatus(codes.Error, err.Error())
 		spoolSpan.End()
-		drop := spoolDrop(err)
-		recordIngestReceived(ctx, drop.Reason)
-		ingestresp.WriteDropped(w, drop)
+		refuse(ctx, w, span, spoolDrop(err), "")
 		return
 	}
 	spoolSpan.End()
 
-	recordIngestReceived(ctx, "accepted")
-	h.activation.eventIngested(h.now(), req.key.ProjectID, req.key.Scope, record.ProjectSlug)
-	ingestresp.WriteAccepted(w, record.IngestID)
+	h.accept(ctx, w, req.key, record.ProjectSlug, record.IngestID)
 }
 
 // ServeAlertmanagerHTTP accepts an Alertmanager webhook envelope and appends
@@ -316,9 +325,7 @@ func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) 
 
 	payloads, err := AlertmanagerEvents(req.body)
 	if err != nil {
-		span.SetStatus(codes.Error, "malformed payload")
-		recordIngestReceived(ctx, ingestresp.DropMalformed.Reason)
-		ingestresp.WriteDropped(w, ingestresp.DropMalformed)
+		refuse(ctx, w, span, ingestresp.DropMalformed, "malformed payload")
 		return
 	}
 	now := h.now().UTC()
@@ -334,15 +341,10 @@ func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 	if err := h.spool.AppendBatch(records); err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		drop := spoolDrop(err)
-		recordIngestReceived(ctx, drop.Reason)
-		ingestresp.WriteDropped(w, drop)
+		refuse(ctx, w, span, spoolDrop(err), err.Error())
 		return
 	}
-	recordIngestReceived(ctx, "accepted")
-	h.activation.eventIngested(h.now(), req.key.ProjectID, req.key.Scope, slug)
-	ingestresp.WriteAccepted(w, "")
+	h.accept(ctx, w, req.key, slug, "")
 }
 
 func generateIngestID() string {
