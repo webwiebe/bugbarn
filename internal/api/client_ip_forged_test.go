@@ -4,8 +4,8 @@ import (
 	"net"
 	"net/http/httptest"
 	"sync"
-	"time"
 	"testing"
+	"time"
 )
 
 // The client sets the left part of X-Forwarded-For; each proxy appends the
