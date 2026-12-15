@@ -142,7 +142,9 @@ func startBackgroundJobs(ctx context.Context, cfg config.Config, ws *writerStora
 	jobs.status = worker.NewStatus()
 	startSpoolWorker(ctx, cfg, ws, eventPub, jobs, logger)
 
-	digest.StartScheduler(ctx, digestConfig(cfg, mails), store, logger, &jobs.wg)
+	digestCfg := digestConfig(cfg, mails)
+	digestCfg.Marks = digestMarks{settings: store.Domains().Settings}
+	digest.StartScheduler(ctx, digestCfg, store, logger, &jobs.wg)
 	analytics.StartWorker(ctx, store, cfg.AnalyticsRetentionDays, logger, &jobs.wg)
 
 	// Event retention. Writer-only: a reader, which holds the database

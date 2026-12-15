@@ -115,18 +115,37 @@ func (s *Server) requireIssueInScope(w http.ResponseWriter, r *http.Request, iss
 	return true
 }
 
-// projectsInScope drops the projects a confined caller may not see, so a bound
-// key cannot list the names and slugs of other projects.
-func projectsInScope(ctx context.Context, projects []domain.Project) []domain.Project {
+// inScope is the one confinement for list reads: a caller confined to a
+// project keeps only the items that belong to it, every other caller gets the
+// list untouched. projectOf names the project an item belongs to; an item that
+// belongs to no project (0) never matches, so a confined caller sees none of it.
+func inScope[T any](ctx context.Context, items []T, projectOf func(T) int64) []T {
 	bound, confined := boundProject(ctx)
 	if !confined {
-		return projects
+		return items
 	}
-	own := make([]domain.Project, 0, 1)
-	for _, p := range projects {
-		if p.ID == bound {
-			own = append(own, p)
+	own := make([]T, 0, 1)
+	for _, item := range items {
+		if projectOf(item) == bound {
+			own = append(own, item)
 		}
 	}
 	return own
+}
+
+// projectsInScope drops the projects a confined caller may not see, so a bound
+// key cannot list the names and slugs of other projects.
+func projectsInScope(ctx context.Context, projects []domain.Project) []domain.Project {
+	return inScope(ctx, projects, func(p domain.Project) int64 { return p.ID })
+}
+
+// aliasesInScope keeps the aliases of the project a confined caller is bound to.
+func aliasesInScope(ctx context.Context, aliases []domain.ProjectAlias) []domain.ProjectAlias {
+	return inScope(ctx, aliases, func(a domain.ProjectAlias) int64 { return a.ProjectID })
+}
+
+// groupsInScope hides every group from a confined caller: a group spans
+// projects, so none of them belongs to the caller's one.
+func groupsInScope(ctx context.Context, groups []domain.ProjectGroup) []domain.ProjectGroup {
+	return inScope(ctx, groups, func(domain.ProjectGroup) int64 { return 0 })
 }
