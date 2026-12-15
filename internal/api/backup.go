@@ -16,9 +16,11 @@ import (
 // authentication middleware, so unauthenticated callers never reach this handler.
 func (s *Server) serveDBBackup(w http.ResponseWriter, r *http.Request) {
 	// Full DB export is admin-only: require a session, not just any API key.
-	// When auth is disabled entirely (s.users == nil / !Enabled) the whole API is
-	// open, so we stay consistent with the rest of the surface and allow it.
-	if s.users != nil && s.users.Enabled() {
+	// When auth is disabled entirely (no local users and no OIDC) the whole API
+	// is open, so we stay consistent with the rest of the surface and allow it.
+	// The gate is authEnabled, the one the pipeline uses: gating on local users
+	// alone let any API key download the database on an OIDC-only deployment.
+	if s.authEnabled() {
 		if _, ok := s.sessionUser(r); !ok {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return

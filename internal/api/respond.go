@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/wiebe-xyz/bugbarn/internal/apperr"
 )
@@ -87,7 +86,7 @@ func decodeStringMap(w http.ResponseWriter, r *http.Request) (map[string]string,
 		case string:
 			out[key] = typed
 		case float64:
-			out[key] = strings.TrimRight(strings.TrimRight(strconv.FormatFloat(typed, 'f', -1, 64), "0"), ".")
+			out[key] = strconv.FormatFloat(typed, 'f', -1, 64)
 		case bool:
 			if typed {
 				out[key] = "true"
