@@ -16,7 +16,9 @@ import (
 // upsertIssue is the ingest write path: it finds-or-creates the issue for an
 // event's fingerprint and applies regression/mute transitions inside tx. The
 // caller commits, so the issue, its event and its facets land together.
-func (s *core) upsertIssue(ctx context.Context, tx *sql.Tx, projectID int64, processed event.ProcessedEvent) (domain.Issue, int64, bool, error) {
+func (s *core) upsertIssue(
+	ctx context.Context, tx *sql.Tx, projectID int64, processed event.ProcessedEvent,
+) (domain.Issue, int64, bool, error) {
 	in, err := prepareUpsertInputs(processed)
 	if err != nil {
 		return domain.Issue{}, 0, false, wrapErr(err, "upsertIssue")
