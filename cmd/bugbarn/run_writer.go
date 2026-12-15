@@ -340,6 +340,10 @@ func buildAPIServer(ctx context.Context, cfg config.Config, ws *writerStorage, j
 	return newHTTPServer(cfg, apiServer, jobs.selfReporting), nil
 }
 
+// shutdownTimeout bounds each phase of a shutdown: closing the listener, and
+// waiting for the background jobs. A var so a test can shrink it.
+var shutdownTimeout = 15 * time.Second
+
 // serveUntilDone runs the listener until the context ends or the listener stops
 // on its own, then drains the background jobs before the deferred closes run on
 // the store they write to. stop cancels the context for the second case.
@@ -348,19 +352,20 @@ func serveUntilDone(ctx context.Context, stop context.CancelFunc, server *http.S
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		shutdownErr := server.Shutdown(shutdownCtx)
+		shutdownErr := shutdownHTTP(server, shutdownTimeout, jobs.logger)
 		// Wait for the worker to finish its current batch (and write its cursor)
-		// before exiting, so a deploy doesn't strand in-flight records.
-		waitForBackground(shutdownCtx, &jobs.wg)
+		// before exiting, so a deploy doesn't strand in-flight records. It has its
+		// own budget: a stream that held the server open must not use it up.
+		waitCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		waitForBackground(waitCtx, &jobs.wg)
 		flushReporting(jobs.selfReporting, cfg.FunnelBarn.APIKey != "", jobs.logger)
 		return shutdownErr
 	case err := <-errCh:
 		// The listener stopped on its own. Stop the background loops and let
 		// them finish before the deferred closes run on the store they write to.
 		stop()
-		drainCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		drainCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		waitForBackground(drainCtx, &jobs.wg)
 		if errors.Is(err, http.ErrServerClosed) {
