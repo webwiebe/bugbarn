@@ -147,6 +147,29 @@ func slugAttr(slug string) []attribute.KeyValue {
 	return []attribute.KeyValue{attribute.String("slug", slug)}
 }
 
+// Lookup finds the project a slug names, following an alias, and never creates
+// one. An unknown slug is apperr.ErrNotFound.
+func (s *Service) Lookup(ctx context.Context, slug string) (domain.Project, error) {
+	proj, err := s.BySlug(ctx, slug)
+	if err == nil || !errors.Is(err, apperr.ErrNotFound) {
+		return proj, err
+	}
+	id, err := s.ResolveAlias(ctx, slug)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	all, err := s.List(ctx)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	for _, p := range all {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return domain.Project{}, apperr.NotFound("project not found", nil)
+}
+
 func (s *Service) DefaultProjectID() int64 {
 	return s.projects.DefaultProjectID()
 }

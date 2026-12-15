@@ -66,3 +66,35 @@ func TestInsertLogsOutcomes(t *testing.T) {
 		}
 	})
 }
+
+func TestRetryHoldOutcomes(t *testing.T) {
+	t.Parallel()
+	c := NewConsumer(nil, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	run := func(ctx context.Context, errs ...error) (itemOutcome, int) {
+		calls := 0
+		out := c.retryHold(ctx, "proj", func() error {
+			i := calls
+			calls++
+			if i < len(errs) {
+				return errs[i]
+			}
+			return nil
+		})
+		return out, calls
+	}
+
+	if got, calls := run(context.Background()); got != "held" || calls != 1 {
+		t.Errorf("success: %q after %d calls", got, calls)
+	}
+	if got, calls := run(context.Background(), context.DeadlineExceeded); got != "held" || calls != 2 {
+		t.Errorf("a transient failure must retry: %q after %d calls", got, calls)
+	}
+	if got, calls := run(context.Background(), errors.New("constraint failed")); got != "held_error" || calls != 1 {
+		t.Errorf("a permanent failure is dropped: %q after %d calls", got, calls)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, calls := run(canceled, context.DeadlineExceeded); got != "transient_drop" || calls != 1 {
+		t.Errorf("a canceled context: %q after %d calls", got, calls)
+	}
+}

@@ -282,6 +282,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body = normalize.StampEnvironment(body, req.key.Environment)
+	slug, err := h.recordSlug(ctx, r, req.key)
+	if err != nil {
+		refuse(ctx, w, span, ingestresp.DropUnavailable, "")
+		return
+	}
 
 	record := spool.Record{
 		IngestID:      h.idFn(),
@@ -290,7 +295,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		RemoteAddr:    r.RemoteAddr,
 		ContentLength: int64(len(body)),
 		BodyBase64:    base64.StdEncoding.EncodeToString(body),
-		ProjectSlug:   r.Header.Get("x-bugbarn-project"),
+		ProjectSlug:   slug,
 	}
 
 	span.SetAttributes(
@@ -329,7 +334,11 @@ func (h *Handler) ServeAlertmanagerHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	now := h.now().UTC()
-	slug := r.Header.Get("x-bugbarn-project")
+	slug, err := h.recordSlug(ctx, r, req.key)
+	if err != nil {
+		refuse(ctx, w, span, ingestresp.DropUnavailable, "")
+		return
+	}
 	records := make([]spool.Record, 0, len(payloads))
 	for _, payload := range payloads {
 		payload = normalize.StampEnvironment(payload, req.key.Environment)
