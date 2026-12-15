@@ -104,13 +104,23 @@ type backgroundJobs struct {
 	heldReplayer    *ingestproc.Replayer
 	engine          *detect.Engine
 	monitorReporter *monitorwatch.Reporter
+	// mails is the one mail budget every mail path of the process shares.
+	mails *mailbudget.Budget
+}
+
+// digestConfig is the digest configuration with the process's mail budget
+// attached. The budget is built after the config is loaded, so it joins here.
+func digestConfig(cfg config.Config, mails *mailbudget.Budget) digest.Config {
+	d := cfg.Digest
+	d.MailBudget = mails
+	return d
 }
 
 // startBackgroundJobs starts every writer-only loop: the checkpoint, the alert
 // evaluator, the spool worker, digests, analytics, retention, telemetry, the
-// detections, monitors, silence rules and the Redis consumer. It sets
-// cfg.Digest.MailBudget, which the API server reads later.
-func startBackgroundJobs(ctx context.Context, cfg *config.Config, ws *writerStorage, logHandler slog.Handler, logger *slog.Logger) *backgroundJobs {
+// detections, monitors, silence rules and the Redis consumer. The mail budget
+// it builds travels in jobs.mails to the API server.
+func startBackgroundJobs(ctx context.Context, cfg config.Config, ws *writerStorage, logHandler slog.Handler, logger *slog.Logger) *backgroundJobs {
 	store := ws.store
 	// Nothing else checkpoints the WAL: sqliteDSN sets wal_autocheckpoint(0),
 	// and Litestream — which used to own checkpointing — is gone. Without this
@@ -124,14 +134,14 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, ws *writerStor
 	}, logger)
 
 	eventPub, mails := wireAlerting(cfg, store, logger)
-	jobs := &backgroundJobs{logger: logger}
-	jobs.logger, jobs.selfReporting = startReporting(*cfg, logHandler, logger)
+	jobs := &backgroundJobs{logger: logger, mails: mails}
+	jobs.logger, jobs.selfReporting = startReporting(cfg, logHandler, logger)
 	logger = jobs.logger
 
 	jobs.status = worker.NewStatus()
-	startSpoolWorker(ctx, *cfg, ws, eventPub, jobs, logger)
+	startSpoolWorker(ctx, cfg, ws, eventPub, jobs, logger)
 
-	digestCfg := cfg.Digest
+	digestCfg := digestConfig(cfg, mails)
 	digestCfg.Marks = digestMarks{settings: store.Domains().Settings}
 	digest.StartScheduler(ctx, digestCfg, store, logger, &jobs.wg)
 	analytics.StartWorker(ctx, store, cfg.AnalyticsRetentionDays, logger, &jobs.wg)
@@ -155,22 +165,21 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, ws *writerStor
 	eventProc := ingestproc.NewProcessor(store, eventPub, logger, cfg.AutoApproveProjects)
 	logService := logsvc.New(store.LogStore, logger, logsvc.WithTransient(storage.IsTransient))
 	jobs.heldReplayer = ingestproc.NewReplayer(store, eventProc, logService, logger)
-	startDerivedJobs(ctx, *cfg, ws, eventProc, mails, jobs, logger)
-	startWriteQueueConsumer(ctx, *cfg, eventProc, logService, jobs, logger)
+	startDerivedJobs(ctx, cfg, ws, eventProc, mails, jobs, logger)
+	startWriteQueueConsumer(ctx, cfg, eventProc, logService, jobs, logger)
 	return jobs
 }
 
 // wireAlerting subscribes the alert evaluator to the domain event bus and
 // builds the one mail budget every mail path shares (internal/mailbudget).
-func wireAlerting(cfg *config.Config, store *storage.Store, logger *slog.Logger) (*domainevents.IssuePublisher, *mailbudget.Budget) {
+func wireAlerting(cfg config.Config, store *storage.Store, logger *slog.Logger) (*domainevents.IssuePublisher, *mailbudget.Budget) {
 	bus := &domainevents.Bus{}
 	alertRepo := alert.NewStoreRepository(store.Domains().Alerts)
 	deliverer := alert.NewDeliverer(cfg.Digest.Mail)
 	deliverer.SetEventVolumeSource(issueVolumeSource{store: store})
 	deliverer.SetEnvironment(cfg.Environment)
-	mails := newMailBudget(*cfg, store, logger)
+	mails := newMailBudget(cfg, store, logger)
 	deliverer.SetMailBudget(mails)
-	cfg.Digest.MailBudget = mails
 	evaluator := alert.NewEvaluator(alertRepo, deliverer, cfg.PublicURL, cfg.AdminAlertEmail, logger.With("component", "alert-evaluator"))
 	bus.Subscribe(evaluator.HandleEvent)
 	return domainevents.NewIssuePublisher(bus), mails
@@ -317,7 +326,7 @@ func buildAPIServer(ctx context.Context, cfg config.Config, ws *writerStorage, j
 	apiServer.SetInternalSessionSecret(cfg.SessionSecret)
 	apiServer.SetKeyToucher(store)
 	sessionstore.StartPruner(ctx, store, logger, &jobs.wg)
-	apiServer.SetDigest(cfg.Digest, store)
+	apiServer.SetDigest(digestConfig(cfg, jobs.mails), store)
 	apiServer.SetMutQueue(ws.mutQueue)
 	apiServer.SetDBPath(cfg.DBPath)
 	apiServer.SetWorkerStatus(jobs.status)
@@ -327,7 +336,7 @@ func buildAPIServer(ctx context.Context, cfg config.Config, ws *writerStorage, j
 	if oidcClient := buildOIDCClient(cfg, logger); oidcClient != nil {
 		apiServer.SetOIDCClient(oidcClient)
 	}
-	startIngestHealthMonitor(ctx, cfg, store, apiServer, logger, &jobs.wg)
+	startIngestHealthMonitor(ctx, cfg, store, apiServer, jobs.mails, logger, &jobs.wg)
 	apiServer.Start(ctx)
 
 	return newHTTPServer(cfg, apiServer, jobs.selfReporting), nil

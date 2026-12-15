@@ -75,7 +75,7 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 		forwarder: forwarder, spool: ingestSpool, logger: logger,
 	})
 	defer closeViews()
-	startIngestHealthMonitor(ctx, cfg, store, apiServer, logger, nil)
+	startIngestHealthMonitor(ctx, cfg, store, apiServer, nil, logger, nil)
 	apiServer.Start(ctx)
 
 	server := newHTTPServer(cfg, apiServer, selfReporting)

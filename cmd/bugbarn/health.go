@@ -19,7 +19,7 @@ import (
 // probe hits, so it must independently detect a stall (no event persisted for
 // too long, or a growing write-queue backlog) even when the writer is wedged,
 // the gap that hid the 2026-06-21 outage for five days.
-func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *storage.Store, apiServer *api.Server, logger *slog.Logger, wg *sync.WaitGroup) {
+func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *storage.Store, apiServer *api.Server, budget ingesthealth.MailBudget, logger *slog.Logger, wg *sync.WaitGroup) {
 	deps := ingesthealth.Deps{
 		LastEventAt: store.LastEventReceivedAt,
 		DBPath:      cfg.DBPath,
@@ -42,7 +42,7 @@ func startIngestHealthMonitor(ctx context.Context, cfg config.Config, store *sto
 	// channels construct to nil and are skipped.
 	monitor.AddNotifier(
 		ingesthealth.NewWebhookNotifier(cfg.IngestHealth.AlertWebhookURL),
-		ingesthealth.NewEmailNotifier(cfg.Digest.Mail, cfg.IngestHealth.AlertEmail).WithBudget(cfg.Digest.MailBudget),
+		ingesthealth.NewEmailNotifier(cfg.Digest.Mail, cfg.IngestHealth.AlertEmail).WithBudget(budget),
 	)
 	apiServer.SetIngestHealth(monitor.Snapshot)
 	if wg != nil {
