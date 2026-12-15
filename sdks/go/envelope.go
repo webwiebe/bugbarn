@@ -52,7 +52,7 @@ type sdkBlock struct {
 }
 
 // envelopeAttributes merges the caller's attributes with the release and
-// environment the SDK was initialised with.
+// environment the SDK was initialized with.
 func envelopeAttributes(opts captureOpts) map[string]any {
 	attrs := make(map[string]any)
 	for k, v := range opts.attributes {
