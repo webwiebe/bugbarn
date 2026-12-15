@@ -192,7 +192,9 @@ a counter (BUG-173).
 `ServeHTTP` and `ServeAlertmanagerHTTP` share `readAuthorizedBody` (wired handler, POST,
 API key, size limit). Each refusal there records its outcome on `bugbarn.ingest.received`
 and the span; the entry points record what happens after the read. A new ingest entry point
-calls it instead of copying the checks (#270).
+calls it instead of copying the checks (#270). Every refusal goes through `refuse` and every
+202 through `accept` (`handler.go`), which count the outcome and write the response; copy
+neither (H68).
 
 ## Key environment (#282)
 

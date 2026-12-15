@@ -81,7 +81,7 @@ func retryDue(cfg Config, now, lastFired time.Time) bool {
 // day, at the same hour, until it is delivered or the next weekly digest
 // replaces it.
 func runTicks(ctx context.Context, log *slog.Logger, cfg Config, store Store, notifiers []Notifier, ticks <-chan time.Time) {
-	var lastFired time.Time
+	lastFired := loadLastRun(ctx, log, cfg.Marks)
 	var held []Notifier
 	for {
 		select {
@@ -98,7 +98,31 @@ func runTicks(ctx context.Context, log *slog.Logger, cfg Config, store Store, no
 				continue
 			}
 			lastFired = now
+			recordRun(ctx, log, cfg.Marks, now)
 		}
+	}
+}
+
+// loadLastRun reads the stored time of the last run. A marker that cannot be
+// read costs at most one repeated digest, so the schedule starts without it.
+func loadLastRun(ctx context.Context, log *slog.Logger, marks RunMarks) time.Time {
+	if marks == nil {
+		return time.Time{}
+	}
+	at, err := marks.LastRun(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "digest last run unreadable; starting without it", "error", err)
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
+func recordRun(ctx context.Context, log *slog.Logger, marks RunMarks, at time.Time) {
+	if marks == nil {
+		return
+	}
+	if err := marks.RecordRun(ctx, at); err != nil {
+		log.WarnContext(ctx, "digest last run not stored; a restart in this hour sends again", "error", err)
 	}
 }
 
