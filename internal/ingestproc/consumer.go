@@ -248,6 +248,7 @@ const (
 	outcomeUnknownKind    itemOutcome = "unknown_kind"
 	outcomePersistError   itemOutcome = "persist_error"
 	outcomeInsertError    itemOutcome = "insert_error"
+	outcomeHoldError      itemOutcome = "held_error"
 	outcomeTransientDrop  itemOutcome = "transient_drop"
 	outcomeRetryExhausted itemOutcome = "retry_exhausted"
 	outcomeResolveError   itemOutcome = "resolve_error"

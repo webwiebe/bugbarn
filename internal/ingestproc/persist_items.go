@@ -158,10 +158,7 @@ func (p *itemPersister) persistLog(ctx context.Context, item queue.Item) itemOut
 			ContentType: item.ContentType,
 			BodyBase64:  item.BodyBase64,
 		}
-		if err := p.proc.Hold(ctx, held); err != nil {
-			return "held_error"
-		}
-		return outcomeHeld
+		return p.retryHold(ctx, item.ProjectSlug, func() error { return p.proc.Hold(ctx, held) })
 	}
 	projectID := proj.ID
 	entries := logparse.ParseBody(body, item.ContentType, projectID)
@@ -169,6 +166,27 @@ func (p *itemPersister) persistLog(ctx context.Context, item queue.Item) itemOut
 		return outcomeEmpty
 	}
 	return p.insertLogs(ctx, item.ProjectSlug, entries)
+}
+
+// retryHold runs hold the way insertLogs runs an insert: a transient failure
+// retries with a growing backoff, any other failure drops the item. A log for a
+// pending project is the only copy once the queue entry is acked, so a busy
+// database must not lose it.
+func (p *itemPersister) retryHold(ctx context.Context, slug string, hold func() error) itemOutcome {
+	for attempt := 1; attempt <= consumerMaxRetries; attempt++ {
+		err := hold()
+		if err == nil {
+			return outcomeHeld
+		}
+		if !storage.IsTransient(err) {
+			return outcomeHoldError
+		}
+		if ctx.Err() != nil || !waitBackoff(ctx, attempt) {
+			return outcomeTransientDrop
+		}
+	}
+	p.logger.Error("drop held log after exhausting retries", "project", slug)
+	return outcomeRetryExhausted
 }
 
 // insertLogs inserts the entries, retrying a transient failure with a growing
