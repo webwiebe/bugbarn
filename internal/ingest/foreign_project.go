@@ -2,11 +2,13 @@ package ingest
 
 import (
 	"context"
+	"net/http"
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/wiebe-xyz/bugbarn/internal/auth"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
@@ -49,6 +51,33 @@ func (h *Handler) SetProjectSlugResolver(fn func(ctx context.Context, projectID 
 	h.foreign = &foreignProjectObserver{slugOf: fn, pairs: make(map[string]struct{})}
 }
 
+// recordSlug is the project slug a record carries: the header the caller named,
+// else the project a bound key belongs to. Without either the record belongs to
+// the default project. A failed lookup is an error, so the client retries and the
+// event is not filed under the default project (the reader's spool does the same).
+func (h *Handler) recordSlug(ctx context.Context, r *http.Request, key auth.KeyIdentity) (string, error) {
+	if slug := r.Header.Get("x-bugbarn-project"); slug != "" || key.ProjectID <= 0 || h.foreign == nil {
+		return slug, nil
+	}
+	return h.foreign.slugFor(ctx, key.ProjectID)
+}
+
+// slugFor resolves a project ID to its slug and caches the answer.
+func (o *foreignProjectObserver) slugFor(ctx context.Context, projectID int64) (string, error) {
+	if cached, ok := o.slugs.Load(projectID); ok {
+		slug, _ := cached.(string)
+		return slug, nil
+	}
+	slug, err := o.slugOf(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	if slug != "" {
+		o.slugs.Store(projectID, slug)
+	}
+	return slug, nil
+}
+
 // observeProjectHeader counts a request whose bound, non-full-scope key names a
 // project other than its own. Lookup failures are ignored: this is a measurement.
 func (h *Handler) observeProjectHeader(ctx context.Context, projectID int64, scope, headerSlug string) {
@@ -56,16 +85,10 @@ func (h *Handler) observeProjectHeader(ctx context.Context, projectID int64, sco
 	if o == nil || projectID <= 0 || headerSlug == "" || scope == domain.APIKeyScopeFull {
 		return
 	}
-	own, ok := o.slugs.Load(projectID)
-	if !ok {
-		slug, err := o.slugOf(ctx, projectID)
-		if err != nil || slug == "" {
-			return
-		}
-		o.slugs.Store(projectID, slug)
-		own = slug
+	ownSlug, err := o.slugFor(ctx, projectID)
+	if err != nil || ownSlug == "" {
+		return
 	}
-	ownSlug, _ := own.(string)
 	if ownSlug == headerSlug {
 		return
 	}
