@@ -40,7 +40,14 @@ func TestRecordRegressionWritesOneRow(t *testing.T) {
 	if err := store.db.QueryRow(`SELECT id FROM issues LIMIT 1`).Scan(&issueRowID); err != nil {
 		t.Fatal(err)
 	}
-	store.recordRegression(ctx, store.defaultProjectID, issueRowID, at)
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.recordRegression(ctx, tx, store.defaultProjectID, issueRowID, at)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 
 	var n int
 	var stored string

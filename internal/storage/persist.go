@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"time"
@@ -37,44 +38,56 @@ func (s *core) PersistProcessedEvent(
 	}
 	span.SetAttributes(attribute.Int64("project_id", projectID))
 
-	issue, issueID, regressed, err := s.upsertIssueTraced(ctx, projectID, processed)
+	sampleAfter := s.sampleAfterFor(ctx, projectID)
+
+	// The issue upsert, its event row and the facet projection commit together.
+	// Separate transactions let a failure after the upsert leave the issue
+	// counted with no event or facets, and the retry then counted it again.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return persistFailed(span, err)
+	}
+	defer tx.Rollback()
+
+	issue, issueID, regressed, err := s.upsertIssueTraced(ctx, tx, projectID, processed)
 	if err != nil {
 		return persistFailed(span, err)
 	}
 
-	// The upsert works entirely from the numeric project id, so the returned
-	// issue carries no project slug. Populate it here so every consumer of the
-	// published IssueCreated/IssueRegressed event — notably the cross-project
-	// admin alert email, which spans all projects — can name the project.
-	issue.ProjectSlug = s.projectSlugByID(ctx, projectID)
-
 	if regressed {
-		s.recordRegression(ctx, projectID, issueID, issue.LastRegressedAt)
+		s.recordRegression(ctx, tx, projectID, issueID, issue.LastRegressedAt)
 	}
 
 	isNew := issue.EventCount == 1 && !regressed
 
 	// Sampling decision. issue.EventCount was incremented by the upsert above and
-	// is the issue's lifetime total, so it is the only input the ladder needs —
-	// no extra query, no counter, no coordination. Skipping the event row leaves
-	// the issue itself untouched: the count stays exact, alerts read it rather
-	// than counting rows, the regression row is already written, and the facet
-	// projection has not depended on an event row since migration 00013. The
-	// issue also keeps representative_event_json, so there is always a full
+	// is the issue's lifetime total, so it is the only input the ladder needs.
+	// Skipping the event row leaves the issue itself untouched: the count stays
+	// exact, alerts read it rather than counting rows, the regression row is
+	// already written, and the facet projection does not depend on an event row.
+	// The issue also keeps representative_event_json, so there is always a full
 	// example payload to look at.
-	keep, weight := sampleFor(int64(issue.EventCount), s.sampleAfterFor(ctx, projectID))
+	keep, weight := sampleFor(int64(issue.EventCount), sampleAfter)
 	var eventRow domain.Event
 	if keep {
-		if eventRow, err = s.insertEventTraced(ctx, projectID, issueID, issue.ID, regressed, weight, processed); err != nil {
+		if eventRow, err = s.insertEventTraced(ctx, tx, projectID, issueID, issue.ID, regressed, weight, processed); err != nil {
 			return persistFailed(span, err)
 		}
 	} else {
 		span.SetAttributes(attribute.Bool("sampled_out", true))
 	}
 
-	if err := s.persistFacetsFor(ctx, projectID, issueID, processed.Event); err != nil {
+	if err := persistFacetsFor(ctx, tx, projectID, issueID, processed.Event); err != nil {
 		return persistFailed(span, err)
 	}
+	if err := tx.Commit(); err != nil {
+		return persistFailed(span, err)
+	}
+
+	// Both lookups below use other connections, so they wait for the commit:
+	// the write pool holds one connection and the transaction owned it.
+	issue.ProjectSlug = s.projectSlugByID(ctx, projectID)
+	s.ensureRelease(ctx, projectID, processed.Event)
 
 	span.SetAttributes(attribute.Bool("is_new", isNew), attribute.Bool("regressed", regressed))
 	return issue, eventRow, isNew, regressed, nil
@@ -89,12 +102,12 @@ func persistFailed(span trace.Span, err error) (domain.Issue, domain.Event, bool
 
 // insertEventTraced runs insertEvent under its own span.
 func (s *core) insertEventTraced(
-	ctx context.Context, projectID, issueRowID int64, issueID string, regressed bool, weight int64,
+	ctx context.Context, tx *sql.Tx, projectID, issueRowID int64, issueID string, regressed bool, weight int64,
 	processed event.ProcessedEvent,
 ) (domain.Event, error) {
 	_, span := tracing.Tracer().Start(ctx, "storage.InsertEvent")
 	defer span.End()
-	row, err := s.insertEvent(ctx, projectID, issueRowID, issueID, regressed, weight, processed)
+	row, err := s.insertEvent(ctx, tx, projectID, issueRowID, issueID, regressed, weight, processed)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 	}
@@ -103,11 +116,11 @@ func (s *core) insertEventTraced(
 
 // upsertIssueTraced runs upsertIssue under its own span.
 func (s *core) upsertIssueTraced(
-	ctx context.Context, projectID int64, processed event.ProcessedEvent,
+	ctx context.Context, tx *sql.Tx, projectID int64, processed event.ProcessedEvent,
 ) (domain.Issue, int64, bool, error) {
 	_, span := tracing.Tracer().Start(ctx, "storage.UpsertIssue")
 	defer span.End()
-	issue, issueID, regressed, err := s.upsertIssue(ctx, projectID, processed)
+	issue, issueID, regressed, err := s.upsertIssue(ctx, tx, projectID, processed)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return domain.Issue{}, 0, false, wrapErr(err, "upsertIssueTraced")
@@ -118,8 +131,8 @@ func (s *core) upsertIssueTraced(
 
 // recordRegression writes the regression_events row. It is best-effort: a
 // failure is logged and does not fail the persist.
-func (s *core) recordRegression(ctx context.Context, projectID, issueID int64, at time.Time) {
-	if _, err := s.db.ExecContext(ctx,
+func (s *core) recordRegression(ctx context.Context, tx *sql.Tx, projectID, issueID int64, at time.Time) {
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO regression_events (project_id, issue_id, regressed_at) VALUES (?, ?, ?)`,
 		projectID, issueID, formatTime(at),
 	); err != nil {
@@ -132,15 +145,14 @@ func (s *core) recordRegression(ctx context.Context, projectID, issueID int64, a
 // stored — a sampled-out event still tells us the issue was seen on this host,
 // in this environment, on this release, and that is exactly the kind of fact the
 // projection exists to answer.
-func (s *core) persistFacetsFor(ctx context.Context, projectID, issueID int64, evt event.Event) error {
+func persistFacetsFor(ctx context.Context, tx *sql.Tx, projectID, issueID int64, evt event.Event) error {
 	_, facetSpan := tracing.Tracer().Start(ctx, "storage.InsertFacets")
 	defer facetSpan.End()
 
-	if err := s.projectFacets(ctx, projectID, issueID, eventFacetRows(evt)); err != nil {
+	if err := projectFacetsIn(ctx, tx, projectID, issueID, eventFacetRows(evt)); err != nil {
 		facetSpan.SetStatus(codes.Error, err.Error())
 		return wrapErr(err, "persistFacetsFor")
 	}
-	s.ensureRelease(ctx, projectID, evt)
 	return nil
 }
 

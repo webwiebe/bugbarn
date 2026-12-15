@@ -207,7 +207,7 @@ INSERT INTO events (
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 func (s *core) insertEvent(
-	ctx context.Context, projectID int64, issueID int64, issueDisplayID string,
+	ctx context.Context, tx *sql.Tx, projectID int64, issueID int64, issueDisplayID string,
 	regressed bool, sampleWeight int64, processed event.ProcessedEvent,
 ) (domain.Event, error) {
 	payload, err := marshalEvent(processed.Event)
@@ -216,12 +216,6 @@ func (s *core) insertEvent(
 	}
 
 	receivedAt, observedAt := eventTimestamps(processed.Event)
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Event{}, wrapErr(err, "insertEvent")
-	}
-	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx, insertEventSQL,
 		projectID,
@@ -243,10 +237,6 @@ func (s *core) insertEvent(
 
 	eventRowID, err := res.LastInsertId()
 	if err != nil {
-		return domain.Event{}, wrapErr(err, "insertEvent")
-	}
-
-	if err := tx.Commit(); err != nil {
 		return domain.Event{}, wrapErr(err, "insertEvent")
 	}
 
