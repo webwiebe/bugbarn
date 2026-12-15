@@ -181,6 +181,7 @@ As a user, I want releases, alerts, settings, issue resolution, source-map uploa
 - **FR-044**: When the live event stream drops, the web UI MUST check the session before reconnecting, and MUST stop reconnecting once `/api/v1/me` answers 401. Issues: [#237](https://github.com/webwiebe/bugbarn/issues/237). Tests: `web/scripts/app-live.test.mjs` ("a retry after the session expired stops asking for the stream").
 - **FR-045**: `bb issue`, `events`, `resolve`, `reopen`, `mute` and `unmute` MUST read their flags on either side of the issue id, print help for `-h` and `--help`, and refuse a second id. Tests: `cmd/bb/issue_args_test.go`.
 - **FR-046**: `bb` MUST report to BugBarn only faults of BugBarn or of itself (a 5xx answer, a failed transport, an unreadable or contradictory answer), and MUST NOT report usage mistakes, unknown projects, 4xx answers or expired key requests. Tests: `cmd/bb/telemetry_test.go`.
+- **FR-047**: Resolving or reopening an issue MUST end its mute, so a "forever" mute does not survive a resolve and keep the issue from regressing when the error returns. Tests: `internal/storage/issues_resolve_mute_test.go::TestResolveAndReopenEndAForeverMute`.
 
 ### Non-Functional Requirements
 
