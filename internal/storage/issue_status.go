@@ -31,6 +31,7 @@ func (s *IssueStore) setIssueStatus(ctx context.Context, issueID, status string)
 	_, execErr := tx.ExecContext(ctx, `
 UPDATE issues
 SET status = ?,
+	mute_mode = '',
 	resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE resolved_at END,
 	reopened_at = CASE WHEN ? = 'unresolved' THEN ? ELSE reopened_at END,
 	updated_at = CURRENT_TIMESTAMP
