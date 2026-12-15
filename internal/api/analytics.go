@@ -189,11 +189,12 @@ func zeroFillTimeline(buckets []analytics.TimelineBucket, start, end time.Time, 
 	var keys []string
 	switch granularity {
 	case "week":
-		cur := weekStart(start)
-		for !cur.After(end) {
-			key := cur.UTC().Format("2006-W") + fmt.Sprintf("%02d", isoWeekNumber(cur))
-			keys = append(keys, key)
-			cur = cur.AddDate(0, 0, 7)
+		// The store buckets by SQLite's %Y-W%W of each day, so a week that
+		// spans New Year is two buckets. Walk the days and keep each key once.
+		for cur := start.UTC(); !cur.After(end); cur = cur.AddDate(0, 0, 1) {
+			if key := sqliteWeekKey(cur); len(keys) == 0 || keys[len(keys)-1] != key {
+				keys = append(keys, key)
+			}
 		}
 	case "month":
 		cur := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -221,16 +222,12 @@ func zeroFillTimeline(buckets []analytics.TimelineBucket, start, end time.Time, 
 	return out
 }
 
-func weekStart(t time.Time) time.Time {
-	offset := int(t.Weekday())
-	return time.Date(t.Year(), t.Month(), t.Day()-offset, 0, 0, 0, 0, time.UTC)
-}
-
-func isoWeekNumber(t time.Time) int {
-	jan1 := time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-	dayOfYear := t.YearDay() - 1
-	jan1DOW := int(jan1.Weekday())
-	return (dayOfYear + jan1DOW) / 7
+// sqliteWeekKey formats a day the way strftime('%Y-W%W') does in the analytics
+// queries: weeks start on Monday and the days before the year's first Monday
+// are week 00.
+func sqliteWeekKey(t time.Time) string {
+	week := (t.YearDay() - 1 + 7 - (int(t.Weekday())+6)%7) / 7
+	return fmt.Sprintf("%d-W%02d", t.Year(), week)
 }
 
 // pageViewProjectID resolves the project a page view belongs to from the

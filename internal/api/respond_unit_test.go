@@ -25,36 +25,6 @@ func TestSlugify(t *testing.T) {
 	}
 }
 
-func TestWeekStartIsSundayMidnightUTC(t *testing.T) {
-	t.Parallel()
-	wed := time.Date(2026, 11, 11, 15, 30, 0, 0, time.UTC)
-	want := time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)
-	if got := weekStart(wed); !got.Equal(want) {
-		t.Errorf("weekStart = %v, want %v", got, want)
-	}
-	if got := weekStart(want); !got.Equal(want) {
-		t.Errorf("weekStart of a Sunday = %v, want itself", got)
-	}
-}
-
-func TestIsoWeekNumberCountsFromJanuaryFirst(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		day  time.Time
-		want int
-	}{
-		{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 0},
-		{time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0},
-		{time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC), 1},
-		{time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), 52},
-	}
-	for _, c := range cases {
-		if got := isoWeekNumber(c.day); got != c.want {
-			t.Errorf("isoWeekNumber(%v) = %d, want %d", c.day.Format("2006-01-02"), got, c.want)
-		}
-	}
-}
-
 func TestPickLogBucket(t *testing.T) {
 	t.Parallel()
 	if _, err := pickLogBucket(time.Hour, time.Millisecond); err == nil {
