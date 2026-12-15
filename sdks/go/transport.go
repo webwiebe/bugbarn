@@ -21,7 +21,7 @@ type transport struct {
 	closed      bool         // queue is closed; guarded by queueMu
 	done        chan struct{}
 	client      *http.Client
-	inflight    atomic.Int64 // check-ins being delivered
+	inflight    atomic.Int64 // events queued or being sent, and check-ins being delivered
 	drops       *dropLog
 }
 
@@ -48,10 +48,14 @@ func (t *transport) enqueue(env envelope) bool {
 	if t.closed {
 		return false
 	}
+	// Counted before the send: the worker may take the event off the queue at
+	// once, and flush must not see an empty queue and no work in between.
+	t.inflight.Add(1)
 	select {
 	case t.queue <- env:
 		return true
 	default:
+		t.inflight.Add(-1)
 		return false
 	}
 }
@@ -62,6 +66,7 @@ func (t *transport) run() {
 		if err := t.send(env); err != nil {
 			t.drops.record("event", t.endpoint, err)
 		}
+		t.inflight.Add(-1)
 	}
 }
 
@@ -72,7 +77,7 @@ func (t *transport) flush(timeout time.Duration) bool {
 	// Instead: create a ticker-based drain check.
 	deadline := time.Now().Add(timeout)
 	for {
-		if len(t.queue) == 0 && t.idle() {
+		if t.idle() {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -105,7 +110,7 @@ func (t *transport) shutdown(timeout time.Duration) bool {
 	return true
 }
 
-// idle reports whether no check-in is being delivered. It is a counter and not a
+// idle reports whether no event is queued or being sent and no check-in is being delivered. It is a counter and not a
 // WaitGroup: a WaitGroup that is waited on while the count may rise from zero
 // panics ("WaitGroup is reused before previous Wait has returned"), and a
 // check-in can start at any time.

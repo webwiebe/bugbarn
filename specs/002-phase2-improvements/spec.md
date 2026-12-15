@@ -371,6 +371,7 @@ BUGBARN_SELF_PROJECT=bugbarn
 - **FR-117**: A Go SDK MUST exist at `sdks/go/` with `Init`, `CaptureError`, `CaptureMessage`, `Flush`, `Shutdown`, and `RecoverMiddleware`. Issues: none found. Tests: `sdks/go/bugbarn_test.go::TestShutdownDrainsQueue`, `sdks/go/middleware_test.go::TestRecoverMiddlewarePanic`.
 - **FR-118**: When `BUGBARN_SELF_ENDPOINT` is set, the service MUST use the Go SDK to report panics and dead-lettered records to the configured endpoint. Issues: none found. Tests: `internal/selflog/handler_test.go::TestErrorReportCarriesAttributes`.
 - **FR-119**: Self-reporting MUST be entirely opt-in; absence of `BUGBARN_SELF_ENDPOINT` MUST leave behaviour identical to today. [inferred]
+- **FR-120**: `Flush` in the Go and TypeScript SDKs MUST NOT report done while an event is still being sent. The Go transport counts an event from `enqueue` until its send returns; the TypeScript `flush` waits for the batch that the batch in flight hands on. Tests: `sdks/go/flush_inflight_test.go::TestFlushWaitsForTheInFlightSend`, `sdks/typescript/test/flush-inflight.test.mjs`.
 
 ### Non-Functional Requirements
 

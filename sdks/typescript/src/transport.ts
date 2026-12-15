@@ -61,11 +61,10 @@ export function createTransport(apiKey: string, endpoint = DEFAULT_ENDPOINT, pro
 
   async function drain(): Promise<void> {
     if (flushInFlight) {
+      // Wait, then look again: the send that just ended may have started the
+      // next batch, and that one is also ours to wait for.
       await flushInFlight;
-      if (queue.length > 0) {
-        return drain();
-      }
-      return;
+      return drain();
     }
 
     flushScheduled = false;
