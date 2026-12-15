@@ -202,6 +202,7 @@ The scheduler goroutine wakes every minute, checks if it is the configured weekd
 | Status Draft | Header | The scheduler, webhook and email notifiers ship in `internal/digest` |
 | One digest per run | Scheduler section | The digest is built per project and a slow project no longer starves the rest |
 | SC-404 greps `journalctl` | Success Criteria | Production runs in Kubernetes; no journald unit exists. Not established |
+| The digest fires once per weekly slot | Scheduler | The last run is stored in `scheduler_marks` (migration 00036, an empty table) and read at start, so a writer restarted inside the digest hour does not send again (#307). A marker that cannot be read or written leaves the in-memory behaviour. Tests: `internal/digest/scheduler_restart_test.go`, `internal/storage/scheduler_marks_test.go` |
 
 ## Proof contract
 
