@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/event"
@@ -150,15 +151,24 @@ func issueDetails(evt event.Event) (title, normalizedTitle, exceptionType string
 	}
 
 	const maxTitleLen = 512
-	if len(title) > maxTitleLen {
-		title = title[:maxTitleLen]
-	}
+	title = truncateBytes(title, maxTitleLen)
 
 	normalizedTitle = normalizeTitle(title)
-	if len(normalizedTitle) > maxTitleLen {
-		normalizedTitle = normalizedTitle[:maxTitleLen]
-	}
+	normalizedTitle = truncateBytes(normalizedTitle, maxTitleLen)
 	return title, normalizedTitle, exceptionType
+}
+
+// truncateBytes cuts value to at most max bytes without splitting a multibyte
+// character, so what is stored stays valid UTF-8.
+func truncateBytes(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
 }
 
 func normalizeTitle(value string) string {
