@@ -200,11 +200,7 @@ func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	// Groups span projects, so a confined key sees none of them.
-	if _, confined := boundProject(r.Context()); confined {
-		groups = nil
-	}
-	writeJSON(w, map[string]any{"groups": groups})
+	writeJSON(w, map[string]any{"groups": groupsInScope(r.Context(), groups)})
 }
 
 func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
@@ -305,15 +301,7 @@ func (s *Server) listAliases(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	if bound, confined := boundProject(r.Context()); confined {
-		own := make([]domain.ProjectAlias, 0, len(aliases))
-		for _, a := range aliases {
-			if a.ProjectID == bound {
-				own = append(own, a)
-			}
-		}
-		aliases = own
-	}
+	aliases = aliasesInScope(r.Context(), aliases)
 	if aliases == nil {
 		aliases = []domain.ProjectAlias{}
 	}
