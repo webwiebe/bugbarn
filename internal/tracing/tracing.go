@@ -124,6 +124,7 @@ func initTraces(res *resource.Resource) *sdktrace.TracerProvider {
 		return nil
 	}
 
+	otel.SetErrorHandler(newExportErrors())
 	batcher := sdktrace.NewBatchSpanProcessor(exporter,
 		sdktrace.WithExportTimeout(5*time.Second),
 	)
