@@ -96,6 +96,19 @@ func (s *Server) inProjectScope(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// installLevel answers 403 when the caller is confined to one project. Wrap a
+// route whose data belongs to the whole install (infrastructure telemetry,
+// detection rules), which a project-bound key has no claim to.
+func (s *Server) installLevel(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, confined := boundProject(r.Context()); confined {
+			http.Error(w, "forbidden: api key is bound to one project", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // inIssueScope answers 404 for an issue of another project when the caller is
 // confined to one. It reads the {id} wildcard of the route it wraps.
 func (s *Server) inIssueScope(next http.HandlerFunc) http.HandlerFunc {
