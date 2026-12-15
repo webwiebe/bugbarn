@@ -138,7 +138,7 @@ func TestServeLogsStreamTailsTheStore(t *testing.T) {
 }
 
 // TestServeLogsIngestNDJSONLineTooLong covers the scanner error path: one line over the
-// scanner's token limit, under the body cap.
+// body cap is refused with 413.
 func TestServeLogsIngestNDJSONLineTooLong(t *testing.T) {
 	t.Parallel()
 
@@ -146,7 +146,7 @@ func TestServeLogsIngestNDJSONLineTooLong(t *testing.T) {
 	defer store.Close()
 	server := NewServer(nil, store, nil)
 
-	body := `{"message":"` + strings.Repeat("a", 200<<10) + `"}` + "\n"
+	body := `{"message":"` + strings.Repeat("a", 2<<20) + `"}` + "\n"
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/logs", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-ndjson")
@@ -154,7 +154,7 @@ func TestServeLogsIngestNDJSONLineTooLong(t *testing.T) {
 
 	server.serveLogsIngest(rr, req, "")
 
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("line over the scanner limit: got %d want %d body=%q", rr.Code, http.StatusBadRequest, rr.Body.String())
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("line over the body cap: got %d want %d body=%q", rr.Code, http.StatusRequestEntityTooLarge, rr.Body.String())
 	}
 }

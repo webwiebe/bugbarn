@@ -78,6 +78,8 @@ func (s *Server) readLogEntries(w http.ResponseWriter, body io.Reader, contentTy
 func (s *Server) readNDJSONLogs(w http.ResponseWriter, body io.Reader) ([]map[string]any, bool) {
 	var rawEntries []map[string]any
 	scanner := bufio.NewScanner(body)
+	// A line may be as long as the whole body; the body cap bounds it.
+	scanner.Buffer(make([]byte, 0, 64<<10), int(s.maxLogsBodyBytes()))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -94,6 +96,10 @@ func (s *Server) readNDJSONLogs(w http.ResponseWriter, body io.Reader) ([]map[st
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			http.Error(w, "log payload too large", http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
 		return nil, s.writeLogReadError(w, err)
 	}
 	return rawEntries, true
