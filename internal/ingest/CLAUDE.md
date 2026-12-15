@@ -2,7 +2,7 @@
 
 Covers `ingest`, `ingestproc`, `ingesthealth`, `ingestresp`, `queue`, `spool`, `worker`,
 `mutqueue` and `logparse`. Wiring is in `cmd/bugbarn/run_writer.go` (single-process and writer; `run` in `main.go` calls its phases)
-and `cmd/bugbarn/reader.go` (reader).
+and `cmd/bugbarn/reader.go` (reader). Both roles share the reporting start, the HTTP stack, the listener and the exit flush in `cmd/bugbarn/role_common.go`.
 
 ## Roles
 
