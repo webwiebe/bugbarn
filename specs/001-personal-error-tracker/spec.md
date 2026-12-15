@@ -182,6 +182,7 @@ As a user, I want releases, alerts, settings, issue resolution, source-map uploa
 - **FR-045**: `bb issue`, `events`, `resolve`, `reopen`, `mute` and `unmute` MUST read their flags on either side of the issue id, print help for `-h` and `--help`, and refuse a second id. Tests: `cmd/bb/issue_args_test.go`.
 - **FR-046**: `bb` MUST report to BugBarn only faults of BugBarn or of itself (a 5xx answer, a failed transport, an unreadable or contradictory answer), and MUST NOT report usage mistakes, unknown projects, 4xx answers or expired key requests. Tests: `cmd/bb/telemetry_test.go`.
 - **FR-047**: Resolving or reopening an issue MUST end its mute, so a "forever" mute does not survive a resolve and keep the issue from regressing when the error returns. Tests: `internal/storage/issues_resolve_mute_test.go::TestResolveAndReopenEndAForeverMute`.
+- **FR-050**: `bb logs -f` MUST keep the stream open until the user interrupts it or the server closes it; the 30 s request timeout of the other commands MUST NOT apply to it. Tests: `cmd/bb/stream_timeout_test.go::TestOpenStreamIsNotCutByTheRequestTimeout`.
 
 ### Non-Functional Requirements
 
