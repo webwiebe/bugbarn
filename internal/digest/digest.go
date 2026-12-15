@@ -40,6 +40,16 @@ type Config struct {
 	ProjectBudget time.Duration
 	// MailBudget caps mails per day; nil sends without a cap.
 	MailBudget MailBudget
+	// Marks keeps the time of the last run across a restart, so a writer that
+	// restarts inside the digest hour does not send the digest again. Nil keeps
+	// it in memory only.
+	Marks RunMarks
+}
+
+// RunMarks persists when the scheduler last ran.
+type RunMarks interface {
+	LastRun(ctx context.Context) (time.Time, error)
+	RecordRun(ctx context.Context, at time.Time) error
 }
 
 // MailBudget caps the mails of a day.
