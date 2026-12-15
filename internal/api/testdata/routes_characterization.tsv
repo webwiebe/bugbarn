@@ -1173,7 +1173,7 @@ none	OPTIONS	/api/v1/monitors/nope		=>	204	acam=GET, POST, PUT, PATCH, DELETE, O
 full	OPTIONS	/api/v1/monitors/nope		=>	204	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS
 full	GET	/api/v1/detection/rules		=>	200	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=application/json	json=rules
 none	GET	/api/v1/detection/rules		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=unauthorized
-read	GET	/api/v1/detection/rules		=>	200	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=application/json	json=rules
+read	GET	/api/v1/detection/rules		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: api key is bound to one project
 ingestkey	GET	/api/v1/detection/rules		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: ingest-only key cannot access this endpoint
 session	GET	/api/v1/detection/rules		=>	200	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=application/json	json=rules
 full	POST	/api/v1/detection/rules		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
@@ -1384,7 +1384,7 @@ none	OPTIONS	/api/v1/analytics/dropout		=>	204	acam=GET, POST, PUT, PATCH, DELET
 full	OPTIONS	/api/v1/analytics/dropout		=>	204	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS
 full	GET	/api/v1/telemetry/security		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 none	GET	/api/v1/telemetry/security		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=unauthorized
-read	GET	/api/v1/telemetry/security		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
+read	GET	/api/v1/telemetry/security		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: api key is bound to one project
 ingestkey	GET	/api/v1/telemetry/security		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: ingest-only key cannot access this endpoint
 session	GET	/api/v1/telemetry/security		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 full	POST	/api/v1/telemetry/security		=>	503	ct=application/json	json=accepted,reason,retryable
@@ -1398,7 +1398,7 @@ none	OPTIONS	/api/v1/telemetry/security		=>	405	allow=GET, POST	ct=text/plain; c
 full	OPTIONS	/api/v1/telemetry/security		=>	405	allow=GET, POST	ct=text/plain; charset=utf-8	body=method not allowed
 full	GET	/api/v1/telemetry/hosts		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 none	GET	/api/v1/telemetry/hosts		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=unauthorized
-read	GET	/api/v1/telemetry/hosts		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
+read	GET	/api/v1/telemetry/hosts		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: api key is bound to one project
 ingestkey	GET	/api/v1/telemetry/hosts		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: ingest-only key cannot access this endpoint
 session	GET	/api/v1/telemetry/hosts		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 full	POST	/api/v1/telemetry/hosts		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
@@ -1412,7 +1412,7 @@ none	OPTIONS	/api/v1/telemetry/hosts		=>	204	acam=GET, POST, PUT, PATCH, DELETE,
 full	OPTIONS	/api/v1/telemetry/hosts		=>	204	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS
 full	GET	/api/v1/telemetry/hosts/{host}/metrics		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 none	GET	/api/v1/telemetry/hosts/nope/metrics		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=unauthorized
-read	GET	/api/v1/telemetry/hosts/{host}/metrics		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
+read	GET	/api/v1/telemetry/hosts/{host}/metrics		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: api key is bound to one project
 ingestkey	GET	/api/v1/telemetry/hosts/nope/metrics		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: ingest-only key cannot access this endpoint
 session	GET	/api/v1/telemetry/hosts/{host}/metrics		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 full	POST	/api/v1/telemetry/hosts/nope/metrics		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
@@ -1426,7 +1426,7 @@ none	OPTIONS	/api/v1/telemetry/hosts/nope/metrics		=>	204	acam=GET, POST, PUT, P
 full	OPTIONS	/api/v1/telemetry/hosts/nope/metrics		=>	204	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS
 full	GET	/api/v1/telemetry/hosts/{host}/series		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 none	GET	/api/v1/telemetry/hosts/nope/series		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=unauthorized
-read	GET	/api/v1/telemetry/hosts/{host}/series		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
+read	GET	/api/v1/telemetry/hosts/{host}/series		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: api key is bound to one project
 ingestkey	GET	/api/v1/telemetry/hosts/nope/series		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: ingest-only key cannot access this endpoint
 session	GET	/api/v1/telemetry/hosts/{host}/series		=>	503	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=telemetry is not configured on this server
 full	POST	/api/v1/telemetry/hosts/nope/series		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
