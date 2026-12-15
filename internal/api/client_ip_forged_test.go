@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"sync"
+	"time"
 	"testing"
 )
 
@@ -51,5 +52,20 @@ func TestOverRateLimitIsSafeAcrossGoroutines(t *testing.T) {
 	wg.Wait()
 	if !s.overRateLimit(&s.loginLimiter, "203.0.113.9", loginRateLimit) {
 		t.Fatal("1,601 hits in one window did not exceed the limit")
+	}
+}
+
+func TestPurgeStaleAttemptsKeepsTheCurrentWindow(t *testing.T) {
+	t.Parallel()
+	var limiter sync.Map
+	now := time.Now()
+	limiter.Store("old", &loginAttempt{windowStart: now.Add(-2 * loginRateWindow)})
+	limiter.Store("new", &loginAttempt{windowStart: now})
+	purgeStaleAttempts(&limiter, now.Add(-loginRateWindow))
+	if _, ok := limiter.Load("old"); ok {
+		t.Error("the stale entry was kept")
+	}
+	if _, ok := limiter.Load("new"); !ok {
+		t.Error("the current entry was dropped")
 	}
 }

@@ -52,26 +52,28 @@ func (a *loginAttempt) stale(cutoff time.Time) bool {
 	return a.windowStart.Before(cutoff)
 }
 
+// purgeStaleAttempts drops the entries whose window started before cutoff.
+func purgeStaleAttempts(limiter *sync.Map, cutoff time.Time) {
+	limiter.Range(func(key, value any) bool {
+		if a, ok := value.(*loginAttempt); ok && a.stale(cutoff) {
+			limiter.Delete(key)
+		}
+		return true
+	})
+}
+
 // cleanupLoginLimiter periodically removes stale IP entries from the rate limiters.
 func (s *Server) cleanupLoginLimiter(ctx context.Context) {
 	ticker := time.NewTicker(loginCleanupFreq)
 	defer ticker.Stop()
-	purge := func(limiter *sync.Map, cutoff time.Time) {
-		limiter.Range(func(key, value any) bool {
-			if a, ok := value.(*loginAttempt); ok && a.stale(cutoff) {
-				limiter.Delete(key)
-			}
-			return true
-		})
-	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			cutoff := time.Now().Add(-loginRateWindow)
-			purge(&s.loginLimiter, cutoff)
-			purge(&s.setupLimiter, cutoff)
+			purgeStaleAttempts(&s.loginLimiter, cutoff)
+			purgeStaleAttempts(&s.setupLimiter, cutoff)
 		}
 	}
 }
