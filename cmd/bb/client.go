@@ -185,7 +185,9 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, body any) (
 
 // openStream opens a long-lived GET (the log stream) under a span and hands the
 // open body to the caller, who must close it. A status other than 200 is an
-// error.
+// error. The stream runs on a copy of the client without the request timeout:
+// that timeout covers reading the body, so it would end a followed stream after
+// 30 seconds.
 func (c *Client) openStream(ctx context.Context, path string) (io.ReadCloser, error) {
 	ctx, span := startSpan(ctx, http.MethodGet, path)
 	defer span.End()
@@ -195,7 +197,9 @@ func (c *Client) openStream(ctx context.Context, path string) (io.ReadCloser, er
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
-	resp, err := c.http.Do(req)
+	streamHTTP := *c.http
+	streamHTTP.Timeout = 0
+	resp, err := streamHTTP.Do(req)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return nil, fault(fmt.Errorf("stream connect: %w", err))
