@@ -19,6 +19,8 @@ type LogQuery struct {
 	From, To time.Time
 	Attrs    []LogAttrFilter
 	BeforeID int64
+	// AfterID keeps entries with a higher id: the live tail asks for what is new.
+	AfterID int64
 }
 
 // LogHistogramBucket counts the entries of one time bucket per level name.

@@ -308,6 +308,7 @@ esac
 - **FR-607**: Login and session writes on a reader MUST reach the writer. Issues: none found. Tests: `internal/api/reader_mode_test.go::TestReaderModeLoginAndValidate`, `::TestReaderModeRefreshDelegatesToWriter`.
 - **FR-608**: Reader-to-writer internal session endpoints MUST reject unsigned requests. Issues: none found. Tests: `internal/api/reader_mode_test.go::TestInternalSessionEndpointsRejectUnsigned`.
 - **FR-609**: The writer MUST run as a single `Recreate` pod and readers as a `RollingUpdate` set, so reader rollouts drop no requests. Issues: none found. Gate: `deploy/k8s/production/writer-deployment.yaml`, `deploy/k8s/production/reader-deployment.yaml`.
+- **FR-610**: `GET /api/v1/logs/stream` MUST deliver the logs the writer stores to a stream opened on a reader. The stream reads new `log_entries` rows from the shared database once a second and starts after the newest stored entry; it does not depend on an in-process hub, which a reader never fed. A store that cannot be read answers 5xx before the stream opens. Tests: `internal/api/logs_stream_test.go::TestServeLogsStreamTailsTheStore`.
 
 ### Non-Functional Requirements
 

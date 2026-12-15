@@ -53,7 +53,6 @@ internal/
     alert/            Alert evaluation and delivery (webhook, email)
     digest/           Periodic project summaries (mail, webhook)
     analytics/        Analytics types, queries and the rollup worker
-    logstream/        SSE fan-out for live log tailing
     silence/          Writer-only rules for projects that go quiet; mails when a project's sender stops
     monitorwatch/     Writer-only detector that turns missed or failed monitor check-ins into issues
     cronexpr/         5-field cron parsing and next-run times for monitor schedules
