@@ -125,7 +125,13 @@ func (s *ProjectStore) ensure(ctx context.Context, slug string, create func() (d
 	if s.db == nil {
 		return domain.Project{}, apperr.NotFound("project not found (read-only)", nil)
 	}
-	return create()
+	created, err := create()
+	if errors.Is(err, apperr.ErrConflict) {
+		// A concurrent first event for the same slug created it between our
+		// lookup and the insert; the project exists now, so return it.
+		return s.ProjectBySlug(ctx, slug)
+	}
+	return created, err
 }
 
 // DeleteProject removes the project and all related rows. Child rows are
