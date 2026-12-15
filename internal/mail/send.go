@@ -230,7 +230,12 @@ func writeMessage(client *smtp.Client, from string, to []string, msg []byte) err
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
+	// The server accepted the message with its reply to the end of DATA. QUIT
+	// only ends the session: an error here (a dropped connection, a 421) leaves
+	// the delivery as it is, and reporting it would make the caller retry and
+	// send the mail twice. The deferred Close in sendMail ends the connection.
+	_ = client.Quit()
+	return nil
 }
 
 // sendFailure is what one failed send attempt comes to: a low-cardinality
