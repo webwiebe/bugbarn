@@ -165,7 +165,9 @@ func (s *Server) refreshCSRFCookie(w http.ResponseWriter, r *http.Request, using
 // returns the request augmented with the resolved IDs in its context. It returns
 // false after writing the error response when the project the request names
 // cannot be resolved.
-func (s *Server) resolveProjectScope(w http.ResponseWriter, r *http.Request, usingSession, usingAPIKey bool, apiKeyProjectID int64) (*http.Request, bool) {
+func (s *Server) resolveProjectScope(
+	w http.ResponseWriter, r *http.Request, usingSession, usingAPIKey bool, apiKeyProjectID int64,
+) (*http.Request, bool) {
 	resolvedProjectID, err := s.resolveProjectID(r, usingSession, usingAPIKey, apiKeyProjectID)
 	if err != nil {
 		if errors.Is(err, apperr.ErrNotFound) {
@@ -233,7 +235,9 @@ func (s *Server) headerProjectID(r *http.Request, slug string) (int64, error) {
 
 // resolveProjectID derives the request's effective project ID from the
 // X-BugBarn-Project header, the API key, or the session/default fallbacks.
-func (s *Server) resolveProjectID(r *http.Request, usingSession, usingAPIKey bool, apiKeyProjectID int64) (int64, error) {
+func (s *Server) resolveProjectID(
+	r *http.Request, usingSession, usingAPIKey bool, apiKeyProjectID int64,
+) (int64, error) {
 	var resolvedProjectID int64
 	if slug := r.Header.Get("X-BugBarn-Project"); slug != "" {
 		id, err := s.headerProjectID(r, slug)
