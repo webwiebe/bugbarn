@@ -64,6 +64,10 @@ type Spool struct {
 	file    *os.File
 	path    string
 	pending atomic.Int64 // records appended but not yet acked
+	acked   atomic.Int64 // byte offset the cursor has reached
+	// maxBacklog caps the bytes appended but not yet acked. Past it Forward
+	// answers 429 spool_full, so a writer that stays down cannot fill the disk.
+	maxBacklog int64
 
 	// resolveSlug maps an ingest API key to the slug of the project it is
 	// scoped to, or "" when the key carries no project binding (static
@@ -82,7 +86,10 @@ const (
 	spoolFileName       = "forward.ndjson"
 	spoolCursorFileName = "forward-cursor.json"
 	defaultRotateBytes  = 64 * 1024 * 1024
+	defaultMaxBacklog   = 1024 * 1024 * 1024
 )
+
+var errSpoolFull = errors.New("spool backlog is full")
 
 // Canonical (http.Header.Get) forms of the ingest headers we key the spooled
 // record's header map by.
@@ -129,7 +136,7 @@ func NewSpool(dir, writerURL string, maxBodyBytes int64, logger *slog.Logger) (*
 	if err != nil {
 		return nil, err
 	}
-	return &Spool{
+	return (&Spool{
 		dir:         dir,
 		sink:        &httpSink{writerURL: writerURL, client: &http.Client{Timeout: 5 * time.Second}, logger: logger},
 		maxBodyByte: maxBodyBytes,
@@ -137,7 +144,25 @@ func NewSpool(dir, writerURL string, maxBodyBytes int64, logger *slog.Logger) (*
 		logger:      logger,
 		file:        file,
 		path:        path,
-	}, nil
+		maxBacklog:  defaultMaxBacklog,
+	}).restore()
+}
+
+// restore reads what a previous process left on disk: the cursor, and the
+// records still behind it, so Pending starts at the backlog instead of at zero
+// and the drain does not take it negative.
+func (s *Spool) restore() (*Spool, error) {
+	offset, err := readCursor(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	n, err := countRecords(s.path, offset)
+	if err != nil {
+		return nil, err
+	}
+	s.acked.Store(offset)
+	s.pending.Store(n)
+	return s, nil
 }
 
 // NewRedisSpool is like NewSpool but drains the spool to a
@@ -155,7 +180,7 @@ func NewRedisSpool(dir string, q *queue.RedisQueue, maxBodyBytes int64, logger *
 	if err != nil {
 		return nil, err
 	}
-	return &Spool{
+	return (&Spool{
 		dir:         dir,
 		sink:        &queueSink{queue: q, logger: logger},
 		maxBodyByte: maxBodyBytes,
@@ -163,7 +188,8 @@ func NewRedisSpool(dir string, q *queue.RedisQueue, maxBodyBytes int64, logger *
 		logger:      logger,
 		file:        file,
 		path:        path,
-	}, nil
+		maxBacklog:  defaultMaxBacklog,
+	}).restore()
 }
 
 // Forward captures the request body and headers, appends to the spool, and
@@ -212,6 +238,11 @@ func (s *Spool) Forward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.append(rec); err != nil {
+		if errors.Is(err, errSpoolFull) {
+			s.logger.Warn("spool forward refused: backlog is full", "max_backlog_bytes", s.maxBacklog)
+			ingestresp.WriteDropped(w, ingestresp.DropSpoolFull)
+			return
+		}
 		s.logger.Error("spool forward append failed", "error", err)
 		ingestresp.WriteDropped(w, ingestresp.DropUnavailable)
 		return
@@ -227,6 +258,15 @@ func (s *Spool) append(rec spooledRequest) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.maxBacklog > 0 {
+		info, err := s.file.Stat()
+		if err != nil {
+			return err
+		}
+		if info.Size()-s.acked.Load() >= s.maxBacklog {
+			return errSpoolFull
+		}
+	}
 	if _, err := s.file.Write(append(payload, '\n')); err != nil {
 		return err
 	}
@@ -268,7 +308,7 @@ func (s *Spool) drainStep(ctx context.Context) {
 		return
 	}
 
-	records, newOffset, err := readRecords(s.path, offset)
+	records, newOffset, err := readRecordsLimit(s.path, offset, drainBatchRecords)
 	if err != nil {
 		s.logger.Error("spool drain read records", "error", err)
 		sleepCtx(ctx, drainErrBackoff)
@@ -319,7 +359,9 @@ func (s *Spool) drainBatch(ctx context.Context, records []spooledRequestAt, from
 func (s *Spool) advance(ctx context.Context, records []spooledRequestAt, from int64) (failed int, fwdErr, curErr error) {
 	ackedTo, failed, fwdErr := s.drainBatch(ctx, records, from)
 	if ackedTo > from {
-		curErr = writeCursor(s.dir, ackedTo)
+		if curErr = writeCursor(s.dir, ackedTo); curErr == nil {
+			s.acked.Store(ackedTo)
+		}
 	}
 	return failed, fwdErr, curErr
 }
@@ -336,7 +378,7 @@ func (s *Spool) DrainOnce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		records, _, err := readRecords(s.path, offset)
+		records, _, err := readRecordsLimit(s.path, offset, drainBatchRecords)
 		if err != nil {
 			return err
 		}
@@ -388,6 +430,7 @@ func (s *Spool) maybeRotateLocked(currentEnd int64) error {
 	if err := resetCursor(s.dir); err != nil {
 		return err
 	}
+	s.acked.Store(0)
 	file, err := openSpoolFile(s.path)
 	if err != nil {
 		return err
