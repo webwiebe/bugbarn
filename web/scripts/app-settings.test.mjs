@@ -185,6 +185,35 @@ test("deleting a project asks for confirmation, then deletes it", async () => {
   delete routes["DELETE /api/v1/projects/"];
 });
 
+test("deleting the selected project clears the scope and its stored key", async () => {
+  const core = await import("../src/core.ts");
+  const btn = await open("[data-delete-project]");
+  const slug = btn.dataset.deleteProject;
+  core.state.currentProject = slug;
+  win.localStorage.setItem(core.projectKey, slug);
+  win.confirm = () => true;
+  globalThis.confirm = win.confirm;
+  click(btn);
+  await settleAll();
+  assert.equal(core.state.currentProject, "__all");
+  assert.equal(win.localStorage.getItem(core.projectKey), null);
+});
+
+test("deleting a project other than the selected one keeps the scope", async () => {
+  const core = await import("../src/core.ts");
+  const btn = await open("[data-delete-project]");
+  core.state.currentProject = "someone-else";
+  win.localStorage.setItem(core.projectKey, "someone-else");
+  win.confirm = () => true;
+  globalThis.confirm = win.confirm;
+  click(btn);
+  await settleAll();
+  assert.equal(core.state.currentProject, "someone-else");
+  assert.equal(win.localStorage.getItem(core.projectKey), "someone-else");
+  core.state.currentProject = "__all";
+  win.localStorage.removeItem(core.projectKey);
+});
+
 const withUngrouped = () => {
   routes["GET /api/v1/projects"] = () => ({ projects: [
     { id: 1, slug: "web", name: "Web", status: "active", group_id: 1, issue_count: 1, event_count: 1, log_count: 0 },
@@ -218,6 +247,21 @@ test("groups can be created, filled, emptied and deleted", async () => {
   click(q("[data-delete-group]"));
   await settleAll();
   assert.equal(callsTo("DELETE", "/api/v1/groups/frontend").length >= 1, true);
+});
+
+test("deleting the selected group clears the group scope and its stored key", async () => {
+  const core = await import("../src/core.ts");
+  withUngrouped();
+  const btn = await open("[data-delete-group]");
+  const slug = btn.dataset.deleteGroup;
+  core.state.currentGroup = slug;
+  win.localStorage.setItem(core.groupKey, slug);
+  win.confirm = () => true;
+  globalThis.confirm = win.confirm;
+  click(btn);
+  await settleAll();
+  assert.equal(core.state.currentGroup, null);
+  assert.equal(win.localStorage.getItem(core.groupKey), null);
 });
 
 test("group failures are flashed", async () => {

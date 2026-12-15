@@ -1,7 +1,7 @@
 // Settings mutations: every approve, delete, create and save the Settings view
 // offers, run through runSettingsAction (busy button, flash, reload, error flash).
 import { errorMessage } from "./format.js";
-import { state, showFlash } from "./core.js";
+import { state, showFlash, projectKey, groupKey } from "./core.js";
 import { apiFetch, postJson } from "./http.js";
 import { projectSlug } from "./records.js";
 import { checkPendingProjects } from "./views-projects.js";
@@ -100,6 +100,12 @@ export async function deleteProject(slug: string, btn?: HTMLButtonElement): Prom
         const body = await res.json().catch(() => ({})) as Record<string, string>;
         return body.error ?? "";
       });
+      // A deleted project left selected would scope every request to a slug no
+      // project has, and the next load would restore it from localStorage.
+      if (state.currentProject === slug) {
+        state.currentProject = "__all";
+        localStorage.removeItem(projectKey);
+      }
       window.funnelbarn?.track("project_deleted", { slug });
     },
     success: `Project "${slug}" deleted.`,
@@ -122,7 +128,13 @@ export function createGroup(name: string): Promise<void> {
 export async function deleteGroup(slug: string): Promise<void> {
   if (!confirm(`Delete group "${slug}"? Projects will be ungrouped but not deleted.`)) return;
   await runSettingsAction({
-    request: () => sendDelete(`/api/v1/groups/${encodeURIComponent(slug)}`),
+    request: async () => {
+      await sendDelete(`/api/v1/groups/${encodeURIComponent(slug)}`);
+      if (state.currentGroup === slug) {
+        state.currentGroup = null;
+        localStorage.removeItem(groupKey);
+      }
+    },
     success: `Group "${slug}" deleted.`,
     failure: "Delete group failed",
   });
