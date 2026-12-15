@@ -295,6 +295,22 @@ func setPageViewEnvironment(props map[string]string, field string) {
 	}
 }
 
+// pageViewPayload is the body of a page view collect call.
+type pageViewPayload struct {
+	Pathname         string            `json:"pathname"`
+	Hostname         string            `json:"hostname"`
+	Referrer         string            `json:"referrer"`
+	VisitorID        string            `json:"visitorId"`
+	SessionID        string            `json:"sessionId"`
+	ScreenWidth      int               `json:"screenWidth"`
+	Duration         int64             `json:"duration"`
+	MaxScrollPct     int               `json:"maxScrollPct"`
+	InteractionCount int               `json:"interactionCount"`
+	ExitPathname     string            `json:"exitPathname"`
+	Props            map[string]string `json:"props"`
+	Environment      string            `json:"environment"`
+}
+
 func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
@@ -302,20 +318,7 @@ func (s *Server) collectPageView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var payload struct {
-		Pathname         string            `json:"pathname"`
-		Hostname         string            `json:"hostname"`
-		Referrer         string            `json:"referrer"`
-		VisitorID        string            `json:"visitorId"`
-		SessionID        string            `json:"sessionId"`
-		ScreenWidth      int               `json:"screenWidth"`
-		Duration         int64             `json:"duration"`
-		MaxScrollPct     int               `json:"maxScrollPct"`
-		InteractionCount int               `json:"interactionCount"`
-		ExitPathname     string            `json:"exitPathname"`
-		Props            map[string]string `json:"props"`
-		Environment      string            `json:"environment"`
-	}
+	var payload pageViewPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
