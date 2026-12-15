@@ -75,15 +75,18 @@ export function createTransport(apiKey: string, endpoint = DEFAULT_ENDPOINT, pro
     }
 
     flushInFlight = (async () => {
+      // Each event is sent on its own. One the server rejects or the network
+      // drops is lost alone, like a failed check-in, and never takes the rest
+      // of its batch down with it.
       for (const event of batch) {
-        const response = await fetch(resolveUrl(endpoint), {
-          method: "POST",
-          headers: requestHeaders(),
-          body: JSON.stringify(event),
-        });
-
-        if (!response.ok) {
-          throw new Error(`BugBarn transport failed with ${response.status}`);
+        try {
+          await fetch(resolveUrl(endpoint), {
+            method: "POST",
+            headers: requestHeaders(),
+            body: JSON.stringify(event),
+          });
+        } catch {
+          // dropped
         }
       }
     })();
