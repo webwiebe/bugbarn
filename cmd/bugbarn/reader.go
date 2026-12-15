@@ -17,7 +17,6 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/config"
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
 	"github.com/wiebe-xyz/bugbarn/internal/keytouch"
-	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 	"github.com/wiebe-xyz/bugbarn/internal/queue"
 	"github.com/wiebe-xyz/bugbarn/internal/sessionstore"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
@@ -233,7 +232,6 @@ func newReaderServer(cfg config.Config, p readerParts) (*api.Server, func()) {
 	shipForeignHeaderLines(handler, cfg, "reader")
 
 	apiServer := api.NewServerWithAuth(handler, p.store, p.logins.users, p.logins.sessions, cfg.AllowedOrigins, p.logger)
-	apiServer.SetLogHub(logstream.NewHub())
 	apiServer.Apply(apiOptions(cfg))
 	// Readers authorize telemetry and forward it; the writer stores it.
 	apiServer.SetTelemetry(nil, cfg.Telemetry.Project)

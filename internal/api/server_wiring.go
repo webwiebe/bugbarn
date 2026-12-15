@@ -3,7 +3,6 @@ package api
 import (
 	"github.com/wiebe-xyz/bugbarn/internal/digest"
 	"github.com/wiebe-xyz/bugbarn/internal/ingesthealth"
-	"github.com/wiebe-xyz/bugbarn/internal/logstream"
 	"github.com/wiebe-xyz/bugbarn/internal/mutqueue"
 	monitorsvc "github.com/wiebe-xyz/bugbarn/internal/service/monitors"
 	projectsvc "github.com/wiebe-xyz/bugbarn/internal/service/projects"
@@ -31,11 +30,6 @@ func (s *Server) SetMaxSourceMapBytes(n int64) {
 func (s *Server) SetDigest(cfg digest.Config, store digest.Store) {
 	s.digestConfig = &cfg
 	s.digestStore = store
-}
-
-// SetLogHub wires the in-memory log streaming hub into the server.
-func (s *Server) SetLogHub(h *logstream.Hub) {
-	s.logHub = h
 }
 
 // SetWorkerStatus wires the background worker's health status into the server

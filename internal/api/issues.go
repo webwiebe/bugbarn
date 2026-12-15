@@ -59,9 +59,12 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	// Accept project_slug query param as a fallback for the X-BugBarn-Project header.
 	// This lets the CLI and other clients filter by project without needing to set the header.
 	if slug := q.Get("project_slug"); slug != "" && r.Header.Get("X-BugBarn-Project") == "" {
-		if proj, err := s.projects.Ensure(r.Context(), slug); err == nil {
-			r = r.WithContext(domain.WithProjectID(r.Context(), proj.ID))
+		proj, err := s.projects.Lookup(r.Context(), slug)
+		if err != nil {
+			writeServiceError(w, err)
+			return
 		}
+		r = r.WithContext(domain.WithProjectID(r.Context(), proj.ID))
 	}
 
 	filter, requestedLimit := buildIssueFilter(q)
