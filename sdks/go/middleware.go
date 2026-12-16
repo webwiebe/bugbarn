@@ -13,10 +13,10 @@ func RecoverMiddleware(next http.Handler) http.Handler {
 		defer func() {
 			if rec := recover(); rec != nil {
 				stack := debug.Stack()
-				env := buildPanicEnvelope(rec, stack)
 				mu.Lock()
-				t := tp
+				t, o := tp, opts
 				mu.Unlock()
+				env := buildPanicEnvelope(rec, stack, captureOpts{release: o.Release, environment: o.Environment})
 				if t != nil {
 					t.enqueue(env)
 					// Best-effort flush with short timeout so the event is sent

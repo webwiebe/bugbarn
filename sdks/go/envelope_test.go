@@ -78,7 +78,7 @@ func TestBuildMessageEnvelope(t *testing.T) {
 
 func TestBuildPanicEnvelope(t *testing.T) {
 	stack := []byte("goroutine 1 [running]:\nmain.main()\n\t/app/main.go:10 +0x40\n")
-	env := buildPanicEnvelope("oops", stack)
+	env := buildPanicEnvelope("oops", stack, captureOpts{})
 
 	if env.Exception.Type != "panic" {
 		t.Fatalf("expected type panic, got %s", env.Exception.Type)
@@ -98,5 +98,15 @@ func TestCaptureStacktrace(t *testing.T) {
 	}
 	if len(frames) == 0 {
 		t.Fatal("expected at least one frame")
+	}
+}
+
+func TestBuildPanicEnvelopeCarriesReleaseAndEnvironment(t *testing.T) {
+	env := buildPanicEnvelope("oops", nil, captureOpts{release: "1.2.3", environment: "production"})
+	if env.Attributes["release"] != "1.2.3" || env.Attributes["environment"] != "production" {
+		t.Fatalf("panic envelope lacks release or environment: %v", env.Attributes)
+	}
+	if bare := buildPanicEnvelope("oops", nil, captureOpts{}); bare.Attributes != nil {
+		t.Fatalf("no options should leave attributes unset, got %v", bare.Attributes)
 	}
 }
