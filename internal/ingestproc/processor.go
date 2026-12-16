@@ -129,6 +129,11 @@ func (p *Processor) PersistRecord(ctx context.Context, record spool.Record) Resu
 		persistCtx = domain.WithProjectID(ctx, proj.ID)
 	}
 
+	// A resolved Alertmanager notice closes its issue and stores no event.
+	if alertmanagerResolved(processed.Event) {
+		return p.resolveNotice(persistCtx, res, processed.Fingerprint)
+	}
+
 	// Annotate JS stack frames with original positions from stored source maps.
 	symCtx, symSpan := p.startSpan(persistCtx, spanSymbolicate)
 	processed.Event = worker.SymbolicateEvent(symCtx, processed.Event, p.store)
