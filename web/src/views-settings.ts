@@ -43,11 +43,17 @@ export async function loadSettings(): Promise<void> {
     state.aliases = listField<ApiAlias>(aliasesPayload, "aliases");
     state.keyRequests = keyRequestsPayload ? normalizeList<ApiKeyRequest>(keyRequestsPayload as Record<string, unknown>, "keyRequests") : [];
     renderProjectSwitcher();
-    if (state.currentRoute === "settings") renderSettingsView();
+    if (onSettingsOverview()) renderSettingsView();
   } catch (error) {
     state.settings = null;
-    if (state.currentRoute === "settings") renderSettingsView(error);
+    if (onSettingsOverview()) renderSettingsView(error);
   }
+}
+
+// The Volume tab renders itself (loadVolume); a settings reload must not draw
+// the overview over it.
+function onSettingsOverview(): boolean {
+  return state.currentRoute === "settings" && state.settingsTab !== "volume";
 }
 
 setSettingsReload(loadSettings);
