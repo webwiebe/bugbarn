@@ -30,6 +30,11 @@ const (
 	// stallAlertEvery is the least time between two out-of-hand reports from
 	// one process, so an ongoing stall files one issue and not one per command.
 	stallAlertEvery = time.Hour
+	// A depth probe that gives up reads nothing and loses nothing, so it only
+	// counts. Probes that gave up in probeHoursLimit separate hours within
+	// probeWindow are a disk that stays slow, and report (FR-725).
+	probeHoursLimit = 3
+	probeWindow     = 24 * time.Hour
 )
 
 var (
@@ -71,6 +76,7 @@ type stallTracker struct {
 	mu        sync.Mutex
 	now       func() time.Time
 	timeouts  []time.Time // timeouts inside timeoutWindow, oldest first
+	probeHrs  []time.Time // hours with a probe give-up inside probeWindow, oldest first
 	lastAlert time.Time
 }
 
@@ -94,7 +100,7 @@ func (s *stallTracker) observe(ctx context.Context, op string, d time.Duration, 
 	if stalled {
 		opStalls.Add(ctx, 1, attrs)
 	}
-	if !timedOut {
+	if !timedOut || isProbe(op) {
 		return
 	}
 	reason, recent, report := s.assess(true, false)
@@ -106,6 +112,13 @@ func (s *stallTracker) observe(ctx context.Context, op string, d time.Duration, 
 // gaveUp reports a command that failed with a transient error on its last
 // attempt: the queue stayed unreachable for the whole retry backoff.
 func (s *stallTracker) gaveUp(ctx context.Context, op string, d time.Duration, err error) {
+	if isProbe(op) {
+		reason, recent, report := s.assessProbe()
+		if report {
+			s.report(ctx, reason, op, d, recent, err)
+		}
+		return
+	}
 	reason, recent, report := s.assess(false, true)
 	if report {
 		s.report(ctx, reason, op, d, recent, err)
@@ -153,6 +166,33 @@ func (s *stallTracker) assess(timedOut, exhausted bool) (reason string, recent i
 	}
 	s.lastAlert = now
 	return reason, recent, true
+}
+
+// isProbe marks the read-only depth commands (Len, ProcessingLen, Oldest).
+func isProbe(op string) bool { return op == "llen" || op == "lindex" }
+
+// assessProbe records a probe give-up in the current hour and reports when
+// probes gave up in probeHoursLimit separate hours within probeWindow, at most
+// once per stallAlertEvery. recent is the number of such hours.
+func (s *stallTracker) assessProbe() (reason string, recent int, report bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	hour := now.Truncate(time.Hour)
+	if n := len(s.probeHrs); n == 0 || !s.probeHrs[n-1].Equal(hour) {
+		s.probeHrs = append(s.probeHrs, hour)
+	}
+	cut := 0
+	for cut < len(s.probeHrs) && now.Sub(s.probeHrs[cut]) >= probeWindow {
+		cut++
+	}
+	s.probeHrs = s.probeHrs[cut:]
+	recent = len(s.probeHrs)
+	if recent < probeHoursLimit || (!s.lastAlert.IsZero() && now.Sub(s.lastAlert) < stallAlertEvery) {
+		return "", recent, false
+	}
+	s.lastAlert = now
+	return "probes gave up in 3 separate hours within 24 h", recent, true
 }
 
 // isTimeout reports whether err is a timeout: a network timeout from the Redis
