@@ -15,7 +15,14 @@ test('FunnelBarn tag keeps its attributes', () => {
   assert.match(html, /data-recording="true"/);
 });
 
-test('BrandTrace tag carries the site key', () => {
+// The GitHub Pages build (SITE_BASE=/bugbarn/) is not an allow-listed BrandTrace origin (#304).
+const onPages = (process.env.SITE_BASE || '/') !== '/';
+
+test('BrandTrace tag carries the site key, except on the Pages build', () => {
+  if (onPages) {
+    assert.ok(!html.includes('brandtrace.net'), 'the Pages build must not load BrandTrace');
+    return;
+  }
   assert.match(html, /<script[^>]*src="https:\/\/brandtrace\.net\/sdk\.js"[^>]*data-site-key="[0-9a-f]{32}"/);
 });
 

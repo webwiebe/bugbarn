@@ -3,6 +3,9 @@
 // The key is the public browser key of project bugbarn-site, the one the dashboard gets
 // from /api/v1/runtime-config. The previous key stopped being accepted (#304).
 // BrandTrace records AI-bot and first-paint traffic; its site key is public and allow-listed per origin (brandtrace#2121).
+// The GitHub Pages build (served under a base path) leaves the tag out: that origin is not allow-listed
+// and BrandTrace answers 403. The same docs are tracked on bugbarn.wiebe.xyz (#304).
+const onPages = import.meta.env.BASE_URL !== '/';
 ---
 <script is:inline
   src="https://funnelbarn.wiebe.xyz/sdk.js"
@@ -10,11 +13,13 @@
   data-recording="true"
   defer
 ></script>
+{!onPages && (
 <script is:inline
   src="https://brandtrace.net/sdk.js"
   data-site-key="d0d3d8af13d84de2901241faca05430b"
   async
 ></script>
+)}
 <script>
   declare global {
     interface Window {

@@ -147,7 +147,7 @@ steps:
         # the content state the first build left behind (#312).
         rm -rf .astro dist
         SITE_BASE=/bugbarn/ pnpm run build
-        SITE_BASE=/bugbarn/ node --test tests/base-path.test.mjs
+        SITE_BASE=/bugbarn/ node --test tests/base-path.test.mjs tests/tracking.test.mjs
 
   - name: node-sdk-ts
     image: bash
