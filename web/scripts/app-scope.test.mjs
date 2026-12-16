@@ -27,7 +27,7 @@ test("a star puts a project under Favourites, and the choice survives a reload o
   type(id("project-picker-filter"), "");
   click(q("#project-picker-list [data-favourite='web']"));
   const rows = qa("#project-picker-list .picker-section-label, #project-picker-list [data-pick-project]");
-  assert.deepEqual(rows.map((r) => r.dataset.pickProject ?? r.textContent), ["__all", "Favourites", "web", "Projects", "api"]);
+  assert.deepEqual(rows.map((r) => r.dataset.pickProject ?? r.textContent), ["__all", "Groups", "Favourites", "web", "Projects", "api"]);
   assert.equal(q("#project-picker-list [data-favourite='web']").getAttribute("aria-pressed"), "true");
   assert.equal(win.localStorage.getItem("bugbarn_favourite_projects"), '["web"]');
   click(q("#project-picker-list [data-favourite='web']"));
@@ -36,11 +36,12 @@ test("a star puts a project under Favourites, and the choice survives a reload o
 });
 
 test("Enter in the search field picks the first match", async () => {
-  type(id("project-picker-filter"), "we");
+  // "ap" matches only the API project; "we" also matches the Frontend group, which lists first.
+  type(id("project-picker-filter"), "ap");
   key(id("project-picker-filter"), "Enter");
   await settleAll();
   assert.equal(id("project-picker-dropdown").hidden, true);
-  assert.equal(win.localStorage.getItem("bugbarn_project"), "web");
+  assert.equal(win.localStorage.getItem("bugbarn_project"), "api");
 });
 
 test("picking a project scopes issue requests with the project header and loads environments", async () => {

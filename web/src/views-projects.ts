@@ -27,8 +27,14 @@ import { compareByName, matchesSearch, orderProjects, parseFavourites, toggleFav
 
 export async function loadProjects(): Promise<void> {
   try {
-    const payload = await fetchJson("/api/v1/projects", true);
+    const [payload, groupsPayload] = await Promise.all([
+      fetchJson("/api/v1/projects", true),
+      // The picker lists groups on every route, so they load here and not only
+      // with the Settings screen. A failure leaves the groups as they were.
+      fetchJson("/api/v1/groups", true).catch(() => null),
+    ]);
     state.projects = payload ? normalizeList<ApiProject>(payload, "projects") : [];
+    if (groupsPayload) state.groups = (groupsPayload as { groups?: ApiProjectGroup[] }).groups ?? [];
   } catch {
     state.projects = [];
   }
@@ -245,15 +251,18 @@ function updatePendingBadge(count: number): void {
 }
 
 export async function loadEnvironments(): Promise<void> {
+  const project = state.currentProject;
   try {
     const payload = await fetchJson("/api/v1/facets/attributes.environment", true);
+    // The answer is for the project that was selected when it was asked.
+    if (state.currentProject !== project) return;
     const raw = payload as Record<string, unknown>;
     const envs = Array.isArray(raw?.["values"]) ? (raw["values"] as string[]) : [];
     const defaulted = defaultToProduction(envs);
     renderEnvSwitcher(envs);
     if (defaulted) void refreshAll();
   } catch {
-    renderEnvSwitcher([]);
+    if (state.currentProject === project) renderEnvSwitcher([]);
   }
 }
 
