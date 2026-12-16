@@ -20,6 +20,12 @@ function inBuild(path) {
 
 test(`every root-relative path resolves under ${base}/`, () => {
   const pages = readdirSync(dist, { recursive: true }).filter((f) => f.endsWith('.html'));
+  // Every docs markdown file is a page, so a build that lost the docs collection
+  // (#312) fails here with the count instead of passing on the landing pages.
+  const docsDir = fileURLToPath(new URL('../src/content/docs/', import.meta.url));
+  const docsCount = readdirSync(docsDir, { recursive: true }).filter((f) => f.endsWith('.md')).length;
+  const docsPages = pages.filter((f) => f.replaceAll('\\', '/').startsWith('docs/')).length;
+  assert.ok(docsPages >= docsCount, `the build has ${docsPages} docs pages for ${docsCount} docs files (${pages.length} pages in all)`);
   assert.ok(pages.length > 5, `expected the built pages, got ${pages.length}`);
 
   const broken = [];
