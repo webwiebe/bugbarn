@@ -1063,10 +1063,10 @@ none	GET	/api/v1/apikeys		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=
 read	GET	/api/v1/apikeys		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: read-only key cannot access this endpoint
 ingestkey	GET	/api/v1/apikeys		=>	403	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=forbidden: ingest-only key cannot access this endpoint
 session	GET	/api/v1/apikeys		=>	200	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=application/json	json=apiKeys,revokedSetupKeys
-full	POST	/api/v1/apikeys		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
-full	PUT	/api/v1/apikeys		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
-full	PATCH	/api/v1/apikeys		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
-full	DELETE	/api/v1/apikeys		=>	405	allow=GET, HEAD	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
+full	POST	/api/v1/apikeys		=>	400	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=invalid JSON body: want {"name": "...", "project": "slug", "scope": "full|ingest|read"}
+full	PUT	/api/v1/apikeys		=>	405	allow=GET, HEAD, POST	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
+full	PATCH	/api/v1/apikeys		=>	405	allow=GET, HEAD, POST	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
+full	DELETE	/api/v1/apikeys		=>	405	allow=GET, HEAD, POST	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed
 none	DELETE	/api/v1/apikeys		=>	401	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=unauthorized
 full	GET	/api/v1/apikeys/		=>	404	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=404 page not found
 full	GET	/api/v1/apikeys/zzz		=>	405	allow=DELETE	acam=GET, POST, PUT, PATCH, DELETE, OPTIONS	ct=text/plain; charset=utf-8	body=method not allowed

@@ -85,6 +85,8 @@ type APIKeyStore interface {
 	TouchAPIKey(ctx context.Context, keySHA256 string) error
 	APIKeyByID(ctx context.Context, id int64) (domain.APIKey, error)
 	SetAPIKeyEnvironment(ctx context.Context, id int64, environment string) error
+	SetAPIKeyHint(ctx context.Context, id int64, hint string) error
+	APIKeyHints(ctx context.Context) (map[int64]string, error)
 	RevokeSetupKey(ctx context.Context, slug, keySHA256 string) error
 	ListSetupKeyRevocations(ctx context.Context) ([]domain.SetupKeyRevocation, error)
 }

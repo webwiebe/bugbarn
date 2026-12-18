@@ -38,6 +38,10 @@ func (d *dataRepo) ValidAPIKeySHA256(context.Context, string) (int64, string, bo
 	return 3, "ingest", true, d.err
 }
 func (d *dataRepo) SetAPIKeyEnvironment(context.Context, int64, string) error { return d.err }
+func (d *dataRepo) SetAPIKeyHint(context.Context, int64, string) error        { return d.err }
+func (d *dataRepo) APIKeyHints(context.Context) (map[int64]string, error) {
+	return map[int64]string{}, d.err
+}
 func (d *dataRepo) APIKeyByID(_ context.Context, id int64) (domain.APIKey, error) {
 	return domain.APIKey{ID: id}, d.err
 }
@@ -129,6 +133,7 @@ func TestWritesLogOutcomes(t *testing.T) {
 		"DeleteAPIKey":           svc.DeleteAPIKey(ctx, 1),
 		"EnsureSetupAPIKey":      svc.EnsureSetupAPIKey(ctx, "n", 1, "sha"),
 		"TouchAPIKey":            svc.TouchAPIKey(ctx, "sha"),
+		"SetAPIKeyHint":          svc.SetAPIKeyHint(ctx, 1, "ab12…wxyz"),
 		"UpdateSettings":         svc.UpdateSettings(ctx, map[string]string{"a": "b"}),
 		"CreateAlias":            svc.CreateAlias(ctx, "old", 1),
 		"DeleteAlias":            svc.DeleteAlias(ctx, "old"),
@@ -309,6 +314,8 @@ func TestFailuresKeepKindAndLogBoundary(t *testing.T) {
 		"ensureSetupKey": func(s *Service) error { return s.EnsureSetupAPIKey(ctx, "n", 1, "h") },
 		"validKey":       func(s *Service) error { _, _, _, err := s.ValidAPIKeySHA256(ctx, "h"); return err },
 		"touchKey":       func(s *Service) error { return s.TouchAPIKey(ctx, "h") },
+		"setHint":        func(s *Service) error { return s.SetAPIKeyHint(ctx, 1, "h") },
+		"keyHints":       func(s *Service) error { _, err := s.APIKeyHints(ctx); return err },
 		"getSettings":    func(s *Service) error { _, err := s.GetSettings(ctx); return err },
 		"listAliases":    func(s *Service) error { _, err := s.ListAliases(ctx); return err },
 		"listGroups":     func(s *Service) error { _, err := s.ListGroups(ctx); return err },

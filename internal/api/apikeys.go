@@ -19,6 +19,9 @@ type safeKey struct {
 	LastUsedAt time.Time `json:"lastUsedAt,omitzero"`
 	// Environment the key is bound to; absent for none.
 	Environment string `json:"environment,omitempty"`
+	// Hint is the first and last four characters of a key made from the
+	// dashboard; absent for the others.
+	Hint string `json:"hint,omitempty"`
 }
 
 func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +29,11 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeServiceError(w, err)
 		return
+	}
+	hints, err := s.projects.APIKeyHints(r.Context())
+	if err != nil {
+		// A listing without hints is still a listing.
+		hints = nil
 	}
 	out := make([]safeKey, 0, len(keys))
 	for _, k := range keys {
@@ -42,6 +50,7 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 			LastUsedAt: k.LastUsedAt,
 
 			Environment: k.Environment,
+			Hint:        hints[k.ID],
 		})
 	}
 	revoked, err := s.projects.ListSetupKeyRevocations(r.Context())

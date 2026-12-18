@@ -1694,6 +1694,49 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/APIKey"
+    post:
+      operationId: createAPIKey
+      tags: [API Keys]
+      summary: Create an API key; the value is returned once
+      description: >
+        Stores only the SHA-256 hash of the key. The response carries the value
+        in `key`; it cannot be fetched again. A session or a full-scope key that
+        is not bound to a project may call this.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, project]
+              properties:
+                name:
+                  type: string
+                  maxLength: 80
+                project:
+                  type: string
+                  description: Project slug
+                scope:
+                  type: string
+                  enum: [full, ingest, read]
+                  default: full
+      responses:
+        "201":
+          description: API key created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/APIKey"
+                  - type: object
+                    properties:
+                      key:
+                        type: string
+                        description: The key value, shown once
+        "400":
+          description: Invalid name, scope or body
+        "404":
+          description: Unknown project
 
   /api/v1/apikeys/{keyId}:
     delete:

@@ -141,6 +141,12 @@ func (f *fakeRepo) SetAPIKeyEnvironment(context.Context, int64, string) error {
 	return f.err
 }
 
+func (f *fakeRepo) SetAPIKeyHint(context.Context, int64, string) error { return f.err }
+
+func (f *fakeRepo) APIKeyHints(context.Context) (map[int64]string, error) {
+	return map[int64]string{1: "ab12…wxyz"}, f.err
+}
+
 func (f *fakeRepo) APIKeyByID(context.Context, int64) (domain.APIKey, error) {
 	return domain.APIKey{}, f.err
 }

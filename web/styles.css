@@ -490,6 +490,7 @@ h2 {
 #issue-filter,
 #issue-release,
 #log-search,
+.key-form input,
 #project-filter,
 .funnelbarn-form input,
 select,
@@ -516,6 +517,7 @@ select {
 #issue-filter,
 #issue-release,
 #log-search,
+.key-form input,
 #project-filter,
 .funnelbarn-form input {
   padding: 0 12px;
@@ -3154,3 +3156,28 @@ button.settings-nav-item:last-child {
 .env-chip code {
   margin-right: 6px;
 }
+/* API keys page */
+.key-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; margin: 16px 0; }
+.key-form label { display: grid; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.key-list { display: grid; margin-top: 8px; }
+.key-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 4fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+.key-head { border-top: 0; padding: 4px 0; font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.key-meta { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr); gap: 12px; align-items: center; color: var(--muted); min-width: 0; }
+.key-meta > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-row > :last-child { min-width: 64px; }
+.key-hint { background: none; padding: 0; color: var(--text, inherit); }
+.key-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-created { display: block; margin: 16px 0; }
+.key-created p { margin: 6px 0 10px; }
+.key-value { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.key-value code { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; padding: 8px 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; user-select: all; }
+@media (max-width: 720px) {
+  .key-form { grid-template-columns: 1fr; }
+  .key-head { display: none; }
+  .key-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .key-meta { grid-column: 1 / -1; grid-row: 2; display: flex; gap: 8px; font-size: 12px; }
+  .key-meta .chip { flex: none; }
+  .key-meta .key-project { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .key-meta > * { flex: 0 1 auto; }
+}
+.key-created strong { white-space: normal; }

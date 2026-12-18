@@ -71,3 +71,16 @@ func (s *Service) TouchAPIKey(ctx context.Context, keySHA256 string) error {
 	return tracedDo(ctx, s, call{span: "TouchAPIKey", msg: "touch api key"},
 		func(ctx context.Context) error { return s.keys.TouchAPIKey(ctx, keySHA256) })
 }
+
+// SetAPIKeyHint records the short hint shown next to a key. A key works without
+// one, so a failure is the caller's to log and ignore.
+func (s *Service) SetAPIKeyHint(ctx context.Context, id int64, hint string) error {
+	return tracedDo(ctx, s, call{span: "SetAPIKeyHint", msg: "set api key hint", args: []any{"id", id}},
+		func(ctx context.Context) error { return s.keys.SetAPIKeyHint(ctx, id, hint) })
+}
+
+// APIKeyHints returns the hint of each key that has one, by key id.
+func (s *Service) APIKeyHints(ctx context.Context) (map[int64]string, error) {
+	return traced(ctx, s, call{span: "APIKeyHints", msg: "list api key hints"},
+		func(ctx context.Context) (map[int64]string, error) { return s.keys.APIKeyHints(ctx) })
+}

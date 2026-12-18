@@ -18,6 +18,7 @@ interface SettingsAction {
   /** The button that started the action; it shows the busy state. */
   btn?: HTMLButtonElement | null;
   request: () => Promise<unknown>;
+  /** The success flash; empty for an action whose page already confirms it. */
   success: string;
   /** The error flash reads "<failure>: <reason>". */
   failure: string;
@@ -32,7 +33,7 @@ async function runSettingsAction({ btn, request, success, failure, afterReload }
   if (btn) { btn.disabled = true; btn.textContent = "…"; }
   try {
     await request();
-    showFlash(success, "success");
+    if (success) showFlash(success, "success");
     await reloadSettings();
     afterReload?.();
   } catch (error) {
@@ -61,6 +62,39 @@ export function approveProject(slug: string, btn?: HTMLButtonElement): Promise<v
     success: `Project "${slug}" approved.`,
     failure: "Approve failed",
     afterReload: () => void checkPendingProjects(),
+  });
+}
+
+export async function createApiKey(form: HTMLFormElement): Promise<void> {
+  const data = new FormData(form);
+  const name = String(data.get("name") || "").trim();
+  const project = String(data.get("project") || "");
+  const scope = String(data.get("scope") || "full");
+  if (!name || !project) return;
+  await runSettingsAction({
+    btn: form.querySelector<HTMLButtonElement>("button[type=submit]"),
+    request: async () => {
+      const { key, ...row } = await postJson("/api/v1/apikeys", { name, project, scope }) as { key?: string };
+      if (!key) throw new Error("the server returned no key");
+      state.newApiKey = { name, project, key, row };
+      window.funnelbarn?.track("api_key_created", { scope });
+    },
+    success: "",
+    failure: "Creating the key failed",
+  });
+}
+
+export async function revokeApiKey(id: string, name: string, btn?: HTMLButtonElement): Promise<void> {
+  if (!confirm(`Revoke key "${name}"? Anything using it stops working.`)) return;
+  await runSettingsAction({
+    btn,
+    request: async () => {
+      await sendDelete(`/api/v1/apikeys/${encodeURIComponent(id)}`);
+      state.revokedKeyIds.add(id);
+      window.funnelbarn?.track("api_key_revoked", { id });
+    },
+    success: `Key "${name}" revoked.`,
+    failure: "Revoking the key failed",
   });
 }
 
