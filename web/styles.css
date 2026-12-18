@@ -563,6 +563,18 @@ button:disabled {
   border-right: 1px solid var(--line);
 }
 
+.shell.no-live {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.shell.no-live .panel-live {
+  display: none;
+}
+
+.shell.no-live .panel-main {
+  border-right: 0;
+}
+
 .panel-live {
   background: #1d1e16;
   display: flex;

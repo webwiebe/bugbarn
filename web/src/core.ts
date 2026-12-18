@@ -40,6 +40,7 @@ export const state: AppState = {
   groups: [],
   aliases: [],
   environments: [],
+  projectEnvironments: {},
   currentProject: (() => { const v = localStorage.getItem(projectKey); return (v && v !== "default") ? v : "__all"; })(),
   currentGroup: localStorage.getItem(groupKey) || null,
   settingsTab: "overview",
@@ -163,6 +164,8 @@ export function setActiveNav(): void {
     const target = link.getAttribute("data-route") || "";
     link.classList.toggle("active", target === routeGroup);
   });
+  // The live rail adds context only next to issues; elsewhere the page gets its width back.
+  document.querySelector(".shell")?.classList.toggle("no-live", routeGroup !== "issues");
   document.querySelectorAll<HTMLAnchorElement>(".mobile-tab-bar a[data-route]").forEach((link) => {
     const target = link.getAttribute("data-route") || "";
     link.classList.toggle("active", target === routeGroup);

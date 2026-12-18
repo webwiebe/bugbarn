@@ -52,7 +52,7 @@ function renderProjectUsage(p: ApiProject): string {
               </div>`;
 }
 
-function renderProjectRow(p: ApiProject, groups: ApiProjectGroup[]): string {
+function renderProjectRow(p: ApiProject, groups: ApiProjectGroup[], environments: ApiEnvironment[] = []): string {
   const slug = projectSlug(p);
   const name = projectName(p);
   const status = projectStatus(p);
@@ -65,6 +65,7 @@ function renderProjectRow(p: ApiProject, groups: ApiProjectGroup[]): string {
               <strong>${escapeHtml(name)}</strong>
               <span class="project-slug">${escapeHtml(slug)}</span>
               ${group ? `<span class="chip" style="font-size:11px">${escapeHtml(group.name)}</span>` : ""}
+              ${renderProjectEnvironments(environments)}
               ${renderFunnelbarnForm(p, slug, status)}
             </div>
             <div class="project-actions">
@@ -78,7 +79,7 @@ function renderProjectRow(p: ApiProject, groups: ApiProjectGroup[]): string {
           </div>`;
 }
 
-function renderProjectList(projects: ApiProject[], groups: ApiProjectGroup[]): string {
+function renderProjectList(projects: ApiProject[], groups: ApiProjectGroup[], environments: Record<string, ApiEnvironment[]>): string {
   const sortedProjects = [...projects].sort(compareProjects);
   return `
     <div class="section">
@@ -106,7 +107,7 @@ function renderProjectList(projects: ApiProject[], groups: ApiProjectGroup[]): s
         </select>
       </div>
       <div id="project-list">
-      ${sortedProjects.map(p => renderProjectRow(p, groups)).join('')}
+      ${sortedProjects.map(p => renderProjectRow(p, groups, environments[projectSlug(p)] ?? [])).join('')}
       </div>`}
     </div>`;
 }
@@ -178,37 +179,21 @@ function renderAliasesSection(projects: ApiProject[], aliases: ApiAlias[]): stri
     </div>`;
 }
 
-/** The environments one project reports from, with their issue counts. */
-function renderEnvironmentsSection(environments: ApiEnvironment[], currentProject: string): string {
-  if (currentProject === "__all") {
-    return `
-    <div class="section">
-      <h3>Environments</h3>
-      <p class="muted">Select a project in the scope picker to see the environments it reports from.</p>
-    </div>`;
-  }
-  const rows = environments.map((e) => `
-        <div class="kv" data-environment="${escapeAttr(e.environment)}">
-          <span><code>${escapeHtml(e.environment)}</code></span>
-          <span>${escapeHtml(String(e.open))} open of ${escapeHtml(String(e.issues))} ${e.issues === 1 ? "issue" : "issues"}${e.last_seen ? `, last seen ${escapeHtml(formatAge(e.last_seen))}` : ""}</span>
-        </div>`).join("");
-  return `
-    <div class="section">
-      <h3>Environments of ${escapeHtml(currentProject)}</h3>
-      <p class="muted">One project holds every environment of an app. Pick one in the environment switcher to filter issues, logs and releases.</p>
-      ${environments.length === 0 ? `<p class="muted">No issue carries an environment yet. Send it as the <code>environment</code> attribute from the SDK.</p>` : `<div class="grid">${rows}</div>`}
-    </div>`;
+/** The environments one project reports from, as chips with their open issue count. */
+function renderProjectEnvironments(environments: ApiEnvironment[]): string {
+  if (environments.length === 0) return "";
+  const chips = environments.map((e) =>
+    `<span class="chip env-chip" data-environment="${escapeAttr(e.environment)}" title="${escapeAttr(`${e.open} open of ${e.issues} ${e.issues === 1 ? "issue" : "issues"}${e.last_seen ? `, last seen ${formatAge(e.last_seen)}` : ""}`)}"><code>${escapeHtml(e.environment)}</code> ${escapeHtml(String(e.open))} open</span>`).join("");
+  return `<div class="project-envs" aria-label="Environments">${chips}</div>`;
 }
 
 export function renderSettingsProjects(
   projects: ApiProject[],
   groups: ApiProjectGroup[],
   aliases: ApiAlias[],
-  environments: ApiEnvironment[] = [],
-  currentProject = "__all",
+  environments: Record<string, ApiEnvironment[]> = {},
 ): string {
-  return renderProjectList(projects, groups) +
-    renderEnvironmentsSection(environments, currentProject) +
+  return renderProjectList(projects, groups, environments) +
     renderGroupsSection(projects, groups) +
     renderAliasesSection(projects, aliases);
 }

@@ -127,7 +127,7 @@ export function renderVolumeViewMarkup(
 
   const table = `
     <div class="section">
-      <h3>Per project</h3>
+      <h3>Retention and sampling per project</h3>
       <p class="muted">A retention window may only be shorter than the deployment default of
         ${defaults.retention_days} days; longer values are capped, because the global sweep expires
         anything older regardless. Leave it blank to inherit.</p>

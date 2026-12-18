@@ -2,12 +2,13 @@
 // rendering and action wiring. The mutations live in views-settings-actions.ts.
 import { restoreProjectList, snapshotProjectList, wireProjectList, type ProjectListSnapshot } from "./project-filter.js";
 import { renderSettingsViewMarkup, type SettingsViewModel } from "./components.js";
-import { fetchSystemHealth } from "./health-api.js";
 import { normalizeList, normalizeObject } from "./records.js";
 import { errorMessage, escapeHtml } from "./format.js";
-import type { ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings } from "./types.js";
+import type { ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings, VolumeDefaults } from "./types.js";
 import { elements, liveWindowMinutes, setActiveView, setStatus, state } from "./core.js";
-import { fetchJson, logout, postFormData, postJson } from "./http.js";
+import { isPending, projectSlug } from "./records.js";
+import { fetchJson, fetchProjectJson, logout, postJson } from "./http.js";
+import { DEFAULT_LIMITS, wireVolumeActions } from "./views-volume.js";
 import { renderProjectSwitcher } from "./views-projects.js";
 import {
   addProjectToGroup, approveProject, createAlias, createGroup, deleteAlias, deleteGroup, deleteProject,
@@ -22,7 +23,7 @@ function listField<T>(payload: unknown, key: string): T[] {
 
 export async function loadSettings(): Promise<void> {
   try {
-    const [settingsPayload, keysPayload, projectsPayload, groupsPayload, aliasesPayload, keyRequestsPayload, environmentsPayload] = await Promise.all([
+    const [settingsPayload, keysPayload, projectsPayload, groupsPayload, aliasesPayload, keyRequestsPayload] = await Promise.all([
       fetchJson("/api/v1/settings", true),
       fetchJson("/api/v1/apikeys", true).catch(() => null),
       // ?usage=true: the settings screen is the only view that renders the
@@ -32,28 +33,41 @@ export async function loadSettings(): Promise<void> {
       fetchJson("/api/v1/groups", true).catch(() => null),
       fetchJson("/api/v1/aliases", true).catch(() => null),
       fetchJson("/api/v1/key-requests", true).catch(() => null),
-      // The environments of the selected project; the API has no all-projects form.
-      state.currentProject === "__all" ? Promise.resolve(null) : fetchJson("/api/v1/environments", true).catch(() => null),
     ]);
-    state.environments = listField<ApiEnvironment>(environmentsPayload, "environments");
     state.settings = settingsPayload ? normalizeObject<ApiSettings>(settingsPayload, "settings") : null;
     state.apiKeys = keysPayload ? normalizeList<ApiApiKey>(keysPayload as Record<string, unknown>, "apiKeys") : [];
-    if (projectsPayload) state.projects = normalizeList<ApiProject>(projectsPayload, "projects");
+    if (projectsPayload) {
+      state.projects = normalizeList<ApiProject>(projectsPayload, "projects");
+      const defaults = (projectsPayload as Record<string, unknown>)["defaults"];
+      state.volumeDefaults = defaults ? (defaults as VolumeDefaults) : DEFAULT_LIMITS;
+    }
     state.groups = listField<ApiProjectGroup>(groupsPayload, "groups");
     state.aliases = listField<ApiAlias>(aliasesPayload, "aliases");
     state.keyRequests = keyRequestsPayload ? normalizeList<ApiKeyRequest>(keyRequestsPayload as Record<string, unknown>, "keyRequests") : [];
     renderProjectSwitcher();
-    if (onSettingsOverview()) renderSettingsView();
+    if (onSettings()) renderSettingsView();
+    if (state.settingsTab === "projects") void loadProjectEnvironments();
   } catch (error) {
     state.settings = null;
-    if (onSettingsOverview()) renderSettingsView(error);
+    if (onSettings()) renderSettingsView(error);
   }
 }
 
-// The Volume tab renders itself (loadVolume); a settings reload must not draw
-// the overview over it.
-function onSettingsOverview(): boolean {
-  return state.currentRoute === "settings" && state.settingsTab !== "volume";
+function onSettings(): boolean {
+  return state.currentRoute === "settings";
+}
+
+// The API lists environments per project, so each active project is asked
+// for its own; the rows then show them inline. A failed project shows none.
+async function loadProjectEnvironments(): Promise<void> {
+  const active = state.projects.filter((p) => !isPending(p));
+  const entries = await Promise.all(active.map(async (p) => {
+    const slug = projectSlug(p);
+    const payload = await fetchProjectJson("/api/v1/environments", slug).catch(() => null);
+    return [slug, listField<ApiEnvironment>(payload, "environments")] as const;
+  }));
+  state.projectEnvironments = Object.fromEntries(entries);
+  if (onSettings() && state.settingsTab === "projects") renderSettingsView();
 }
 
 setSettingsReload(loadSettings);
@@ -76,34 +90,11 @@ export async function loadSdkInfo(): Promise<void> {
   }
 }
 
-let systemHealthLoading = false;
-
 export function renderSettingsView(error: unknown = null): void {
   setActiveView("overview");
   elements.detailTitle.textContent = "Settings";
   elements.detailBody.innerHTML = "";
   renderSettingsBody(error);
-  if (state.settingsTab === "system") {
-    void loadSystemHealth();
-  }
-}
-
-// loadSystemHealth fetches the detailed health endpoint and re-renders the
-// System tab. It is best-effort: a fetch failure leaves the existing snapshot in
-// place rather than blanking the panel.
-async function loadSystemHealth(): Promise<void> {
-  if (systemHealthLoading) return;
-  systemHealthLoading = true;
-  try {
-    state.systemHealth = await fetchSystemHealth();
-  } catch {
-    // Leave state.systemHealth as-is; the panel shows the last good value.
-  } finally {
-    systemHealthLoading = false;
-  }
-  if (state.currentRoute === "settings" && state.settingsTab === "system") {
-    renderSettingsBody(null);
-  }
 }
 
 // renderSettingsBody replaces the Settings markup and keeps what the user set on
@@ -125,25 +116,18 @@ function settingsViewModel(error: unknown): SettingsViewModel {
     groups: state.groups,
     aliases: state.aliases,
     tab: state.settingsTab,
-    systemHealth: state.systemHealth,
     keyRequests: state.keyRequests,
-    environments: state.environments,
-    currentProject: state.currentProject,
+    environments: state.projectEnvironments,
+    volumeDefaults: state.volumeDefaults ?? DEFAULT_LIMITS,
   };
 }
 
 function wireSettingsActions(kept: ProjectListSnapshot | null): void {
   const settingsForm = elements.overviewView.querySelector<HTMLFormElement>("#settings-form");
-  const sourceMapForm = elements.overviewView.querySelector<HTMLFormElement>("#source-map-form");
 
   settingsForm?.addEventListener("submit", (event) => {
     event.preventDefault();
     void submitSettingsForm(settingsForm);
-  });
-
-  sourceMapForm?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void submitSourceMapsForm(sourceMapForm);
   });
 
   const copySetupBtn = elements.overviewView.querySelector<HTMLButtonElement>("#copy-setup-url");
@@ -160,6 +144,7 @@ function wireSettingsActions(kept: ProjectListSnapshot | null): void {
   logoutBtn?.addEventListener("click", () => { void logout(); });
 
   wireProjectListControls(kept);
+  wireVolumeActions(elements.overviewView, loadSettings);
 
   bindClicks(elements.overviewView, clickActions);
   bindSubmits(elements.overviewView, submitActions);
@@ -257,41 +242,4 @@ async function submitSettingsForm(form: HTMLFormElement): Promise<void> {
   } catch (error) {
     setStatus(`Settings unavailable: ${errorMessage(error)}`);
   }
-}
-
-/** The bundle a source map belongs to: the URL prefix plus the file name without `.map`. */
-function bundleUrlFor(urlPrefix: string, fileName: string): string {
-  const prefix = urlPrefix.trim();
-  const base = fileName.replace(/\.map$/, "");
-  if (!prefix || prefix.endsWith("/")) return prefix + base;
-  return `${prefix}/${base}`;
-}
-
-async function submitSourceMapsForm(form: HTMLFormElement): Promise<void> {
-  const data = new FormData(form);
-  const files = Array.from(form.querySelector<HTMLInputElement>("input[name='files']")?.files ?? []);
-  if (files.length === 0) {
-    setStatus("Choose at least one source map file.");
-    return;
-  }
-  let uploaded = 0;
-  for (const file of files) {
-    // The server takes one map per request: release, dist, bundle_url, source_map_name and source_map.
-    const upload = new FormData();
-    upload.set("release", String(data.get("release") || "").trim());
-    const dist = String(data.get("dist") || "").trim();
-    if (dist) upload.set("dist", dist);
-    upload.set("bundle_url", bundleUrlFor(String(data.get("urlPrefix") || ""), file.name));
-    upload.set("source_map_name", file.name);
-    upload.set("source_map", file, file.name);
-    try {
-      await postFormData("/api/v1/source-maps", upload);
-      uploaded += 1;
-    } catch (error) {
-      setStatus(`Source map upload unavailable: ${file.name}: ${errorMessage(error)}`);
-      return;
-    }
-  }
-  window.funnelbarn?.track("sourcemaps_uploaded", { files: uploaded });
-  setStatus(uploaded === 1 ? "1 source map uploaded." : `${uploaded} source maps uploaded.`);
 }
