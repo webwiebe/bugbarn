@@ -8,16 +8,34 @@ function spoolBacklogLabel(ingest: IngestHealth | null, fmtBytes: (n: number) =>
   return fmtBytes(ingest.spoolBacklogBytes ?? 0);
 }
 
+type Verdict = "healthy" | "idle" | "unhealthy";
+
+// A quiet instance is idle. Without a queue to consult, the monitor can only
+// report "no event persisted for ..."; with the spool empty and nothing failed
+// that is no traffic, and red stays for a backlog, a stalled spool or a write
+// error.
+function ingestVerdict(ingest: IngestHealth | null, statusOk: boolean): Verdict {
+  if (!ingest) return statusOk ? "healthy" : "unhealthy";
+  if (ingest.healthy) return "healthy";
+  const reasons = ingest.reasons ?? [];
+  const onlyQuiet = reasons.length > 0 && reasons.every((r) => r.startsWith("no event persisted for"));
+  const spoolEmpty = !ingest.spoolBacklogKnown || (ingest.spoolBacklogBytes ?? 0) === 0;
+  const queueEmpty = !ingest.queueDepthKnown || ingest.queueDepth === 0;
+  return onlyQuiet && spoolEmpty && queueEmpty ? "idle" : "unhealthy";
+}
+
 export function renderSystemViewMarkup(health: SystemHealth | null): string {
   if (!health) {
     return `<div class="section"><h3>System health</h3><p class="muted">Loading…</p></div>`;
   }
 
   const ingest = health.ingest ?? null;
-  const ok = ingest ? ingest.healthy : health.status === "ok";
-  const statusChip = ok
+  const verdict = ingestVerdict(ingest, health.status === "ok");
+  const statusChip = verdict === "healthy"
     ? `<span class="chip">healthy</span>`
-    : `<span class="chip bad">unhealthy</span>`;
+    : verdict === "idle"
+      ? `<span class="chip">idle</span>`
+      : `<span class="chip bad">unhealthy</span>`;
 
   const fmtAge = (secs: number): string => {
     if (!isFinite(secs) || secs < 0) return "—";
@@ -34,7 +52,7 @@ export function renderSystemViewMarkup(health: SystemHealth | null): string {
     return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
   };
 
-  const reasons = ingest && ingest.reasons && ingest.reasons.length
+  const reasons = verdict === "unhealthy" && ingest && ingest.reasons && ingest.reasons.length
     ? `<div class="callout callout-warn"><strong>Pipeline degraded</strong>${ingest.reasons.map(r => `<span>${escapeHtml(r)}</span>`).join("")}</div>`
     : "";
 
@@ -56,7 +74,7 @@ export function renderSystemViewMarkup(health: SystemHealth | null): string {
   return `
     <div class="section">
       <h3>Ingest pipeline ${statusChip}</h3>
-      <p class="muted">Liveness of the write path that turns received events into stored issues. A stall here is what caused the 5-day silent outage; this panel and the <code>/api/v1/health?detail=true</code> probe now surface it.</p>
+      <p class="muted">Whether received events are being turned into stored issues: when the last one was ingested, what waits in the write queue and the spool, and the size of the database log. Idle means the instance is quiet and nothing is waiting.</p>
       ${reasons}
       ${stats}
     </div>`;

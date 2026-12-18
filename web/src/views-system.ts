@@ -29,7 +29,5 @@ export function renderSystemView(): void {
   setActiveView("overview");
   elements.detailTitle.textContent = "System";
   elements.detailBody.innerHTML = "";
-  elements.overviewView.innerHTML = `
-    <div class="view-head"><h2>System</h2></div>
-    ${renderSystemViewMarkup(state.systemHealth)}`;
+  elements.overviewView.innerHTML = renderSystemViewMarkup(state.systemHealth);
 }
