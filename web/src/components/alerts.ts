@@ -18,7 +18,7 @@ export function renderAlertsViewMarkup(alerts: ApiAlert[], error: unknown = null
         <h3>Create alert</h3>
         <p class="muted">Alerts fire when a condition is met. Deliver via webhook (Slack/Discord auto-detected) or email — set one or both.</p>
         <form class="form-grid" id="alert-form">
-          ${renderField("Name", "name", "text", "New errors on checkout")}
+          ${renderField("Name", "name", "text", "", "New errors on checkout", true)}
           <label class="field">
             <span>Condition</span>
             <select name="condition" id="alert-condition-select">
@@ -38,10 +38,10 @@ export function renderAlertsViewMarkup(alerts: ApiAlert[], error: unknown = null
             <span>Match text (case-insensitive)</span>
             <input name="param" type="text" placeholder="database error" />
           </label>
-          ${renderField("Webhook URL", "webhook_url", "url", "https://hooks.slack.com/…")}
-          ${renderField("Email", "email_to", "email", "you@example.com")}
+          ${renderField("Webhook URL", "webhook_url", "url", "", "https://hooks.slack.com/services/...")}
+          ${renderField("Email", "email_to", "email", "", "you@example.com")}
           <p class="muted field-wide">Email is sent only for a new or regressed production issue at level error or fatal.</p>
-          ${renderField("Cooldown (minutes)", "cooldown_minutes", "number", "60")}
+          ${renderField("Cooldown (minutes, default 60)", "cooldown_minutes", "number", "", "60")}
           <label class="field field-wide checkbox-field">
             <input name="enabled" type="checkbox" checked />
             <span>Enabled</span>

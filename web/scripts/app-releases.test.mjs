@@ -103,3 +103,20 @@ test("a rejected marker reports why", async () => {
   await settleAll();
   assert.match(text("#status-text"), /Release marker unavailable: .*name required/);
 });
+
+test("the release form starts empty and shows its examples as placeholders", async () => {
+  await go("#/alerts");
+  await go("#/releases");
+  const form = q("#release-form");
+  for (const name of ["name", "environment", "version", "commitSha", "url"]) {
+    assert.equal(form.querySelector(`[name=${name}]`).value, "", `${name} starts empty`);
+  }
+  assert.equal(form.querySelector("[name=commitSha]").placeholder, "abc123");
+  assert.equal(form.querySelector("[name=name]").required, true);
+  await go("#/alerts");
+  const alertForm = q("#alert-form");
+  for (const name of ["name", "webhook_url", "email_to", "cooldown_minutes"]) {
+    assert.equal(alertForm.querySelector(`[name=${name}]`).value, "", `alert ${name} starts empty`);
+  }
+  assert.equal(alertForm.querySelector("[name=email_to]").placeholder, "you@example.com");
+});

@@ -11,11 +11,13 @@ export function toTimestampMs(value: unknown): number {
   return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 }
 
-export function renderField(label: string, name: string, type: "text" | "number" | "url" | "email" | "datetime-local" = "text", value = ""): string {
+export function renderField(label: string, name: string, type: "text" | "number" | "url" | "email" | "datetime-local" = "text", value = "", placeholder = "", required = false): string {
+  const placeholderAttr = placeholder ? ` placeholder="${escapeAttr(placeholder)}"` : "";
+  const requiredAttr = required ? " required" : "";
   return `
     <label class="field">
       <span>${escapeHtml(label)}</span>
-      <input name="${escapeAttr(name)}" type="${type}" value="${escapeAttr(value)}" />
+      <input name="${escapeAttr(name)}" type="${type}" value="${escapeAttr(value)}"${placeholderAttr}${requiredAttr} />
     </label>
   `;
 }

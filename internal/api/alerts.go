@@ -30,6 +30,10 @@ func (s *Server) createAlert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid alert payload", http.StatusBadRequest)
 		return
 	}
+	if field := sampleValueField(map[string]string{"email_to": stringValue(request["email_to"]), "webhook_url": stringValue(request["webhook_url"])}); field != "" {
+		http.Error(w, field+" holds the example value; leave it empty or enter a real one", http.StatusBadRequest)
+		return
+	}
 	item, err := s.alerts.Create(r.Context(), alertFromRequest(request))
 	if err != nil {
 		writeServiceError(w, err)

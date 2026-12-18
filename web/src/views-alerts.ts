@@ -78,7 +78,7 @@ async function submitAlertForm(form: HTMLFormElement): Promise<void> {
       param: param || undefined,
       webhook_url: String(data.get("webhook_url") || ""),
       threshold: thresholdRaw ? Number(thresholdRaw) : undefined,
-      cooldown_minutes: cooldownRaw ? Number(cooldownRaw) : undefined,
+      cooldown_minutes: cooldownRaw ? Number(cooldownRaw) : 60,
       enabled: data.get("enabled") !== null,
     });
     window.funnelbarn?.track("alert_created", { name, condition });

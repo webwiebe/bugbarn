@@ -27,12 +27,12 @@ export function renderReleasesViewMarkup(releases: ApiRelease[], error: unknown 
         <h3>Mark a release</h3>
         <p class="muted">POST /api/v1/releases</p>
         <form class="form-grid" id="release-form">
-          ${renderField("Name", "name", "text", "1.4.0")}
-          ${renderField("Environment", "environment", "text", "testing")}
+          ${renderField("Name", "name", "text", "", "1.4.0", true)}
+          ${renderField("Environment", "environment", "text", "", "production", true)}
           ${renderField("Observed at", "observedAt", "datetime-local")}
-          ${renderField("Version", "version", "text", "v1.4.0")}
-          ${renderField("Commit sha", "commitSha", "text", "abc123")}
-          ${renderField("URL", "url", "url", "https://example.com/release-notes")}
+          ${renderField("Version", "version", "text", "", "v1.4.0")}
+          ${renderField("Commit sha", "commitSha", "text", "", "abc123")}
+          ${renderField("URL", "url", "url", "", "https://example.com/release-notes")}
           <label class="field field-wide">
             <span>Notes</span>
             <textarea name="notes" rows="4" placeholder="Deployment note, bug fix, or incident context"></textarea>

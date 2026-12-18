@@ -103,7 +103,7 @@ function routeSettings(id: string | undefined): void {
   state.settingsTab = (validTabs.includes(id as SettingsTab) ? id : "overview") as SettingsTab;
   const subPageTitles: Record<string, string> = { projects: "Projects", volume: "Volume", preferences: "Preferences", keys: "API Keys", system: "System" };
   const subTitle = subPageTitles[state.settingsTab];
-  setPageTitle(subTitle ? `Settings — ${subTitle}` : "Settings");
+  setPageTitle(subTitle ? `Settings — ${subTitle}` : "Settings", "Settings");
   setRouteChip(subTitle ?? "Settings");
 }
 
