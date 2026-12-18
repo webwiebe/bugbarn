@@ -137,6 +137,15 @@ export interface ApiKeyRequest extends RawRecord {
   expiresAt: string;
 }
 
+/** A key just created: its value is shown once and lives only in memory. */
+export interface NewApiKey {
+  name: string;
+  project: string;
+  key: string;
+  /** The listing row, for a reader whose list does not show the key yet. */
+  row: ApiApiKey;
+}
+
 export interface ApiApiKey extends RawRecord {
   id?: string | number;
   ID?: string | number;
@@ -320,6 +329,9 @@ export interface AppState {
   settings: ApiSettings | null;
   systemHealth: SystemHealth | null;
   apiKeys: ApiApiKey[];
+  newApiKey: NewApiKey | null;
+  /** Keys revoked in this session, hidden while a reader still lists them. */
+  revokedKeyIds: Set<string>;
   keyRequests: ApiKeyRequest[];
   liveEvents: ApiEvent[];
   liveError: Error | null;

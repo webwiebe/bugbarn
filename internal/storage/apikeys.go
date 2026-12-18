@@ -42,6 +42,8 @@ func (s *APIKeyStore) DeleteAPIKey(ctx context.Context, id int64) error {
 	if err != nil {
 		return wrapErr(err, "delete api key")
 	}
+	// The hint of a deleted key must not label a later key that reuses its id.
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM api_key_hints WHERE key_id = ?`, id)
 	n, err := res.RowsAffected()
 	if err != nil {
 		return wrapErr(err, "delete api key")

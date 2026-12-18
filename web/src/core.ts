@@ -65,6 +65,8 @@ export const state: AppState = {
   settings: null,
   systemHealth: null,
   apiKeys: [],
+  newApiKey: null,
+  revokedKeyIds: new Set<string>(),
   keyRequests: [],
   liveEvents: [],
   liveError: null,

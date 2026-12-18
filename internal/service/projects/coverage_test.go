@@ -38,6 +38,10 @@ func (d *dataRepo) ValidAPIKeySHA256(context.Context, string) (int64, string, bo
 	return 3, "ingest", true, d.err
 }
 func (d *dataRepo) SetAPIKeyEnvironment(context.Context, int64, string) error { return d.err }
+func (d *dataRepo) SetAPIKeyHint(context.Context, int64, string) error        { return d.err }
+func (d *dataRepo) APIKeyHints(context.Context) (map[int64]string, error) {
+	return map[int64]string{}, d.err
+}
 func (d *dataRepo) APIKeyByID(_ context.Context, id int64) (domain.APIKey, error) {
 	return domain.APIKey{ID: id}, d.err
 }

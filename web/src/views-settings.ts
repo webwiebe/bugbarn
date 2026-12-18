@@ -11,7 +11,7 @@ import { fetchJson, fetchProjectJson, logout, postJson } from "./http.js";
 import { DEFAULT_LIMITS, wireVolumeActions } from "./views-volume.js";
 import { renderProjectSwitcher } from "./views-projects.js";
 import {
-  addProjectToGroup, approveProject, createAlias, createGroup, deleteAlias, deleteGroup, deleteProject,
+  addProjectToGroup, approveProject, createAlias, createApiKey, revokeApiKey, createGroup, deleteAlias, deleteGroup, deleteProject,
   removeProjectFromGroup, resolveKeyRequest, saveFunnelbarnUrl, setSettingsReload,
 } from "./views-settings-actions.js";
 
@@ -106,11 +106,21 @@ function renderSettingsBody(error: unknown): void {
   wireSettingsActions(kept);
 }
 
+// A reader can answer a moment behind the writer, so a key just created may be
+// missing from the listing and a key just revoked may still be in it.
+function visibleApiKeys(): ApiApiKey[] {
+  const keys = state.apiKeys.filter((k) => !state.revokedKeyIds.has(String(k["id"] ?? k["ID"])));
+  const created = state.newApiKey?.row;
+  if (created && !keys.some((k) => String(k["id"]) === String(created["id"]))) keys.push(created);
+  return keys;
+}
+
 function settingsViewModel(error: unknown): SettingsViewModel {
   return {
     settings: state.settings,
     username: state.username,
-    apiKeys: state.apiKeys,
+    apiKeys: visibleApiKeys(),
+    newApiKey: state.newApiKey,
     error,
     projects: state.projects,
     groups: state.groups,
@@ -120,6 +130,28 @@ function settingsViewModel(error: unknown): SettingsViewModel {
     environments: state.projectEnvironments,
     volumeDefaults: state.volumeDefaults ?? DEFAULT_LIMITS,
   };
+}
+
+// The value of a new key is held in memory only while the keys page is open.
+window.addEventListener("hashchange", () => {
+  if (!location.hash.startsWith("#/settings/keys")) state.newApiKey = null;
+});
+
+function wireApiKeys(): void {
+  const form = elements.overviewView.querySelector<HTMLFormElement>("#create-key-form");
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void createApiKey(form);
+  });
+  const copy = elements.overviewView.querySelector<HTMLButtonElement>("#copy-new-key");
+  copy?.addEventListener("click", () => {
+    void navigator.clipboard.writeText(state.newApiKey?.key ?? "");
+    copy.textContent = "Copied";
+  });
+  elements.overviewView.querySelector<HTMLButtonElement>("#dismiss-new-key")?.addEventListener("click", () => {
+    state.newApiKey = null;
+    renderSettingsBody(null);
+  });
 }
 
 function wireSettingsActions(kept: ProjectListSnapshot | null): void {
@@ -148,6 +180,8 @@ function wireSettingsActions(kept: ProjectListSnapshot | null): void {
 
   bindClicks(elements.overviewView, clickActions);
   bindSubmits(elements.overviewView, submitActions);
+
+  wireApiKeys();
 
   // Group actions
   const createGroupForm = elements.overviewView.querySelector<HTMLFormElement>("#create-group-form");
@@ -179,6 +213,7 @@ const clickActions: ActionTable<HTMLButtonElement> = [
   ["approve-key-request", (id, btn) => void resolveKeyRequest(id, "approve", btn)],
   ["deny-key-request", (id, btn) => void resolveKeyRequest(id, "deny", btn)],
   ["delete-project", (slug, btn) => void deleteProject(slug, btn)],
+  ["revoke-key", (id, btn) => void revokeApiKey(id, btn.dataset["keyName"] ?? "", btn)],
   ["delete-group", (slug) => void deleteGroup(slug)],
   ["remove-from-group", (slug) => void removeProjectFromGroup(slug)],
   ["delete-alias", (slug) => void deleteAlias(slug)],

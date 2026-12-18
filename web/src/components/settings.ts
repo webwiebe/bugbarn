@@ -1,10 +1,11 @@
-import { isPending, projectSlug, readFirst } from "../records.js";
-import { escapeAttr, escapeHtml, errorMessage } from "../format.js";
+import { isPending, projectSlug } from "../records.js";
+import { escapeHtml, errorMessage } from "../format.js";
 import type {
-  ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings, SettingsTab, VolumeDefaults,
+  ApiAlias, ApiApiKey, ApiEnvironment, ApiKeyRequest, ApiProject, ApiProjectGroup, ApiSettings, NewApiKey, SettingsTab, VolumeDefaults,
 } from "../types.js";
 import { renderKeyRequests } from "./key-requests.js";
 import { renderField } from "./event-detail.js";
+import { renderSettingsKeys } from "./api-keys.js";
 import { renderSettingsProjects } from "./settings-projects.js";
 import { renderVolumeViewMarkup } from "./volume.js";
 
@@ -13,6 +14,7 @@ export interface SettingsViewModel {
   settings: ApiSettings | null;
   username: string;
   apiKeys: ApiApiKey[];
+  newApiKey: NewApiKey | null;
   error: unknown;
   projects: ApiProject[];
   groups: ApiProjectGroup[];
@@ -25,7 +27,7 @@ export interface SettingsViewModel {
 }
 
 export function renderSettingsViewMarkup(vm: SettingsViewModel): string {
-  const { settings, username, apiKeys, error, projects, groups, aliases, tab, keyRequests, environments, volumeDefaults } = vm;
+  const { settings, username, apiKeys, newApiKey, error, projects, groups, aliases, tab, keyRequests, environments, volumeDefaults } = vm;
   const pendingProjects = projects.filter(isPending);
   const activeProjects = projects.filter(p => !isPending(p));
   const headContent = renderSettingsHead(tab, username, pendingProjects.length);
@@ -39,7 +41,7 @@ export function renderSettingsViewMarkup(vm: SettingsViewModel): string {
   } else if (tab === "preferences") {
     content = renderSettingsPreferences(settings);
   } else {
-    content = renderSettingsKeys(apiKeys);
+    content = renderSettingsKeys(apiKeys, projects, newApiKey);
   }
 
   return `
@@ -202,31 +204,3 @@ function renderSdkSection(): string {
     </div>`;
 }
 
-function renderSettingsKeys(apiKeys: ApiApiKey[]): string {
-  return `
-    <div class="section">
-      <h3>API keys</h3>
-      <p class="muted">
-        <strong>ingest</strong> keys are safe to embed in browser bundles — they can only POST events.
-        <strong>full</strong> keys grant full API access; keep them server-side only.
-        Create keys with <code>bugbarn apikey create --scope ingest --name my-frontend</code>.
-      </p>
-      ${renderApiKeyTable(apiKeys)}
-    </div>`;
-}
-
-function renderApiKeyTable(keys: ApiApiKey[]): string {
-  if (!keys.length) {
-    return `<p class="muted">No API keys found. Use the CLI to create one.</p>`;
-  }
-  const rows = keys.map((k) => {
-    const name = readFirst(k, ["name", "Name"]) ?? "—";
-    const scope = String(readFirst(k, ["scope", "Scope"]) || "full");
-    const lastUsed = readFirst(k, ["lastUsedAt", "LastUsedAt"]) as string | undefined;
-    return `<div class="kv">
-      <span>${escapeHtml(String(name))}</span>
-      <span><span class="chip chip-${escapeAttr(scope)}">${escapeHtml(scope)}</span>${lastUsed ? ` · last used ${escapeHtml(lastUsed)}` : ""}</span>
-    </div>`;
-  });
-  return `<div class="grid">${rows.join("")}</div>`;
-}

@@ -49,6 +49,7 @@ func (s *Server) registerAdminRoutes(g group) {
 	g.handle("PUT /api/v1/settings", s.updateSettings)
 	g.handle("POST /api/v1/settings", s.updateSettings)
 	g.handle("GET /api/v1/apikeys", s.listAPIKeys)
+	g.handle("POST /api/v1/apikeys", s.installLevel(s.createAPIKey))
 	g.handle("POST /api/v1/apikeys/revoke-setup", s.revokeSetupKey)
 	g.handle("PUT /api/v1/apikeys/{id}/environment", s.setAPIKeyEnvironment)
 	g.handle("DELETE /api/v1/apikeys/{id}", s.deleteAPIKey)
