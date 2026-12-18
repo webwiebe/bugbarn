@@ -29,6 +29,8 @@ func TestLoggingRule(t *testing.T) {
 		{Name: "DeleteAPIKey", Run: run(func(s *Service) { _ = s.DeleteAPIKey(ctx, 1) })},
 		{Name: "EnsureSetupAPIKey", Run: run(func(s *Service) { _ = s.EnsureSetupAPIKey(ctx, "n", 1, "h") })},
 		{Name: "ValidAPIKeySHA256", Run: run(func(s *Service) { _, _, _, _ = s.ValidAPIKeySHA256(ctx, "h") })},
+		{Name: "SetAPIKeyHint", Run: run(func(s *Service) { _ = s.SetAPIKeyHint(ctx, 1, "h") })},
+		{Name: "APIKeyHints", Run: run(func(s *Service) { _, _ = s.APIKeyHints(ctx) })},
 		{Name: "TouchAPIKey", Run: run(func(s *Service) { _ = s.TouchAPIKey(ctx, "h") })},
 		{Name: "GetSettings", Run: run(func(s *Service) { _, _ = s.GetSettings(ctx) })},
 		{Name: "UpdateSettings", Run: run(func(s *Service) { _ = s.UpdateSettings(ctx, map[string]string{"a": "b"}) })},

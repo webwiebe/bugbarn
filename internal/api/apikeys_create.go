@@ -54,10 +54,8 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		http.Error(w, "could not generate a key", http.StatusInternalServerError)
-		return
-	}
+	// crypto/rand.Read never returns an error (Go 1.24); it aborts the process instead.
+	_, _ = rand.Read(raw[:])
 	plaintext := hex.EncodeToString(raw[:])
 	key, err := s.projects.CreateAPIKey(r.Context(), name, project.ID, hex.EncodeToString(sha256Sum(plaintext)), scope)
 	if err != nil {
