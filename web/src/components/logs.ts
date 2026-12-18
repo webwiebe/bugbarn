@@ -75,9 +75,13 @@ export function renderLogsViewMarkup(
     { value: "fatal", label: "Fatal" },
   ];
 
+  // With no logs in the range and no filter, the chart already says so; the
+  // filter sentence is for filters that hide entries.
+  const filtered = Boolean(filters.q || filters.level || filters.attrs.length);
+  const rangeEmpty = Boolean(panels.histogram?.buckets.length) && panels.histogram!.buckets.every((b) => Object.values(b.counts).every((n) => !n));
   const listContent = count
     ? logs.map((entry) => renderLogRow(entry, traceBase)).join("")
-    : `<div class="empty">No log entries match these filters.</div>`;
+    : rangeEmpty && !filtered ? "" : `<div class="empty">No log entries match these filters.</div>`;
 
   return `
     <div class="view-head">

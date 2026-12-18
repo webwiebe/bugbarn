@@ -52,20 +52,10 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid release payload", http.StatusBadRequest)
 			return
 		}
-		projectID, _ := domain.ProjectIDFromContext(r.Context())
-		ingestID, err := s.ingestHandler.SpoolRelease(projectID, r.Header.Get("Content-Type"), r.RemoteAddr, body)
-		if err != nil {
-			if errors.Is(err, spool.ErrFull) {
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, "ingest spool full", http.StatusTooManyRequests)
-				return
-			}
-			http.Error(w, "release enqueue failed", http.StatusServiceUnavailable)
+		if refuseSampleRelease(w, body) {
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "ingestId": ingestID})
+		s.spoolRelease(w, r, body)
 		return
 	}
 
@@ -81,6 +71,10 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(w, r, &request); err != nil {
 		http.Error(w, "invalid release payload", http.StatusBadRequest)
+		return
+	}
+	if field := sampleValueField(map[string]string{"commitSha": request.CommitSHA, "url": request.URL}); field != "" {
+		http.Error(w, field+" holds the example value; leave it empty or enter a real one", http.StatusBadRequest)
 		return
 	}
 	release := domain.Release{
@@ -101,6 +95,24 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"release": item})
+}
+
+// spoolRelease queues a release marker for the worker and answers 202.
+func (s *Server) spoolRelease(w http.ResponseWriter, r *http.Request, body []byte) {
+	projectID, _ := domain.ProjectIDFromContext(r.Context())
+	ingestID, err := s.ingestHandler.SpoolRelease(projectID, r.Header.Get("Content-Type"), r.RemoteAddr, body)
+	if err != nil {
+		if errors.Is(err, spool.ErrFull) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "ingest spool full", http.StatusTooManyRequests)
+			return
+		}
+		http.Error(w, "release enqueue failed", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "ingestId": ingestID})
 }
 
 func (s *Server) listReleases(w http.ResponseWriter, r *http.Request) {
@@ -171,4 +183,23 @@ func (s *Server) deleteRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"deleted": true})
+}
+
+// refuseSampleRelease answers 400 when a queued release body carries a form
+// example value. Bodies that are not JSON objects pass through to the worker,
+// which reports them as it always has.
+func refuseSampleRelease(w http.ResponseWriter, body []byte) bool {
+	var fields struct {
+		CommitSHA string `json:"commitSha"`
+		URL       string `json:"url"`
+	}
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	field := sampleValueField(map[string]string{"commitSha": fields.CommitSHA, "url": fields.URL})
+	if field == "" {
+		return false
+	}
+	http.Error(w, field+" holds the example value; leave it empty or enter a real one", http.StatusBadRequest)
+	return true
 }

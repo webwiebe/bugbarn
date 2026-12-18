@@ -39,6 +39,9 @@ function barTotal(counts: Record<string, number>): number {
 
 export function renderLogHistogram(histogram: ApiLogHistogram | null): string {
   if (!histogram || !histogram.buckets.length) return "";
+  if (histogram.buckets.every((b) => barTotal(b.counts) === 0)) {
+    return `<div class="log-timeline log-timeline-empty" id="log-histogram"><p class="muted">No logs between ${escapeHtml(formatTime(histogram.from))} and ${escapeHtml(formatTime(histogram.to))}.</p></div>`;
+  }
   const max = Math.max(1, ...histogram.buckets.map((b) => barTotal(b.counts)));
   const bars = histogram.buckets
     .map((bucket) => {

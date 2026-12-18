@@ -169,9 +169,11 @@ export function setActiveNav(): void {
   });
 }
 
-export function setPageTitle(title: string): void {
+// title names the document; heading is the visible topbar text when it should
+// be shorter, as on a settings page whose own header already names the page.
+export function setPageTitle(title: string, heading = title): void {
   const h1 = document.getElementById("topbar-title");
-  if (h1) h1.textContent = title;
+  if (h1) h1.textContent = heading;
   document.title = `${title} — BugBarn`;
 }
 

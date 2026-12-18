@@ -482,6 +482,9 @@ h2 {
 .field input,
 .field select,
 #issue-filter,
+#log-search,
+#project-filter,
+.funnelbarn-form input,
 select,
 button {
   min-height: 32px;
@@ -503,12 +506,18 @@ select {
 }
 
 .field input,
-#issue-filter {
+#issue-filter,
+#log-search,
+#project-filter,
+.funnelbarn-form input {
   padding: 0 12px;
 }
 
 .field input:focus,
 #issue-filter:focus,
+#log-search:focus,
+#project-filter:focus,
+.funnelbarn-form input:focus,
 button:focus {
   outline: 2px solid rgba(31, 122, 90, 0.25);
   outline-offset: 1px;
@@ -1653,7 +1662,8 @@ button:disabled {
     overflow-y: auto;
     overflow-x: hidden;
     padding-top: 52px;
-    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    /* The fixed tab bar is 65px tall (56px tabs plus padding); the status line sits above it. */
+    padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
   }
 
   .sidebar {
@@ -1674,6 +1684,10 @@ button:disabled {
     font-size: 11px;
     padding: 4px 12px;
     border-top: none;
+  }
+
+  .panel-main {
+    padding-bottom: 24px;
   }
 
   .shell {
@@ -1861,11 +1875,21 @@ button:disabled {
 
 /* Global overflow safety for long hashes, URLs, pre/code blocks */
 .detail-main .kv,
-.detail-main .kv-table td,
+.detail-main .kv-table td {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Prose wraps at word boundaries; only long tokens (URLs, hashes) may break anywhere. */
 .detail-main .section {
   min-width: 0;
   overflow-wrap: break-word;
-  word-break: break-all;
+  word-break: normal;
+}
+
+.detail-main .section code,
+.detail-main .section a {
+  overflow-wrap: anywhere;
 }
 
 .detail-main .pre,

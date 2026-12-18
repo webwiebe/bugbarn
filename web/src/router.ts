@@ -47,9 +47,21 @@ const telemetryViews: Partial<Record<Route, ViewHandlers>> = {
   monitors: { render: renderMonitorsView, load: loadMonitors, status: monitorsStatus },
 };
 
+let lastRouteKind: string | undefined;
+
+// resetScroll puts a newly opened page at its top; a phone keeps the previous
+// page's scroll offset otherwise and the new page opens mid-way or blank.
+function resetScroll(kind: string | undefined): void {
+  if (kind === lastRouteKind) return;
+  lastRouteKind = kind;
+  if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+  document.querySelectorAll<HTMLElement>(".panel-main, .workspace, .view").forEach((el) => { el.scrollTop = 0; });
+}
+
 export function route(): void {
   const parts = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
   const [kind, id] = parts;
+  resetScroll(kind);
   state.selectedIssueId = null;
   state.selectedEventId = null;
   state.selectedReleaseId = null;
@@ -103,7 +115,7 @@ function routeSettings(id: string | undefined): void {
   state.settingsTab = (validTabs.includes(id as SettingsTab) ? id : "overview") as SettingsTab;
   const subPageTitles: Record<string, string> = { projects: "Projects", volume: "Volume", preferences: "Preferences", keys: "API Keys", system: "System" };
   const subTitle = subPageTitles[state.settingsTab];
-  setPageTitle(subTitle ? `Settings — ${subTitle}` : "Settings");
+  setPageTitle(subTitle ? `Settings — ${subTitle}` : "Settings", "Settings");
   setRouteChip(subTitle ?? "Settings");
 }
 

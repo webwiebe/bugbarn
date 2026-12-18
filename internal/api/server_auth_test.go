@@ -54,7 +54,7 @@ func TestServeHTTPStatefulEndpoints(t *testing.T) {
 	})
 
 	t.Run("release list and create", func(t *testing.T) {
-		body := bytes.NewBufferString(`{"name":"v1.2.3","environment":"staging","observedAt":"2026-04-15T12:00:00Z","version":"1.2.3","commitSha":"abc123","url":"https://example.com","notes":"deploy"}`)
+		body := bytes.NewBufferString(`{"name":"v1.2.3","environment":"staging","observedAt":"2026-04-15T12:00:00Z","version":"1.2.3","commitSha":"9f2c1ab","url":"https://example.com","notes":"deploy"}`)
 		rr := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/releases", body)
 		req.Header.Set("Content-Type", "application/json")
