@@ -1662,7 +1662,8 @@ button:disabled {
     overflow-y: auto;
     overflow-x: hidden;
     padding-top: 52px;
-    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    /* The fixed tab bar is 65px tall (56px tabs plus padding); the status line sits above it. */
+    padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
   }
 
   .sidebar {
@@ -1685,9 +1686,8 @@ button:disabled {
     border-top: none;
   }
 
-  /* The status line and the fixed tab bar sit over the bottom of the scroll area. */
   .panel-main {
-    padding-bottom: calc(56px + 32px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 24px;
   }
 
   .shell {
