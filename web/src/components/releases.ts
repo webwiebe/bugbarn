@@ -14,13 +14,9 @@ export function renderReleasesViewMarkup(releases: ApiRelease[], error: unknown 
       ${envs.map(e => `<button class="env-filter-btn${envFilter === e ? " active" : ""}" data-env="${escapeAttr(e)}">${escapeHtml(e)}</button>`).join("")}
     </div>` : "";
   return `
-    <div class="view-head">
-      <h2>Release markers</h2>
-      <span class="chip">${escapeHtml(String(filtered.length))}</span>
-    </div>
     <div class="detail-main">
       <div class="section">
-        <h3>Recent release markers</h3>
+        <h3>Recent release markers <span class="chip">${escapeHtml(String(filtered.length))}</span></h3>
         ${error ? `<div class="error">Unable to load releases. ${escapeHtml(errorMessage(error))}</div>` : filterBar + renderReleaseList(filtered)}
       </div>
       <div class="section">
