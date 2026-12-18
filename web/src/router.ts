@@ -17,7 +17,7 @@ import { loadReleaseDetail, loadReleases, renderReleasesView } from "./views-rel
 import { loadAlerts, renderAlertsView } from "./views-alerts.js";
 import { connectLogSSE, disconnectLogSSE, loadLogs, renderLogsView } from "./views-logs.js";
 import { loadSdkInfo, loadSettings, renderSettingsView } from "./views-settings.js";
-import { loadVolume, renderVolumeView } from "./views-volume.js";
+import { loadSystem, renderSystemView, systemStatus } from "./views-system.js";
 import { renderAccountView } from "./views-account.js";
 import { loadSecurity, renderSecurityView, securityStatus } from "./views-security.js";
 import { hostsStatus, loadHosts, renderHostsView, setSelectedHost } from "./views-hosts.js";
@@ -36,6 +36,7 @@ const simpleRoutes: Partial<Record<string, { route: Route; title: string }>> = {
   security: { route: "security", title: "Security" },
   rules: { route: "rules", title: "Detection rules" },
   monitors: { route: "monitors", title: "Monitors" },
+  system: { route: "system", title: "System" },
 };
 
 interface ViewHandlers { render: () => void; load: () => Promise<void>; status: () => string }
@@ -45,6 +46,7 @@ const telemetryViews: Partial<Record<Route, ViewHandlers>> = {
   hosts: { render: renderHostsView, load: loadHosts, status: hostsStatus },
   rules: { render: renderRulesView, load: loadRules, status: rulesStatus },
   monitors: { render: renderMonitorsView, load: loadMonitors, status: monitorsStatus },
+  system: { render: renderSystemView, load: loadSystem, status: systemStatus },
 };
 
 let lastRouteKind: string | undefined;
@@ -111,9 +113,13 @@ function routeHosts(id: string | undefined): void {
 
 function routeSettings(id: string | undefined): void {
   state.currentRoute = "settings";
-  const validTabs: SettingsTab[] = ["overview", "projects", "volume", "preferences", "keys", "system"];
-  state.settingsTab = (validTabs.includes(id as SettingsTab) ? id : "overview") as SettingsTab;
-  const subPageTitles: Record<string, string> = { projects: "Projects", volume: "Volume", preferences: "Preferences", keys: "API Keys", system: "System" };
+  // Volume moved into Projects and System became its own page; old links land there.
+  if (id === "system") { location.replace("#/system"); return; }
+  if (id === "volume") { location.replace("#/settings/projects"); return; }
+  const tab = id;
+  const validTabs: SettingsTab[] = ["overview", "projects", "preferences", "keys"];
+  state.settingsTab = (validTabs.includes(tab as SettingsTab) ? tab : "overview") as SettingsTab;
+  const subPageTitles: Record<string, string> = { projects: "Projects", preferences: "Preferences", keys: "API Keys" };
   const subTitle = subPageTitles[state.settingsTab];
   setPageTitle(subTitle ? `Settings — ${subTitle}` : "Settings", "Settings");
   setRouteChip(subTitle ?? "Settings");
@@ -153,8 +159,7 @@ function renderCurrentRoute(): void {
   } else if (state.currentRoute === "logs") {
     renderLogsView();
   } else if (state.currentRoute === "settings") {
-    if (state.settingsTab === "volume") renderVolumeView();
-    else renderSettingsView();
+    renderSettingsView();
   } else if (state.currentRoute === "account") {
     renderAccountView();
   } else if (state.selectedEventId) {
@@ -215,11 +220,6 @@ async function loadCurrentRouteData(): Promise<void> {
     return;
   }
   if (state.currentRoute === "settings") {
-    if (state.settingsTab === "volume") {
-      await loadVolume();
-      setRouteStatus();
-      return;
-    }
     await loadSettings();
     loadSdkInfo();
     setRouteStatus();

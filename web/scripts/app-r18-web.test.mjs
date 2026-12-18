@@ -1,4 +1,4 @@
-// Groups load outside Settings, a settings reload leaves the Volume tab alone,
+// Groups load outside Settings, a settings reload leaves the Projects page alone,
 // and a late environment response does not apply to another project's scope.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -13,12 +13,15 @@ test("the project picker lists groups without a visit to Settings", () => {
   assert.match(id("project-picker-list").textContent, /Frontend/);
 });
 
-test("a settings reload while the Volume tab is open keeps the Volume view", async () => {
+test("the old Volume link lands on Projects, and a settings reload keeps that page", async () => {
   await go("#/settings/volume");
-  assert.equal(text("#detail-title"), "Volume");
+  assert.equal(win.location.hash, "#/settings/projects");
+  const before = text("#overview-view");
+  assert.match(before, /Volume|volume/, "the volume controls sit on the Projects page");
   const { loadSettings } = await import("../src/views-settings.ts");
   await loadSettings();
-  assert.equal(text("#detail-title"), "Volume");
+  assert.equal(win.location.hash, "#/settings/projects");
+  assert.match(text("#overview-view"), /Volume|volume/);
 });
 
 test("an environment response for another project is dropped", async () => {

@@ -1,4 +1,5 @@
 // Releases view: list/detail loading, rendering, and the release-marker form.
+import { wireSourceMapForm } from "./views-source-maps.js";
 import { renderReleaseDetailMarkup, renderReleasesViewMarkup } from "./components.js";
 import { normalizeList } from "./records.js";
 import { errorMessage, escapeHtml } from "./format.js";
@@ -103,6 +104,7 @@ function wireReleaseActions(): void {
     });
   });
 
+  wireSourceMapForm(elements.overviewView);
   const form = elements.overviewView.querySelector<HTMLFormElement>("#release-form");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();

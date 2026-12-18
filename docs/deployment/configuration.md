@@ -70,7 +70,7 @@ Only the writer sweeps. Readers open the database read-only and skip retention e
 | `BUGBARN_SESSION_SECRET` | — | No | HMAC key used to sign session tokens. Must be a long, random string (at minimum 32 bytes of entropy). **If unset, a random key is generated at startup — sessions will not survive process restarts.** In production, always set this to a stable value so users are not logged out on redeploy. |
 | `BUGBARN_SESSION_TTL_SECONDS` | `43200` (12 h) | No | Session lifetime in seconds. After expiry the user must log in again. |
 
-A project can carry its own, shorter window — set it under Settings → Volume, or with `PUT /api/v1/projects/{slug}/limits`. It may only be shorter than this one: the global sweep expires anything past the deployment window regardless, so a longer per-project value would be a promise BugBarn cannot keep, and is capped on the way in.
+A project can carry its own, shorter window — set it under Settings → Projects, or with `PUT /api/v1/projects/{slug}/limits`. It may only be shorter than this one: the global sweep expires anything past the deployment window regardless, so a longer per-project value would be a promise BugBarn cannot keep, and is capped on the way in.
 
 #### BUGBARN_EVENT_SAMPLE_AFTER
 
@@ -84,7 +84,7 @@ Past this threshold the writer keeps one event in K and records K on the row, so
 - **Alerts are unaffected.** They read that count, not the number of stored rows.
 - **Every issue keeps a full example.** `issues.representative_event_json` holds a complete payload, so a heavily sampled issue still shows the error, its stack trace and the environments and hosts it was seen on.
 
-Per-project overrides live under Settings → Volume, or `PUT /api/v1/projects/{slug}/limits`.
+Per-project overrides live under Settings → Projects, or `PUT /api/v1/projects/{slug}/limits`.
 
 
 #### BUGBARN_SESSION_SECRET

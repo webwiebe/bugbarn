@@ -53,7 +53,7 @@ function renderIssueRow(issue: ApiIssue, sectionHeader: string, selectedIssueId:
           <button class="item issue-row ${active} ${statusClass}" type="button" data-issue-id="${escapeAttr(id)}">
             <div class="item-title"><span class="status-dot ${statusClass}"></span><a href="#/issues/${escapeAttr(id)}" class="issue-link" onclick="event.stopPropagation()">${escapeHtml(title)}</a></div>
             <span class="issue-cell"><span class="chip ${severityClass}" style="font-size:0.7rem">${escapeHtml(severity || "n/a")}</span></span>
-            <span class="issue-cell">${escapeHtml(lastSeen || "No timestamp")}</span>
+            <span class="issue-cell"><span class="age-full">${escapeHtml(lastSeen || "No timestamp")}</span><span class="age-rel">${escapeHtml(formatAge(issueLastSeen(issue)) || "No timestamp")}</span></span>
             <span class="issue-cell">${escapeHtml(firstSeen || "n/a")}</span>
             <span class="issue-cell">${renderIssueCountMeter(count, maxEvents)}</span>
             <span class="issue-cell">${escapeHtml(String(count))}</span>
@@ -192,15 +192,16 @@ export function renderLiveListMarkup(events: ApiEvent[], liveError: Error | null
     .filter((r) => r.ts > 0)
     .sort((a, b) => b.ts - a.ts);
 
+  const groups = groupLiveEvents(events);
   const rows: string[] = [];
   const emittedRelease = new Set<number>();
 
-  for (let i = 0; i < events.length; i++) {
-    const event = events[i];
-    const eventTs = toTimestampMs(eventTimestamp(event));
-    const nextEventTs = i + 1 < events.length ? toTimestampMs(eventTimestamp(events[i + 1])) : 0;
-    rows.push(renderLiveEventRow(event));
-    // After this event, insert release dividers that fall between this event and the next
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    const eventTs = toTimestampMs(eventTimestamp(group.latest));
+    const nextEventTs = i + 1 < groups.length ? toTimestampMs(eventTimestamp(groups[i + 1].latest)) : 0;
+    rows.push(renderLiveEventRow(group.latest, group.count));
+    // After this row, insert release dividers that fall between it and the next
     if (nextEventTs > 0 && eventTs > 0) {
       rows.push(...releaseDividersBetween(sortedReleases, emittedRelease, eventTs, nextEventTs));
     }
@@ -209,11 +210,29 @@ export function renderLiveListMarkup(events: ApiEvent[], liveError: Error | null
   return rows.join("");
 }
 
-function renderLiveEventRow(event: ApiEvent): string {
+interface LiveGroup { latest: ApiEvent; count: number }
+
+// groupLiveEvents folds a run of consecutive events of one issue into a single
+// entry, so a noisy issue shows once with its count instead of filling the rail.
+function groupLiveEvents(events: ApiEvent[]): LiveGroup[] {
+  const groups: LiveGroup[] = [];
+  for (const event of events) {
+    const last = groups[groups.length - 1];
+    const issueId = eventIssueId(event);
+    if (last && issueId && eventIssueId(last.latest) === issueId) {
+      last.count += 1;
+    } else {
+      groups.push({ latest: event, count: 1 });
+    }
+  }
+  return groups;
+}
+
+function renderLiveEventRow(event: ApiEvent, count = 1): string {
   const id = firstIdentifier(event);
   const issueId = eventIssueId(event);
   const title = eventTitle(event);
-  const timestamp = formatTime(eventTimestamp(event));
+  const timestamp = formatAge(eventTimestamp(event));
   const severity = eventSeverity(event) || "info";
   const severityClass = severityChipClass(severity);
   return `
@@ -223,7 +242,7 @@ function renderLiveEventRow(event: ApiEvent): string {
           <span class="item-title-text">${escapeHtml(title)}</span>
         </div>
         <div class="item-meta">
-          <span>${escapeHtml(String(issueId || "No issue"))}</span>
+          <span>${escapeHtml(String(issueId || "No issue"))}${count > 1 ? ` · ${count} events` : ""}</span>
           <span>${escapeHtml(timestamp || "No timestamp")}</span>
         </div>
       </button>

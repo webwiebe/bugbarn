@@ -1,48 +1,19 @@
-// Volume settings view: per-project retention window and event sampling.
-import { renderVolumeViewMarkup } from "./components.js";
-import { normalizeList } from "./records.js";
+// Volume controls on the Projects settings page: per-project retention window and event sampling.
 import { errorMessage } from "./format.js";
-import type { ApiProject, VolumeDefaults } from "./types.js";
-import { elements, setActiveView, setStatus, showFlash, state } from "./core.js";
-import { apiFetch, fetchJson } from "./http.js";
+import type { VolumeDefaults } from "./types.js";
+import { elements, setStatus, showFlash } from "./core.js";
+import { apiFetch } from "./http.js";
 
-const DEFAULT_LIMITS: VolumeDefaults = { retention_days: 30, sample_after: 1000 };
+export const DEFAULT_LIMITS: VolumeDefaults = { retention_days: 30, sample_after: 1000 };
 
-/** loadVolume fetches the project list with usage counts and the deployment
- * defaults the per-project controls are relative to. */
-export async function loadVolume(): Promise<void> {
-  try {
-    const payload = await fetchJson("/api/v1/projects?usage=true", true);
-    if (payload) {
-      state.projects = normalizeList<ApiProject>(payload, "projects");
-      const defaults = (payload as Record<string, unknown>)["defaults"];
-      state.volumeDefaults = defaults ? (defaults as VolumeDefaults) : DEFAULT_LIMITS;
-    }
-    if (state.currentRoute === "settings" && state.settingsTab === "volume") renderVolumeView();
-  } catch (error) {
-    if (state.currentRoute === "settings" && state.settingsTab === "volume") renderVolumeView(error);
-  }
-}
-
-export function renderVolumeView(error: unknown = null): void {
-  setActiveView("overview");
-  elements.detailTitle.textContent = "Volume";
-  elements.detailBody.innerHTML = "";
-  elements.overviewView.innerHTML = renderVolumeViewMarkup(
-    state.projects,
-    state.volumeDefaults ?? DEFAULT_LIMITS,
-    error,
-  );
-  wireVolumeActions();
-}
-
-/** wireVolumeActions re-attaches the row handlers after every render, because
- * assigning innerHTML above discarded the previous ones. */
-function wireVolumeActions(): void {
-  elements.overviewView.querySelectorAll<HTMLButtonElement>("[data-volume-save]").forEach(btn => {
+/** wireVolumeActions attaches the row handlers of the retention table inside
+ * the Projects settings page; it runs after every render because assigning
+ * innerHTML discarded the previous ones. reload refreshes the page after a save. */
+export function wireVolumeActions(root: ParentNode, reload: () => Promise<void>): void {
+  root.querySelectorAll<HTMLButtonElement>("[data-volume-save]").forEach(btn => {
     btn.addEventListener("click", () => {
       const slug = btn.getAttribute("data-volume-save");
-      if (slug) void saveVolume(slug, btn);
+      if (slug) void saveVolume(slug, btn, reload);
     });
   });
 }
@@ -64,7 +35,7 @@ function readRow(slug: string): { retention_days: number | null; sampling_mode: 
   return { retention_days: Math.floor(parsed), sampling_mode: sampling.value };
 }
 
-async function saveVolume(slug: string, btn: HTMLButtonElement): Promise<void> {
+async function saveVolume(slug: string, btn: HTMLButtonElement, reload: () => Promise<void>): Promise<void> {
   const body = readRow(slug);
   if (!body) {
     showFlash("Keep-for must be a whole number of days, or blank to inherit.", "error", 8000);
@@ -89,7 +60,7 @@ async function saveVolume(slug: string, btn: HTMLButtonElement): Promise<void> {
     } else {
       setStatus(`Volume settings saved for ${slug}.`);
     }
-    await loadVolume();
+    await reload();
   } catch (error) {
     btn.disabled = false;
     btn.textContent = label;

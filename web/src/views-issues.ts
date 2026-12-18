@@ -3,7 +3,7 @@
 import { renderEmptyIssues, renderIssueListMarkup, renderSetupGuide } from "./components.js";
 import { normalizeList } from "./records.js";
 import { errorMessage, escapeHtml } from "./format.js";
-import { issueHeading, renderIssueStatusTabs, renderIssueSummaryStrip } from "./components/issue-summary.js";
+import { issueHeading, renderIssueStatusTabs } from "./components/issue-summary.js";
 import type { ApiIssue, IssueCounts, IssueSort, IssueStatus } from "./types.js";
 import { byId, elements, setActiveView, setStatus, state } from "./core.js";
 import { fetchJson } from "./http.js";
@@ -168,7 +168,6 @@ export function renderIssuesView(error: unknown = null): void {
     </div>
     <div id="error-timeline-slot"></div>
     <div id="surfaces-slot"></div>
-    ${renderIssueSummaryStrip(error ? null : state.issueCounts, state.issueStatus)}
     <div class="issue-status-tabs" role="tablist">
       ${renderIssueStatusTabs(error ? null : state.issueCounts, state.issueStatus)}
     </div>

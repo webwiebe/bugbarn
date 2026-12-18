@@ -83,12 +83,19 @@ export function renderLogsViewMarkup(
     ? logs.map((entry) => renderLogRow(entry, traceBase)).join("")
     : rangeEmpty && !filtered ? "" : `<div class="empty">No log entries match these filters.</div>`;
 
+  // The chart leads the page. With nothing to chart, its one-line message sits
+  // under the filters, where the list would start.
+  const chart = renderLogHistogram(panels.histogram);
+  const chartIsEmpty = chart.includes("log-timeline-empty");
+  const histogram = chartIsEmpty ? "" : chart;
+  const emptyRange = chartIsEmpty ? chart : "";
+
   return `
     <div class="view-head">
       <h2>Log explorer</h2>
       <span class="chip">${escapeHtml(String(count))}</span>
     </div>
-    ${renderLogHistogram(panels.histogram)}
+    ${histogram}
     <div class="log-toolbar">
       ${renderRangeSelect(filters)}
       <select id="log-level-filter" aria-label="Filter by level">
@@ -100,6 +107,7 @@ export function renderLogsViewMarkup(
     </div>
     ${renderAttrChips(filters)}
     ${renderLogFacets(filters, panels)}
+    ${emptyRange}
     <div id="log-list" class="log-list">
       ${listContent}
     </div>

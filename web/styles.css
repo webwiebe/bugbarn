@@ -382,9 +382,15 @@ h2 {
 
 .nav-icon {
   flex-shrink: 0;
-  width: 16px;
-  text-align: center;
-  font-size: 15px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-icon svg {
+  display: block;
 }
 
 .nav-label {
@@ -482,6 +488,7 @@ h2 {
 .field input,
 .field select,
 #issue-filter,
+#issue-release,
 #log-search,
 #project-filter,
 .funnelbarn-form input,
@@ -507,6 +514,7 @@ select {
 
 .field input,
 #issue-filter,
+#issue-release,
 #log-search,
 #project-filter,
 .funnelbarn-form input {
@@ -515,6 +523,7 @@ select {
 
 .field input:focus,
 #issue-filter:focus,
+#issue-release:focus,
 #log-search:focus,
 #project-filter:focus,
 .funnelbarn-form input:focus,
@@ -561,6 +570,18 @@ button:disabled {
 
 .panel-main {
   border-right: 1px solid var(--line);
+}
+
+.shell.no-live {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.shell.no-live .panel-live {
+  display: none;
+}
+
+.shell.no-live .panel-main {
+  border-right: 0;
 }
 
 .panel-live {
@@ -637,6 +658,7 @@ button:disabled {
 
 .issue-status-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 10px 16px;
 }
@@ -667,47 +689,6 @@ button:disabled {
   margin-left: 4px;
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
-}
-
-.issue-summary-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 16px 0;
-}
-
-.issue-summary-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 96px;
-  padding: 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  transition: background 0.1s;
-}
-
-.issue-summary-cell:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.issue-summary-cell.active {
-  border-color: var(--accent);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.issue-summary-count {
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.issue-summary-label {
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .issue-table-head {
@@ -773,6 +754,10 @@ button:disabled {
   font-size: 12px;
 }
 
+.age-rel {
+  display: none;
+}
+
 .count-meter {
   position: relative;
   display: block;
@@ -828,6 +813,10 @@ button:disabled {
 .issue-link {
   color: inherit;
   text-decoration: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .issue-link:hover {
   text-decoration: underline;
@@ -1800,17 +1789,43 @@ button:disabled {
     flex-wrap: wrap;
     gap: 6px;
   }
+  /* Delete sits apart from Setup so a thumb aimed at one cannot hit the other. */
+  .project-actions [data-delete-project] {
+    margin-left: auto;
+  }
 }
 
 @media (max-width: 720px) {
-  .issue-table-head,
-  .issue-row {
-    grid-template-columns: minmax(0, 1fr) 72px 56px;
+  .issue-table-head {
+    display: none;
   }
 
-  .issue-table-head span:nth-child(n + 4),
-  .issue-row > .issue-cell:nth-of-type(n + 3) {
+  /* One card per issue: the title on its own line, then severity, age and events. */
+  .issue-row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    column-gap: 10px;
+  }
+
+  .issue-row > .item-title {
+    grid-column: 1 / -1;
+  }
+
+  .issue-row > .issue-cell:nth-of-type(3),
+  .issue-row > .issue-cell:nth-of-type(4),
+  .issue-row > .issue-cell:nth-of-type(6) {
     display: none;
+  }
+
+  .issue-row > .issue-cell:nth-of-type(5)::after {
+    content: " events";
+  }
+
+  .age-full {
+    display: none;
+  }
+
+  .age-rel {
+    display: inline;
   }
 
   .issue-stats {
@@ -2335,6 +2350,18 @@ button:disabled {
   gap: 10px;
 }
 
+/* Same width in every row so the stat and button columns line up. */
+.project-actions .chip {
+  min-width: 58px;
+  justify-content: center;
+  text-align: center;
+}
+
+.project-actions .btn-sm {
+  min-width: 64px;
+  text-align: center;
+}
+
 .project-usage {
   display: flex;
   gap: 12px;
@@ -2342,6 +2369,7 @@ button:disabled {
 }
 
 .usage-stat {
+  min-width: 74px;
   font-size: 11px;
   color: var(--muted);
   display: flex;
@@ -2680,11 +2708,24 @@ button.settings-nav-item:last-child {
   flex-direction: column;
   align-items: center;
   padding: 14px 8px;
-  background: var(--surface);
+  background: var(--panel);
   text-decoration: none;
   transition: background 0.1s;
 }
 .settings-stat:hover { background: var(--hover); }
+
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.stats-bar .stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 
 .stat-value {
   font-size: 22px;
@@ -3101,4 +3142,15 @@ button.settings-nav-item:last-child {
 /* Keep last: a class that sets display would otherwise beat the UA rule for [hidden]. */
 [hidden] {
   display: none !important;
+}
+
+.project-envs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.env-chip code {
+  margin-right: 6px;
 }

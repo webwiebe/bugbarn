@@ -257,7 +257,7 @@ export interface IssueCounts {
   muted: number;
   all: number;
 }
-export type SettingsTab = "overview" | "projects" | "volume" | "preferences" | "keys" | "system";
+export type SettingsTab = "overview" | "projects" | "preferences" | "keys";
 
 /** VolumeDefaults are the deployment-wide settings a project inherits unless it
  * overrides them: the event retention window, and how many events an issue
@@ -295,12 +295,13 @@ export interface AppState {
   groups: ApiProjectGroup[];
   aliases: ApiAlias[];
   environments: ApiEnvironment[];
+  projectEnvironments: Record<string, ApiEnvironment[]>;
   currentProject: string;
   currentGroup: string | null;
   settingsTab: SettingsTab;
   volumeDefaults: VolumeDefaults | null;
   currentEnv: string;
-  currentRoute: "issues" | "releases" | "alerts" | "settings" | "logs" | "account" | "security" | "hosts" | "rules" | "monitors";
+  currentRoute: "issues" | "releases" | "alerts" | "settings" | "logs" | "account" | "security" | "hosts" | "rules" | "monitors" | "system";
   issues: ApiIssue[];
   issueQuery: string;
   issueRelease: string;

@@ -141,6 +141,17 @@ export async function fetchJson(path: string, allowMissing = false, unscoped = f
   }
 }
 
+/** Reads one project's data whatever the current scope is, for views that list every project. */
+export async function fetchProjectJson(path: string, slug: string): Promise<unknown> {
+  const response = await fetch(apiUrl(path), {
+    credentials: "include",
+    headers: { Accept: "application/json", "X-BugBarn-Project": slug },
+  });
+  if (!response.ok) return null;
+  const text = await response.text();
+  return text ? JSON.parse(text) as unknown : null;
+}
+
 function getCSRFToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)bugbarn_csrf=([^;]*)/);
   return match ? decodeURIComponent(match[1]) : "";
