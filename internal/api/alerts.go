@@ -30,8 +30,7 @@ func (s *Server) createAlert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid alert payload", http.StatusBadRequest)
 		return
 	}
-	if field := sampleValueField(map[string]string{"email_to": stringValue(request["email_to"]), "webhook_url": stringValue(request["webhook_url"])}); field != "" {
-		http.Error(w, field+" holds the example value; leave it empty or enter a real one", http.StatusBadRequest)
+	if refuseSampleAlert(w, request) {
 		return
 	}
 	item, err := s.alerts.Create(r.Context(), alertFromRequest(request))
@@ -136,4 +135,18 @@ func stringValue(value any) string {
 	default:
 		return ""
 	}
+}
+
+// refuseSampleAlert answers 400 when a delivery field still holds the example
+// value the form once prefilled, and reports whether it did.
+func refuseSampleAlert(w http.ResponseWriter, request map[string]any) bool {
+	field := sampleValueField(map[string]string{
+		"email_to":    stringValue(request["email_to"]),
+		"webhook_url": stringValue(request["webhook_url"]),
+	})
+	if field == "" {
+		return false
+	}
+	http.Error(w, field+" holds the example value; leave it empty or enter a real one", http.StatusBadRequest)
+	return true
 }

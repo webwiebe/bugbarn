@@ -55,20 +55,7 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 		if refuseSampleRelease(w, body) {
 			return
 		}
-		projectID, _ := domain.ProjectIDFromContext(r.Context())
-		ingestID, err := s.ingestHandler.SpoolRelease(projectID, r.Header.Get("Content-Type"), r.RemoteAddr, body)
-		if err != nil {
-			if errors.Is(err, spool.ErrFull) {
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, "ingest spool full", http.StatusTooManyRequests)
-				return
-			}
-			http.Error(w, "release enqueue failed", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "ingestId": ingestID})
+		s.spoolRelease(w, r, body)
 		return
 	}
 
@@ -108,6 +95,24 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"release": item})
+}
+
+// spoolRelease queues a release marker for the worker and answers 202.
+func (s *Server) spoolRelease(w http.ResponseWriter, r *http.Request, body []byte) {
+	projectID, _ := domain.ProjectIDFromContext(r.Context())
+	ingestID, err := s.ingestHandler.SpoolRelease(projectID, r.Header.Get("Content-Type"), r.RemoteAddr, body)
+	if err != nil {
+		if errors.Is(err, spool.ErrFull) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "ingest spool full", http.StatusTooManyRequests)
+			return
+		}
+		http.Error(w, "release enqueue failed", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "ingestId": ingestID})
 }
 
 func (s *Server) listReleases(w http.ResponseWriter, r *http.Request) {
