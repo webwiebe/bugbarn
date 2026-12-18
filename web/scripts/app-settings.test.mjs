@@ -9,7 +9,7 @@ const routes = defaultRoutes({
   "GET /packages/typescript/latest.json": { version: "1.2.3", filename: "x.tgz", url: "/packages/typescript/x.tgz" },
 });
 const fetchStub = await boot(routes, "#/settings");
-const tabs = ["#/settings", "#/settings/projects", "#/settings/preferences", "#/settings/keys", "#/settings/system", "#/settings/volume"];
+const tabs = ["#/settings", "#/settings/projects", "#/settings/preferences", "#/settings/keys", "#/releases"];
 const callsTo = (method, part) => fetchStub.calls.filter((c) => c.method === method && c.url.includes(part));
 const submit = (form) => form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
 
@@ -309,6 +309,15 @@ test("aliases can be created and deleted, and failures are flashed", async () =>
   assert.match(flash(), /Create alias failed/);
 });
 
+test("the system page shows the health snapshot and survives a failing health call", async () => {
+  await go("#/system");
+  assert.ok(callsTo("GET", "/api/v1/health").length >= 1);
+  routes["GET /api/v1/health"] = { status: 500, body: "" };
+  await go("#/alerts");
+  await go("#/system");
+  assert.ok(text("#overview-view").length > 0);
+});
+
 test("the settings logout button signs out", async () => {
   routes["POST /api/v1/logout"] = {};
   click(await open("#settings-logout"));
@@ -316,14 +325,6 @@ test("the settings logout button signs out", async () => {
   assert.equal(callsTo("POST", "/api/v1/logout").length, 1);
 });
 
-test("the system tab shows the health snapshot and survives a failing health call", async () => {
-  await go("#/settings/system");
-  assert.ok(callsTo("GET", "/api/v1/health").length >= 1);
-  routes["GET /api/v1/health"] = { status: 500, body: "" };
-  await go("#/alerts");
-  await go("#/settings/system");
-  assert.ok(text("#overview-view").length > 0);
-});
 
 test("a settings load failure renders the error state", async () => {
   routes["GET /api/v1/settings"] = { status: 500, body: "settings backend down" };

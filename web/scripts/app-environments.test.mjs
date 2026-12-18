@@ -12,11 +12,12 @@ const routes = defaultRoutes({
 });
 const fetchStub = await boot(routes, "#/settings/projects");
 
-test("the projects page lists each environment with its issue counts", async () => {
+test("a project row shows its environments inline with the open issue count", async () => {
   await go("#/settings/projects");
-  const rows = qa("[data-environment]");
-  assert.equal(rows.length, 2);
-  assert.match(text("[data-environment=production]"), /4 open of 12 issues/);
-  assert.match(text("[data-environment=staging]"), /1 open of 1 issue(?!s)/);
-  assert.ok(q("h3") && fetchStub.calls.some((c) => c.url.includes("/api/v1/environments")));
+  const production = qa("[data-environment=production]");
+  assert.ok(production.length >= 1, "every project row lists its environments");
+  assert.match(production[0].textContent, /production\s+4 open/);
+  assert.match(production[0].getAttribute("title"), /4 open of 12 issues/);
+  assert.match(qa("[data-environment=staging]")[0].getAttribute("title"), /1 open of 1 issue(?!s)/);
+  assert.ok(fetchStub.calls.some((c) => c.url.includes("/api/v1/environments")));
 });

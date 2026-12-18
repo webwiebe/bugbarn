@@ -14,12 +14,11 @@ const routes = [
   ["#/hosts", "Hosts", "/api/v1/telemetry/hosts"],
   ["#/rules", "Detection rules", "/api/v1/detection/rules"],
   ["#/monitors", "Monitors", "/api/v1/monitors"],
+  ["#/system", "System", "/api/v1/health"],
   ["#/settings", "Settings", "/api/v1/settings"],
   ["#/settings/projects", "Projects", "/api/v1/projects?usage=true"],
-  ["#/settings/volume", "Volume", "/api/v1/projects"],
   ["#/settings/preferences", "Preferences", "/api/v1/settings"],
   ["#/settings/keys", "API Keys", "/api/v1/apikeys"],
-  ["#/settings/system", "System", "/api/v1/health"],
   ["#/account", "Account", "/api/v1/me"],
 ];
 

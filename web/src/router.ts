@@ -115,7 +115,8 @@ function routeSettings(id: string | undefined): void {
   state.currentRoute = "settings";
   // Volume moved into Projects and System became its own page; old links land there.
   if (id === "system") { location.replace("#/system"); return; }
-  const tab = id === "volume" ? "projects" : id;
+  if (id === "volume") { location.replace("#/settings/projects"); return; }
+  const tab = id;
   const validTabs: SettingsTab[] = ["overview", "projects", "preferences", "keys"];
   state.settingsTab = (validTabs.includes(tab as SettingsTab) ? tab : "overview") as SettingsTab;
   const subPageTitles: Record<string, string> = { projects: "Projects", preferences: "Preferences", keys: "API Keys" };
