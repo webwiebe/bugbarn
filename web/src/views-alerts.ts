@@ -77,6 +77,7 @@ async function submitAlertForm(form: HTMLFormElement): Promise<void> {
       condition,
       param: param || undefined,
       webhook_url: String(data.get("webhook_url") || ""),
+      email_to: String(data.get("email_to") || "") || undefined,
       threshold: thresholdRaw ? Number(thresholdRaw) : undefined,
       cooldown_minutes: cooldownRaw ? Number(cooldownRaw) : 60,
       enabled: data.get("enabled") !== null,
