@@ -135,6 +135,11 @@ function renderSettingsNav(username: string, pendingCount: number): string {
         <span class="settings-nav-desc">View ingest and full-access API keys</span>
         <span class="settings-nav-arrow">›</span>
       </a>
+      <a href="#/system" class="settings-nav-item">
+        <span class="settings-nav-label">System</span>
+        <span class="settings-nav-desc">Ingest pipeline and writer health</span>
+        <span class="settings-nav-arrow">›</span>
+      </a>
       <button type="button" id="settings-logout" class="settings-nav-item settings-signout">
         <span class="settings-nav-label">Sign out</span>
         <span class="settings-nav-desc">${escapeHtml(username || "signed in")}</span>

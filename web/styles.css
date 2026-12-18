@@ -2704,6 +2704,19 @@ button.settings-nav-item:last-child {
 }
 .settings-stat:hover { background: var(--hover); }
 
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.stats-bar .stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .stat-value {
   font-size: 22px;
   font-weight: 600;
@@ -3119,4 +3132,15 @@ button.settings-nav-item:last-child {
 /* Keep last: a class that sets display would otherwise beat the UA rule for [hidden]. */
 [hidden] {
   display: none !important;
+}
+
+.project-envs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.env-chip code {
+  margin-right: 6px;
 }
