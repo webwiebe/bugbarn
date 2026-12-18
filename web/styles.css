@@ -382,9 +382,15 @@ h2 {
 
 .nav-icon {
   flex-shrink: 0;
-  width: 16px;
-  text-align: center;
-  font-size: 15px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-icon svg {
+  display: block;
 }
 
 .nav-label {
