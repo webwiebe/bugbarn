@@ -163,3 +163,16 @@ func TestForeignReturnPathStaysOnTheSite(t *testing.T) {
 		t.Fatalf("-> %s, want a local restart with no foreign return path", loc)
 	}
 }
+
+func TestSanitizeReturnToRejectsHostEscapes(t *testing.T) {
+	for _, raw := range []string{"/\t/host", "/\n/host", "//host", `/\host`, `/\\host`, "/\x00/host", "https://host/", "host"} {
+		if got := sanitizeReturnTo(raw); got != "/" {
+			t.Errorf("sanitizeReturnTo(%q) = %q, want /", raw, got)
+		}
+	}
+	for _, raw := range []string{"/", "/app/issues?x=1", "/%09/host"} {
+		if got := sanitizeReturnTo(raw); got != raw {
+			t.Errorf("sanitizeReturnTo(%q) = %q, want it kept", raw, got)
+		}
+	}
+}

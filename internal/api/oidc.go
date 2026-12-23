@@ -88,7 +88,7 @@ func (s *Server) oidcStaleFlow(w http.ResponseWriter, r *http.Request, reason, p
 // sanitizeReturnTo constrains a caller-supplied post-login redirect to a safe,
 // same-origin relative path so it can't be turned into an open redirect or a
 // header-injection vector. Anything that isn't a plain "/…" path (absolute URLs,
-// protocol-relative "//host", CR/LF, or over-long values) collapses to "/".
+// protocol-relative "//host", backslashes, control characters, or over-long values) collapses to "/".
 func sanitizeReturnTo(raw string) string {
 	if raw == "" || len(raw) > 512 {
 		return "/"
@@ -96,8 +96,15 @@ func sanitizeReturnTo(raw string) string {
 	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
 		return "/"
 	}
-	if strings.Contains(raw, "://") || strings.ContainsAny(raw, "\r\n") {
+	if strings.Contains(raw, "://") || strings.ContainsRune(raw, '\\') {
 		return "/"
+	}
+	// Browsers strip tabs and newlines inside a URL, so "/\t/host" would read
+	// as "//host". Any control character collapses the path.
+	for _, c := range raw {
+		if c < 0x20 || c == 0x7f {
+			return "/"
+		}
 	}
 	return raw
 }
