@@ -96,7 +96,7 @@ test("an oidc_error in the URL renders the access-denied card with switch and si
   routes["GET /api/v1/runtime-config"] = {
     oidc: { loginURL: "/login-again", switchAccountURL: "/switch", endSessionURL: "https://idp.test/end?x=1" },
   };
-  win.history.replaceState(null, "", "/?oidc_error=denied&identity=bob%40example.com#/issues");
+  win.history.replaceState(null, "", "/?oidc_error=access_denied&identity=bob%40example.com#/issues");
   http.renderLogin();
   await settleAll();
   const text = id("login-error").textContent;
@@ -106,6 +106,19 @@ test("an oidc_error in the URL renders the access-denied card with switch and si
   assert.equal(links[1][0], "Sign out of IAMBarn");
   assert.match(links[1][1], /^https:\/\/idp\.test\/end\?x=1&post_logout_redirect_uri=/);
   assert.equal(win.location.search, "", "the query string is stripped");
+});
+
+test("an expired sign-in shows a fixed message and a sign-in button, and never the URL text", async () => {
+  routes["GET /api/v1/runtime-config"] = { oidc: { enabled: true, loginURL: "/api/v1/oidc/login" } };
+  const before = navigations.length;
+  win.history.replaceState(null, "", "/?oidc_error=%3Cb%3Eevil%3C%2Fb%3E#/issues");
+  http.renderLogin();
+  await settleAll();
+  const box = id("login-error");
+  assert.match(box.textContent, /Sign-in did not complete/);
+  assert.ok(!box.textContent.includes("evil"));
+  assert.equal(box.querySelectorAll("a").length, 1);
+  assert.equal(navigations.length, before, "no automatic restart from the sign-in page");
 });
 
 test("fetchJson sends the group header, then the project header, and none when unscoped", async () => {
