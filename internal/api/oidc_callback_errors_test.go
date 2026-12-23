@@ -34,7 +34,8 @@ func TestOIDCCallbackErrorRedirects(t *testing.T) {
 		{"login_required", "/api/v1/oidc/login", "", ""},
 		{"interaction_required", "/api/v1/oidc/login", "", ""},
 		{"access_denied", "/app/", "oidc_error", "access_denied"},
-		{"server_error", "/app/", "oidc_error", "server_error"},
+		{"server_error", "/app/", "oidc_error", "unavailable"},
+		{"invalid_scope", "/app/", "oidc_error", "failed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.idpError, func(t *testing.T) {

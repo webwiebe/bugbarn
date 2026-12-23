@@ -40,3 +40,23 @@ test("any other refusal says the account has no access", () => {
     "You're signed in to IAMBarn, but that account doesn't have access to BugBarn.",
   );
 });
+
+test("a failed sign-in step shows a fixed message and one sign-in button", () => {
+  for (const code of ["expired", "failed", "unavailable"]) {
+    assert.match(oidcDeniedMessage(code, ""), /[Ss]ign/);
+    assert.deepEqual(oidcDeniedLinks(code, runtime, "https://iam.example", "https://bb.example"),
+      [{ label: "Sign in again", href: "/api/v1/oidc/login" }]);
+  }
+});
+
+test("an unknown or hostile code gets the general message, never its own text", () => {
+  for (const code of ["<script>alert(1)</script>", "toString", "__proto__", "nope"]) {
+    const msg = oidcDeniedMessage(code, "");
+    assert.equal(msg, "Sign-in did not complete. Sign in again to continue.");
+    assert.ok(!msg.includes(code));
+  }
+});
+
+test("a failed step without runtime config has no links", () => {
+  assert.deepEqual(oidcDeniedLinks("expired", undefined, "", "https://bb.example"), []);
+});

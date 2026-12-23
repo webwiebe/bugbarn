@@ -19,8 +19,71 @@ const (
 	oidcStateCookie  = "bugbarn_oidc_state"
 	oidcNonceCookie  = "bugbarn_oidc_nonce"
 	oidcReturnCookie = "bugbarn_oidc_return"
+	oidcRetryCookie  = "bugbarn_oidc_retry"
 	oidcCookieTTL    = 10 * time.Minute
+	oidcRetryTTL     = 2 * time.Minute
 )
+
+// Fixed codes the sign-in page maps to a message. Nothing from the provider or
+// the URL is ever shown.
+const (
+	oidcCodeExpired     = "expired"
+	oidcCodeFailed      = "failed"
+	oidcCodeUnavailable = "unavailable"
+	oidcCodeDenied      = "access_denied"
+)
+
+// wantsHTML reports whether the request is a browser navigation. API clients
+// keep the plain status answers.
+func wantsHTML(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// oidcFailure ends a failed sign-in step. A browser lands on the app's sign-in
+// page with a fixed error code; any other client gets the plain status answer.
+// The reason stays in the log.
+func (s *Server) oidcFailure(w http.ResponseWriter, r *http.Request, code, reason, plain string, status int) {
+	s.logger.Warn("oidc: sign-in failed", "code", code, "reason", reason)
+	if !wantsHTML(r) {
+		http.Error(w, plain, status)
+		return
+	}
+	clearOIDCFlowCookies(w, s.secureCookie(r), oidcStateCookie, oidcNonceCookie, oidcReturnCookie, oidcRetryCookie)
+	http.Redirect(w, r, "/app/?oidc_error="+url.QueryEscape(code), http.StatusFound)
+}
+
+// oidcStaleFlow answers a callback whose state or nonce no longer matches (an
+// expired flow, a second tab, the back button). A browser with a live session
+// goes to the page it wanted. Otherwise sign-in restarts once, keeping that
+// page; a short-lived cookie stops a second restart, so a failing flow ends on
+// the sign-in page with the "expired" code instead of looping.
+func (s *Server) oidcStaleFlow(w http.ResponseWriter, r *http.Request, reason, plain string) {
+	if !wantsHTML(r) {
+		s.oidcFailure(w, r, oidcCodeExpired, reason, plain, http.StatusBadRequest)
+		return
+	}
+	secure := s.secureCookie(r)
+	returnTo := s.readReturnTo(r)
+	if _, ok := s.resolveSession(r); ok {
+		s.logger.Info("oidc: stale callback with a live session", "reason", reason)
+		clearOIDCFlowCookies(w, secure, oidcStateCookie, oidcNonceCookie, oidcReturnCookie, oidcRetryCookie)
+		http.Redirect(w, r, returnTo, http.StatusFound)
+		return
+	}
+	if _, err := r.Cookie(oidcRetryCookie); err == nil {
+		s.oidcFailure(w, r, oidcCodeExpired, reason+" (after restart)", plain, http.StatusBadRequest)
+		return
+	}
+	s.logger.Warn("oidc: stale callback, restarting sign-in", "reason", reason)
+	retry := oidcShortLivedCookie(oidcRetryCookie, "1", secure)
+	retry.MaxAge = int(oidcRetryTTL.Seconds())
+	http.SetCookie(w, retry)
+	q := url.Values{}
+	if returnTo != "/" {
+		q.Set("return_to", returnTo)
+	}
+	http.Redirect(w, r, "/api/v1/oidc/login?"+q.Encode(), http.StatusFound)
+}
 
 // sanitizeReturnTo constrains a caller-supplied post-login redirect to a safe,
 // same-origin relative path so it can't be turned into an open redirect or a
@@ -85,8 +148,7 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 	returnTo := sanitizeReturnTo(r.URL.Query().Get("return_to"))
 	authURL, err := s.oidc.AuthorizeURL(state, nonce, prompt, verifier)
 	if err != nil {
-		s.logger.Warn("oidc: build authorize url", "error", err)
-		http.Error(w, "oidc unavailable", http.StatusServiceUnavailable)
+		s.oidcFailure(w, r, oidcCodeUnavailable, "build authorize url: "+err.Error(), "oidc unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	secure := s.secureCookie(r)
@@ -114,7 +176,7 @@ func clearOIDCFlowCookies(w http.ResponseWriter, secure bool, names ...string) {
 }
 
 // oidcCallbackState returns the PKCE verifier when the state cookie matches the
-// state in the redirect, and false once it has written the 400.
+// state in the redirect, and false once it has answered the request.
 func (s *Server) oidcCallbackState(w http.ResponseWriter, r *http.Request) (string, bool) {
 	stateCookie, err := r.Cookie(oidcStateCookie)
 	var cookieState, verifier string
@@ -122,8 +184,7 @@ func (s *Server) oidcCallbackState(w http.ResponseWriter, r *http.Request) (stri
 		cookieState, verifier = splitStateCookie(stateCookie.Value)
 	}
 	if err != nil || cookieState == "" || cookieState != r.URL.Query().Get("state") {
-		s.logger.Warn("oidc: state mismatch")
-		http.Error(w, "oidc state mismatch", http.StatusBadRequest)
+		s.oidcStaleFlow(w, r, "state mismatch", "oidc state mismatch")
 		return "", false
 	}
 	return verifier, true
@@ -146,8 +207,21 @@ func (s *Server) oidcCallbackError(w http.ResponseWriter, r *http.Request, oidcE
 		clearOIDCFlowCookies(w, secure, oidcReturnCookie)
 		http.Redirect(w, r, "/api/v1/oidc/login?"+q.Encode(), http.StatusFound)
 	default:
-		clearOIDCFlowCookies(w, secure, oidcReturnCookie)
-		http.Redirect(w, r, "/app/?oidc_error="+url.QueryEscape(oidcErr), http.StatusFound)
+		clearOIDCFlowCookies(w, secure, oidcReturnCookie, oidcRetryCookie)
+		s.logger.Warn("oidc: provider returned an error", "error", oidcErr)
+		http.Redirect(w, r, "/app/?oidc_error="+url.QueryEscape(oidcErrorCode(oidcErr)), http.StatusFound)
+	}
+}
+
+// oidcErrorCode maps an error the provider returned to one of the fixed codes.
+func oidcErrorCode(providerErr string) string {
+	switch providerErr {
+	case "access_denied":
+		return oidcCodeDenied
+	case "server_error", "temporarily_unavailable":
+		return oidcCodeUnavailable
+	default:
+		return oidcCodeFailed
 	}
 }
 
@@ -157,7 +231,7 @@ func (s *Server) oidcCallbackError(w http.ResponseWriter, r *http.Request, oidcE
 func (s *Server) oidcCallbackDenied(w http.ResponseWriter, r *http.Request, claims auth.Claims) {
 	s.logger.Warn("oidc: access denied",
 		"sub", claims.Subject, "organization_id", claims.OrganizationID, "groups", claims.Groups, "roles", claims.Roles)
-	clearOIDCFlowCookies(w, s.secureCookie(r), oidcStateCookie, oidcNonceCookie, oidcReturnCookie)
+	clearOIDCFlowCookies(w, s.secureCookie(r), oidcStateCookie, oidcNonceCookie, oidcReturnCookie, oidcRetryCookie)
 	q := url.Values{}
 	if s.oidc.WrongOrganization(claims) {
 		q.Set("oidc_error", "wrong_organization")
@@ -187,18 +261,17 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	nonceCookie, err := r.Cookie(oidcNonceCookie)
 	if err != nil || nonceCookie.Value == "" {
-		http.Error(w, "oidc nonce missing", http.StatusBadRequest)
+		s.oidcStaleFlow(w, r, "nonce missing", "oidc nonce missing")
 		return
 	}
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		http.Error(w, "oidc code missing", http.StatusBadRequest)
+		s.oidcFailure(w, r, oidcCodeFailed, "code missing", "oidc code missing", http.StatusBadRequest)
 		return
 	}
 	result, err := s.oidc.ExchangeFull(r.Context(), code, nonceCookie.Value, verifier)
 	if err != nil {
-		s.logger.Warn("oidc: exchange failed", "error", err)
-		http.Error(w, "oidc exchange failed", http.StatusUnauthorized)
+		s.oidcFailure(w, r, oidcCodeFailed, "exchange failed: "+err.Error(), "oidc exchange failed", http.StatusUnauthorized)
 		return
 	}
 	if !s.oidc.Allowed(result.Claims) {
@@ -206,7 +279,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.sessions == nil {
-		http.Error(w, "session unavailable", http.StatusServiceUnavailable)
+		s.oidcFailure(w, r, oidcCodeUnavailable, "sessions not configured", "session unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	s.oidcCallbackSession(w, r, result)
@@ -236,7 +309,12 @@ func (s *Server) oidcCallbackSession(w http.ResponseWriter, r *http.Request, res
 	})
 	if err != nil {
 		s.logger.Error("oidc: create session failed", "error", err)
-		http.Error(w, "session unavailable", http.StatusServiceUnavailable)
+		if !wantsHTML(r) {
+			http.Error(w, "session unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		clearOIDCFlowCookies(w, s.secureCookie(r), oidcStateCookie, oidcNonceCookie, oidcReturnCookie, oidcRetryCookie)
+		http.Redirect(w, r, "/app/?oidc_error="+oidcCodeUnavailable, http.StatusFound)
 		return
 	}
 	secure := s.secureCookie(r)
@@ -259,7 +337,7 @@ func (s *Server) oidcCallbackSession(w http.ResponseWriter, r *http.Request, res
 	// Return the browser where it started the flow (e.g. #/account for a widget
 	// reconnect), defaulting to the app root.
 	returnTo := s.readReturnTo(r)
-	clearOIDCFlowCookies(w, secure, oidcStateCookie, oidcNonceCookie, oidcReturnCookie)
+	clearOIDCFlowCookies(w, secure, oidcStateCookie, oidcNonceCookie, oidcReturnCookie, oidcRetryCookie)
 	http.Redirect(w, r, returnTo, http.StatusFound)
 }
 
