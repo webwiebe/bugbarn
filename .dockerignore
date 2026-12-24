@@ -20,6 +20,13 @@ __pycache__
 .venv
 **/.venv
 
+# CI steps run side by side in one checkout: these change while a build reads
+# the context.
+.tools
+.gotmp
+**/.ci-venv
+**/.astro
+
 .DS_Store
 *.log
 *.db
