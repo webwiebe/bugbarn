@@ -18,6 +18,9 @@ spec:
       labels:
         app.kubernetes.io/name: bugbarn-redis-queue
         app.kubernetes.io/environment: production
+        # Keep the CPU request below: admission lowers it to 10m otherwise,
+        # and CI pods on the same node then take the CPU (k3s-infra#40).
+        resources.wiebe.xyz/keep-requests: "allow"
     spec:
       # The volume directory is root:root 0755. fsGroup 1000 (the redis group in
       # the image) makes it group-writable so Redis can write its AOF.
@@ -61,7 +64,7 @@ spec:
               name: redis
           resources:
             requests:
-              cpu: 25m
+              cpu: 100m
               memory: 64Mi
             limits:
               cpu: 100m

@@ -21,6 +21,9 @@ spec:
         app.kubernetes.io/name: bugbarn
         app.kubernetes.io/component: reader
         app.kubernetes.io/environment: production
+        # Keep the CPU request below: admission lowers it to 10m otherwise,
+        # and CI pods on the same node then take the CPU (k3s-infra#40).
+        resources.wiebe.xyz/keep-requests: "allow"
     spec:
       # ssd2 holds the data volumes (k3s-infra#213). The node is tainted for
       # remote workloads and labelled for the WAN link.
@@ -182,9 +185,9 @@ spec:
                   optional: true
           resources:
             requests:
-              # Admission rewrites this to 10m (k3s-infra#40). reader-hpa.yaml
-              # scales on an absolute CPU value for that reason.
-              cpu: 100m
+              # reader-hpa.yaml scales on an absolute CPU value, so this
+              # request does not move the scaling point.
+              cpu: 250m
               memory: 64Mi
             limits:
               # At 250m the readers were throttled in 4 to 8% of their CPU
