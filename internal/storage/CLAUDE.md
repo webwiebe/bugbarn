@@ -178,6 +178,12 @@ The index expression and `listShape.orderBy` must stay identical;
 from 390 ms to 4 ms and the all-projects status count from 106 ms to 13 ms. The status count
 groups on the raw `regression_count` so rows come out of the index already grouped.
 
+## Cached status counts
+
+`IssueStatusCounts` caches per scope (`issues_counts_cache.go`) while `issue_counts_version` stands still, at most
+30 s. Triggers from 00038 bump it on an issue insert or delete and on a change of `status`, `regression_count` or
+`project_id`. A count over another column needs that column in the update trigger.
+
 ## Tests
 
 Use a real database in `t.TempDir()`; there are no storage mocks. Tests that write

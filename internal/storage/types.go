@@ -57,6 +57,9 @@ type core struct {
 	// seenReleases remembers which (project, release, environment) the writer
 	// already recorded, so ensureRelease costs one map lookup per event.
 	seenReleases seenReleases
+
+	// statusCounts caches the issue status counts per scope.
+	statusCounts issueCountsCache
 }
 
 // Domain stores. Each is a narrow, focused view over the shared core exposing
