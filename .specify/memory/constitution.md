@@ -65,10 +65,13 @@ Sources:
 ### VI. Quality metrics only move toward better
 
 File length, complexity, duplication and coverage are gated in CI against
-committed baselines. A new violation MUST be fixed, not baselined.
+committed baselines. A new violation MUST be fixed, not baselined. A pull request
+runs the Go tests of the packages it can reach and covers 80% of its changed
+lines; the total coverage ratchet and the per-package minimum run nightly, and a
+red night is fixed the same day.
 
 Sources:
-- `make quality` (file length, lint at zero findings, coverage, duplication), run by the `quality` step in `.woodpecker/ci.yaml`
+- `make quality` (file length, lint at zero findings, coverage, duplication), run by the `quality` step in `.woodpecker/ci.yaml`; coverage totals by `.woodpecker/go-nightly.yaml`
 - `scripts/` gate tests run by `make test-gates`
 
 ### VII. BugBarn reports its own failures

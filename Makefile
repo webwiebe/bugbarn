@@ -182,6 +182,7 @@ test-gates:
 	@bash scripts/deploy-order_test.sh
 	@sh scripts/diff-coverage_test.sh
 	@bash scripts/ci-tested-tree_test.sh
+	bash scripts/go-tests_test.sh
 	@bash scripts/tests/secret-scan.test.sh
 
 secret-scan:

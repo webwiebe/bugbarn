@@ -85,8 +85,9 @@ steps:
         python -m pip install PyYAML
         make spec-check
 
-  # Go build/vet/test inside BuildKit, registry-cached via GHCR (shared across
-  # machines). Native amd64 on ssd2, with its own cache ref.
+  # Go vet and build inside BuildKit, registry-cached via GHCR (shared across
+  # machines), with the toolchain the image is built with. Vet compiles the test
+  # files too. The tests run once, in the quality step. Native amd64 on ssd2.
   - name: go
     image: bash
     environment:
@@ -104,7 +105,7 @@ steps:
         CACHE_REF="ghcr.io/webwiebe/bugbarn/buildcache:ci-amd64"
         docker buildx build \
           --platform linux/amd64 \
-          --target test \
+          --target check \
           -f deploy/docker/service.Dockerfile \
           --cache-from "type=registry,ref=$CACHE_REF" \
           --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
@@ -285,6 +286,7 @@ steps:
         bash scripts/e2e-nightly_test.sh
         bash scripts/trim-go-cache_test.sh
         bash scripts/ci-tested-tree_test.sh
+        bash scripts/go-tests_test.sh
         sh scripts/heal-go-toolchain_test.sh
         sh scripts/check-govulncheck_test.sh
         sh scripts/diff-coverage_test.sh
@@ -311,17 +313,14 @@ steps:
         sh scripts/check-go-lint.sh
         # Blocking vulnerability scan (#274), pinned govulncheck, live advisory db.
         sh scripts/check-govulncheck.sh
-        sh scripts/check-coverage.sh
-        # Changed-line coverage, enforcing since the soak ended on 2026-10-24.
-        # 80% of the coverable Go lines a PR adds must be executed;
-        # diffs under 10 coverable lines are exempt. sdks/go is profiled too.
-        # A measurement that cannot be made fails in report mode as well: a
-        # missing profile, an unknown base, a profile listing fewer than 210
-        # repository files, and 10 or more changed lines in files that add a
-        # function but have no block in the profile. Same step in ci.yml.
+        # Go tests run once (#315): on a pull request the packages the change can
+        # reach, with 80% of the changed Go lines covered; otherwise every
+        # package. The total coverage ratchet and the per-package minimum run at
+        # night (go-nightly.yaml).
         if [ "${CI_PIPELINE_EVENT:-}" = pull_request ]; then
-          sh scripts/diff-coverage-profile.sh
-          sh scripts/diff-coverage.sh --enforce coverage/diff.out "origin/$CI_COMMIT_TARGET_BRANCH"
+          sh scripts/go-tests.sh "origin/$CI_COMMIT_TARGET_BRANCH"
+        else
+          sh scripts/go-tests.sh all
         fi
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
         pnpm dlx jscpd@5.4.2 .

@@ -50,6 +50,13 @@ COPY . .
 RUN go vet -p 2 ./... && go test -p 2 ./... && go build -p 2 ./... && \
     (cd sdks/go && go vet -p 2 ./... && go test -p 2 ./... && go build -p 2 ./...)
 
+# check: what Woodpecker CI builds. The tests run once, in its quality step.
+FROM deps AS check
+ENV GOMAXPROCS=2
+COPY . .
+RUN go vet -p 2 ./... && go build -p 2 ./... && \
+    (cd sdks/go && go vet -p 2 ./... && go build -p 2 ./...)
+
 FROM alpine:3.20
 
 WORKDIR /app
