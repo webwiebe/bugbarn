@@ -21,7 +21,14 @@ full() {
 }
 
 [ "${CI_PIPELINE_EVENT:-}" = push ] || full "not a push"
-head=$(git rev-parse --verify -q 'HEAD^2^{commit}') || full "HEAD is not a merge commit"
+# The CI clone is shallow, where HEAD^2 does not resolve. The commit object
+# still names its parents, so read the second one there and fetch it.
+head=$(git cat-file -p HEAD | awk '/^$/ { exit } $1 == "parent" { n++; if (n == 2) print $2 }')
+[ -n "$head" ] || full "HEAD is not a merge commit"
+if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+  remote=${TESTED_TREE_REMOTE:-"https://wiebe:${GITEA_READ_TOKEN:-}@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"}
+  git fetch -q --no-tags --depth=1 "$remote" "$head" 2>/dev/null || full "cannot fetch $head"
+fi
 tree=$(git rev-parse 'HEAD^{tree}') || full "cannot read the tree"
 tested=$(git rev-parse "$head^{tree}") || full "cannot read the pull request tree"
 [ "$tree" = "$tested" ] || full "the merge changed the tree of the pull request head"
