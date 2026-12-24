@@ -22,7 +22,7 @@ func spoolAt(t *testing.T, sf *Spool, rec spooledRequest) {
 	if rec.ReceivedAt.IsZero() {
 		rec.ReceivedAt = time.Now().UTC()
 	}
-	if err := sf.append(rec); err != nil {
+	if err := sf.append(context.Background(), rec); err != nil {
 		t.Fatalf("append: %v", err)
 	}
 }

@@ -42,6 +42,8 @@ The role comes from `BUGBARN_MODE` (`writer`, `reader`, unset for the monolith);
   the reader's 45s spool drain on shutdown.
 - **CPU limits** in production are 2 for the writer and 1 per reader (staging and testing
   keep 500m and 250m). The lower limits throttled both on normal traffic (#300).
+  Redis has a limit of 1 in production and 100m in staging; at 100m production Redis was
+  throttled in 41% of its CPU periods.
 - **CPU requests** in production are 500m (writer), 250m (reader) and 100m (Redis), kept
   by the pod label `resources.wiebe.xyz/keep-requests: "allow"`. CI agents share the node,
   and under contention CPU time follows the requests. Web, staging and testing are
