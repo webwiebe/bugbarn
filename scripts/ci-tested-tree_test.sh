@@ -46,6 +46,14 @@ check() {
 }
 
 check "identical tree that passed is skipped" skip
+
+# The CI clone has depth 1: the second parent is named but not present.
+git_ config uploadpack.allowAnySHA1InWant true
+git_ clone -q --depth=1 "file://$TMP/repo" "$TMP/shallow"
+cd "$TMP/shallow"
+check "a shallow clone that cannot fetch the head runs in full" run TESTED_TREE_REMOTE="file://$TMP/missing"
+check "a shallow clone fetches the head and is skipped" skip TESTED_TREE_REMOTE="file://$TMP/repo"
+cd "$TMP/repo"
 check "pull request runs in full" run CI_PIPELINE_EVENT=pull_request
 check "manual runs in full" run CI_PIPELINE_EVENT=manual
 check "failed status runs in full" run STUB_BODY="$failed"
