@@ -55,7 +55,7 @@ func (s *MonitorStore) RecordMonitorCheckIn(ctx context.Context, in domain.Monit
 	if s == nil || s.db == nil {
 		return domain.MonitorCheckInResult{}, errMonitorReadOnly
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return domain.MonitorCheckInResult{}, wrapErr(err, "begin monitor check-in")
 	}
@@ -65,7 +65,7 @@ func (s *MonitorStore) RecordMonitorCheckIn(ctx context.Context, in domain.Monit
 	if err != nil {
 		return domain.MonitorCheckInResult{}, err
 	}
-	return res, wrapErr(tx.Commit(), "commit monitor check-in")
+	return res, wrapErr(commitWrite(ctx, tx), "commit monitor check-in")
 }
 
 func applyMonitorCheckIn(ctx context.Context, tx *sql.Tx, in domain.MonitorCheckIn) (domain.MonitorCheckInResult, error) {

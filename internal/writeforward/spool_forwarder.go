@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
@@ -237,7 +238,7 @@ func (s *Spool) Forward(w http.ResponseWriter, r *http.Request) {
 		BodyBase64: base64.StdEncoding.EncodeToString(body),
 	}
 
-	if err := s.append(rec); err != nil {
+	if err := s.append(r.Context(), rec); err != nil {
 		if errors.Is(err, errSpoolFull) {
 			s.logger.Warn("spool forward refused: backlog is full", "max_backlog_bytes", s.maxBacklog)
 			ingestresp.WriteDropped(w, ingestresp.DropSpoolFull)
@@ -251,13 +252,21 @@ func (s *Spool) Forward(w http.ResponseWriter, r *http.Request) {
 	ingestresp.WriteAccepted(w, "")
 }
 
-func (s *Spool) append(rec spooledRequest) error {
+// append writes rec to the spool and syncs it before it returns. The
+// spool.Append span splits the time into the wait for the other requests of
+// this process and the fsync.
+func (s *Spool) append(ctx context.Context, rec spooledRequest) error {
+	_, span := tracing.Tracer().Start(ctx, "spool.Append")
+	defer span.End()
+
 	payload, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
+	waitFrom := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	span.SetAttributes(attribute.Int64("spool.lock_wait_ms", time.Since(waitFrom).Milliseconds()))
 	if s.maxBacklog > 0 {
 		info, err := s.file.Stat()
 		if err != nil {
@@ -270,9 +279,11 @@ func (s *Spool) append(rec spooledRequest) error {
 	if _, err := s.file.Write(append(payload, '\n')); err != nil {
 		return err
 	}
+	syncFrom := time.Now()
 	if err := s.file.Sync(); err != nil {
 		return err
 	}
+	span.SetAttributes(attribute.Int64("spool.fsync_ms", time.Since(syncFrom).Milliseconds()))
 	s.pending.Add(1)
 	return nil
 }

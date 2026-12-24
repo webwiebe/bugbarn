@@ -66,8 +66,10 @@ spec:
             requests:
               cpu: 100m
               memory: 64Mi
+            # One core: at a 100m limit the pod was throttled in 41% of its
+            # CPU periods, and ingest waits on it.
             limits:
-              cpu: 100m
+              cpu: "1"
               memory: 1Gi
           # The disk of the node stalls now and then (up to 5 s). A probe must
           # not flip the pod unready or restart it for one stall (FR-720).

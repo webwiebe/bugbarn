@@ -43,7 +43,7 @@ func (s *core) PersistProcessedEvent(
 	// The issue upsert, its event row and the facet projection commit together.
 	// Separate transactions let a failure after the upsert leave the issue
 	// counted with no event or facets, and the retry then counted it again.
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return persistFailed(span, err)
 	}
@@ -80,7 +80,7 @@ func (s *core) PersistProcessedEvent(
 	if err := persistFacetsFor(ctx, tx, projectID, issueID, processed.Event); err != nil {
 		return persistFailed(span, err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commitWrite(ctx, tx); err != nil {
 		return persistFailed(span, err)
 	}
 

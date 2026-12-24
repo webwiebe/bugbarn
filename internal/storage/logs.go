@@ -37,7 +37,7 @@ func (s *LogStore) InsertLogEntries(ctx context.Context, entries []domain.LogEnt
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func (s *LogStore) InsertLogEntries(ctx context.Context, entries []domain.LogEnt
 		}
 	}
 
-	return tx.Commit()
+	return commitWrite(ctx, tx)
 }
 
 // insertLogChunk writes one multi-row INSERT for a slice of log entries that is
