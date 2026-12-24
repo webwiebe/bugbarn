@@ -63,10 +63,22 @@ steps:
         git remote set-url origin "$URL"
         git log --oneline -1
 
+  # A push to main whose tree already passed on the pull request does not run
+  # the test steps again (#315). The script writes .ci-tested-tree only then; the
+  # steps below exit when it exists. secret-scan always runs.
+  - name: tested-tree
+    image: bash
+    environment:
+      GITEA_READ_TOKEN:
+        from_secret: gitea_read_token
+    commands:
+      - sh scripts/ci-tested-tree.sh
+
   - name: spec
     image: bash
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         python3 -m venv .ci-venv
         . .ci-venv/bin/activate
@@ -83,6 +95,7 @@ steps:
         from_secret: ghcr_token
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         # Keychain-free DOCKER_CONFIG: inline ghcr.io auth, no credsStore.
         DOCKER_CONFIG_DIR="$(mktemp -d)"
@@ -106,6 +119,7 @@ steps:
     image: bash
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         cd web
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
@@ -134,6 +148,7 @@ steps:
     image: bash
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         cd site
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
@@ -153,6 +168,7 @@ steps:
     image: bash
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         cd sdks/typescript
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
@@ -169,6 +185,7 @@ steps:
     image: bash
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         cd sdks/python
         python3 -m venv .ci-venv
@@ -201,6 +218,7 @@ steps:
     image: bash
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         command -v docker >/dev/null 2>&1 || { echo "FAIL: docker is required to run the PHP SDK tests"; exit 1; }
         # Keychain-free DOCKER_CONFIG. composer:2.8 is public, so an empty
@@ -236,6 +254,7 @@ steps:
       GOLANGCI_LINT_CACHE: /tmp/bugbarn-ci/golangci-lint
     commands:
       - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
         set -euo pipefail
         # Go's $WORK dirs live in the workspace: the agent's janitor deletes
         # $TMPDIR/go-build* when disk runs low, including those of running builds.
@@ -264,6 +283,7 @@ steps:
         bash scripts/check-pages_test.sh
         bash scripts/e2e-nightly_test.sh
         bash scripts/trim-go-cache_test.sh
+        bash scripts/ci-tested-tree_test.sh
         sh scripts/heal-go-toolchain_test.sh
         sh scripts/check-govulncheck_test.sh
         sh scripts/diff-coverage_test.sh
