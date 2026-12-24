@@ -1,0 +1,55 @@
+# Nightly Go suite: every package, the total coverage ratchet and the 80%
+# per-package minimum (scripts/check-coverage.sh). Pull requests run only the
+# packages a change can reach (#315). It starts from the same Woodpecker cron as
+# the nightly secret scan. A red run is fixed the same day.
+when:
+  - event: cron
+    cron: secret-scan-nightly
+
+labels:
+  type: ssd2
+
+# See ghcr-prune.yaml: a cron pipeline can wait in the queue past the life of the
+# clone token. gitea_read_token must allow the `cron` event.
+clone:
+  git:
+    image: woodpeckerci/plugin-git
+    failure: ignore
+
+steps:
+  - name: clone-fallback
+    image: bash
+    environment:
+      GITEA_READ_TOKEN:
+        from_secret: gitea_read_token
+    commands:
+      - |
+        set -eu
+        if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+          exit 0
+        fi
+        echo "default clone left no checkout; cloning with the read token"
+        URL=https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git
+        git remote remove origin 2>/dev/null || true
+        git remote add origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        git fetch --tags origin "+$CI_COMMIT_SHA"
+        git checkout -qf "$CI_COMMIT_SHA"
+        git remote set-url origin "$URL"
+        git log --oneline -1
+
+  - name: go-coverage
+    image: bash
+    environment:
+      GOMODCACHE: /tmp/bugbarn-ci/gomodcache
+      GOCACHE: /tmp/bugbarn-ci/gocache
+    commands:
+      - |
+        set -euo pipefail
+        export GOTMPDIR="$PWD/.gotmp"
+        mkdir -p "$GOTMPDIR" "$(dirname "$GOCACHE")"
+        # The shared lock and trim the quality step uses (bugbarn#310).
+        exec 9>"$GOCACHE.lock"
+        sh scripts/trim-go-cache.sh --enter "$GOCACHE" 2048
+        trap 'sh scripts/trim-go-cache.sh --leave "$GOCACHE" 2048' EXIT
+        sh scripts/heal-go-modcache.sh
+        sh scripts/check-coverage.sh

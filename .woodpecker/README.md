@@ -29,6 +29,13 @@ with a successful `ci/woodpecker/pr/ci` status on that head, runs only
 `secret-scan` in `ci.yaml` (`scripts/ci-tested-tree.sh`, #315). A branch that is
 behind main merges into a new tree and runs in full.
 
+Go tests run once, in the `quality` step (`scripts/go-tests.sh`): on a pull
+request only the packages the change can reach (`scripts/go-affected.sh`), with
+the changed-line coverage gate; the `go` step vets and builds. The full suite
+with the coverage ratchet and per-package minimum runs nightly
+(`go-nightly.yaml`, on the `secret-scan-nightly` cron). A red run is fixed the
+same day.
+
 ### Still on GitHub Actions (intentionally)
 
 `deploy-site.yml` (GitHub **Pages**) is bound to a GitHub-platform feature and

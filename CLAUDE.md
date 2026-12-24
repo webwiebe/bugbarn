@@ -153,6 +153,6 @@ Config lives at `~/.config/bugbarn/cli.json`. Authenticated against https://bugb
 - `go build ./...` — build
 - `go test ./...` — run all tests
 - `make spec-check` — validate OpenAPI specs
-- `make quality` — the CI quality gates (file length, lint at zero findings, coverage, duplication). Coverage ratchets the total and fails any Go package under 80.0% (constant `MIN_PACKAGE` in `scripts/check-coverage.sh`, no allowlist)
+- `make quality` — the CI quality gates (file length, lint at zero findings, coverage, duplication). Coverage ratchets the total and fails any Go package under 80.0% (constant `MIN_PACKAGE` in `scripts/check-coverage.sh`, no allowlist). In CI a pull request tests only the Go packages the change can reach (`scripts/go-tests.sh`); the ratchet and the minimum run nightly
 - `make secret-scan` — gitleaks over the git history (`scripts/secret-scan.sh`, config in `.gitleaks.toml`, known hits as fingerprints in `.gitleaksignore`, which may only shrink; triaged false positives sit in a commit-and-path allowlist in `.gitleaks.toml`; enforcing since 2026-11-16)
 - `bb issues` — check for open bugs (dogfood check)
