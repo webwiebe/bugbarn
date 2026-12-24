@@ -114,17 +114,29 @@ steps:
         # The apply below sets these digests on every workload and the snapshot
         # CronJob at once; no object ever holds the :local placeholder (#262).
         bash deploy/scripts/pin-images.sh deploy/k8s/production/kustomization.yaml "$SERVICE_DIGEST" "$WEB_DIGEST"
-        $SSH "$K3S_USER@$K3S_HOST" "rm -rf /tmp/bugbarn-deploy && mkdir -p /tmp/bugbarn-deploy"
-        # Snapshot what production is running RIGHT NOW, before we touch it, so
-        # rollback can restore these exact images instead of using `rollout
-        # undo`. Undo is wrong here: until #262 the deploy ran `apply -k` with
-        # the kustomization's :local placeholder and only then `set image`, so
-        # the revision history holds :local revisions, and undo can land on
-        # one that production cannot pull.
-        # The file is named for this pipeline, so it exists only if THIS
-        # deploy actually started; rollback keys off that.
+        # One directory per pipeline, so two runs do not share files (#315).
+        # Kept after the run for the rollback; older ones are removed here.
+        DEPLOY_DIR=/tmp/bugbarn-deploy-$CI_PIPELINE_NUMBER
+        $SSH "$K3S_USER@$K3S_HOST" "find /tmp -maxdepth 1 -name 'bugbarn-deploy-*' -mtime +1 -exec rm -rf {} + 2>/dev/null; rm -rf $DEPLOY_DIR && mkdir -p $DEPLOY_DIR"
+        scp -o StrictHostKeyChecking=no -r deploy "$K3S_USER@$K3S_HOST:$DEPLOY_DIR/deploy"
+        $SSH "$K3S_USER@$K3S_HOST" "kubectl apply -f $DEPLOY_DIR/deploy/k8s/production/namespace.yaml"
+        sops -d deploy/k8s/production/secret.yaml | $SSH "$K3S_USER@$K3S_HOST" "kubectl apply -f -"
+        sops -d deploy/k8s/production/smtp-secret.yaml | $SSH "$K3S_USER@$K3S_HOST" "kubectl apply -f -"
+        $SSH "$K3S_USER@$K3S_HOST" "kubectl create secret docker-registry ghcr-secret --docker-server=ghcr.io --docker-username='webwiebe' --docker-password='$GHCR_PULL_PAT' --namespace=$NAMESPACE --dry-run=client -o yaml | kubectl apply -f -"
         $SSH "$K3S_USER@$K3S_HOST" "
           set -euo pipefail
+          # One apply at a time per namespace; the lock ends with this session.
+          exec 9>/tmp/bugbarn-$NAMESPACE.lock
+          flock -w 900 9
+          sh $DEPLOY_DIR/deploy/scripts/assert-not-older.sh $NAMESPACE bugbarn-writer $VERSION
+          # Snapshot what production is running RIGHT NOW, before we touch it, so
+          # rollback can restore these exact images instead of using `rollout
+          # undo`. Undo is wrong here: until #262 the deploy ran `apply -k` with
+          # the kustomization's :local placeholder and only then `set image`, so
+          # the revision history holds :local revisions, and undo can land on
+          # one that production cannot pull.
+          # The file is named for this pipeline, so it exists only if THIS
+          # deploy actually started; rollback keys off that.
           COL='custom-columns=I:.spec.template.spec.containers[0].image'
           W=\$(kubectl -n $NAMESPACE get deploy bugbarn-writer -o \"\$COL\" --no-headers)
           R=\$(kubectl -n $NAMESPACE get deploy bugbarn-reader -o \"\$COL\" --no-headers)
@@ -134,19 +146,11 @@ steps:
           V=\$(kubectl -n $NAMESPACE get deploy bugbarn-writer -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name==\"BUGBARN_VERSION\")].value}')
           printf 'PREV_WRITER=%s\nPREV_READER=%s\nPREV_WEB=%s\nPREV_VERSION=%s\n' \"\$W\" \"\$R\" \"\$B\" \"\$V\" > /tmp/bugbarn-prev-images-$CI_PIPELINE_NUMBER
           cat /tmp/bugbarn-prev-images-$CI_PIPELINE_NUMBER
-        "
-        scp -o StrictHostKeyChecking=no -r deploy "$K3S_USER@$K3S_HOST:/tmp/bugbarn-deploy/deploy"
-        $SSH "$K3S_USER@$K3S_HOST" "kubectl apply -f /tmp/bugbarn-deploy/deploy/k8s/production/namespace.yaml"
-        sops -d deploy/k8s/production/secret.yaml | $SSH "$K3S_USER@$K3S_HOST" "kubectl apply -f -"
-        sops -d deploy/k8s/production/smtp-secret.yaml | $SSH "$K3S_USER@$K3S_HOST" "kubectl apply -f -"
-        $SSH "$K3S_USER@$K3S_HOST" "kubectl create secret docker-registry ghcr-secret --docker-server=ghcr.io --docker-username='webwiebe' --docker-password='$GHCR_PULL_PAT' --namespace=$NAMESPACE --dry-run=client -o yaml | kubectl apply -f -"
-        $SSH "$K3S_USER@$K3S_HOST" "
-          set -euo pipefail
-          if kubectl kustomize /tmp/bugbarn-deploy/deploy/k8s/production | grep -n 'image: .*:local'; then
+          if kubectl kustomize $DEPLOY_DIR/deploy/k8s/production | grep -n 'image: .*:local'; then
             echo 'ERROR: a :local image is left in the rendered manifests'
             exit 1
           fi
-          kubectl apply -k /tmp/bugbarn-deploy/deploy/k8s/production
+          kubectl apply -k $DEPLOY_DIR/deploy/k8s/production
           kubectl -n $NAMESPACE delete deployment/bugbarn --ignore-not-found=true
           # 600s, not 180s: the writer runs schema migrations at startup, and a
           # migration over a multi-gigabyte database can take minutes (the
@@ -161,8 +165,8 @@ steps:
           kubectl -n $NAMESPACE rollout status deployment/bugbarn-web --timeout=180s
           # Smoke: the pods report the release tag at the tag's commit. A
           # failure runs the rollback step below.
-          sh /tmp/bugbarn-deploy/deploy/scripts/assert-version.sh $NAMESPACE deploy/bugbarn-writer bugbarn $VERSION $SHA
-          sh /tmp/bugbarn-deploy/deploy/scripts/assert-version.sh $NAMESPACE deploy/bugbarn-reader bugbarn $VERSION $SHA
+          sh $DEPLOY_DIR/deploy/scripts/assert-version.sh $NAMESPACE deploy/bugbarn-writer bugbarn $VERSION $SHA
+          sh $DEPLOY_DIR/deploy/scripts/assert-version.sh $NAMESPACE deploy/bugbarn-reader bugbarn $VERSION $SHA
         "
 
   # A failure runs the rollback step below and skips the release marker.
@@ -190,6 +194,12 @@ steps:
           # deploy was skipped, and the blanket rollback still fired.
           test -s \"\$SNAP\" || { echo 'no pre-deploy snapshot for this pipeline; deploy never started, nothing to roll back'; exit 0; }
           . \"\$SNAP\"
+          exec 9>/tmp/bugbarn-$NAMESPACE.lock
+          flock -w 900 9
+          # Never roll back over a release that deployed after this one.
+          RC=0
+          sh /tmp/bugbarn-deploy-$CI_PIPELINE_NUMBER/deploy/scripts/assert-not-older.sh $NAMESPACE bugbarn-writer $CI_COMMIT_TAG || RC=\$?
+          if [ \"\$RC\" = 3 ]; then echo 'a newer release is running; not rolling back'; exit 0; fi
           # Never restore the kustomization placeholder: it is unpullable.
           for IMG in \"\$PREV_WRITER\" \"\$PREV_READER\" \"\$PREV_WEB\"; do
             case \"\$IMG\" in

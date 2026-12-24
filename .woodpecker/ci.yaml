@@ -281,6 +281,7 @@ steps:
         bash scripts/version-and-tag_test.sh
         bash scripts/pin-images_test.sh
         bash scripts/check-pages_test.sh
+        bash scripts/deploy-order_test.sh
         bash scripts/e2e-nightly_test.sh
         bash scripts/trim-go-cache_test.sh
         bash scripts/ci-tested-tree_test.sh
