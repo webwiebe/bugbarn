@@ -59,6 +59,22 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 	}
 	defer rows.Close()
 
+	counts, err := scanStatusCounts(rows)
+	if err != nil {
+		return domain.IssueCounts{}, err
+	}
+	scanErr := rows.Err()
+	rows.Close() // before the plan query: see ListIssuesFiltered
+	span.SetAttributes(attribute.String("db.plan", s.queryPlanText(ctx, query, args...)))
+	rows.annotate(span, s.readDB())
+	if scanErr == nil && versioned {
+		s.statusCounts.put(key, issueCountsEntry{counts: counts, version: version, at: time.Now()})
+	}
+	return counts, wrapErr(scanErr, "count issues by status")
+}
+
+// scanStatusCounts adds up the grouped rows of issueStatusCountsSQL.
+func scanStatusCounts(rows *timedRows) (domain.IssueCounts, error) {
 	var counts domain.IssueCounts
 	for rows.Next() {
 		var status string
@@ -79,12 +95,5 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 			counts.Muted += n
 		}
 	}
-	scanErr := rows.Err()
-	rows.Close() // before the plan query: see ListIssuesFiltered
-	span.SetAttributes(attribute.String("db.plan", s.queryPlanText(ctx, query, args...)))
-	rows.annotate(span, s.readDB())
-	if scanErr == nil && versioned {
-		s.statusCounts.put(key, issueCountsEntry{counts: counts, version: version, at: time.Now()})
-	}
-	return counts, wrapErr(scanErr, "count issues by status")
+	return counts, nil
 }
