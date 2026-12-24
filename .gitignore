@@ -96,3 +96,6 @@ docker-compose.override.yml
 
 # Built server binary
 /cmd/bugbarn/bugbarn
+
+# Written by scripts/ci-tested-tree.sh in CI
+.ci-tested-tree

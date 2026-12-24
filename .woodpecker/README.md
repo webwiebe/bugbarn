@@ -24,6 +24,11 @@ node/python/php and the SSH deploy keys (`root@k3s1`, `deployer@layer7`) from th
 | `secret-scan-nightly.yaml` | cron `secret-scan-nightly` (daily) | new: gitleaks over all history; a push to main scans only the commits it added |
 | `binary-release.yaml` | tag `v*`, manual | `binary-release.yml` (GitHub Releases + Homebrew tap + rapid-root APT dispatch; runs in the tag pipeline, which a later push to main does not cancel) |
 
+A push to main whose merge commit has the same tree as the pull request head,
+with a successful `ci/woodpecker/pr/ci` status on that head, runs only
+`secret-scan` in `ci.yaml` (`scripts/ci-tested-tree.sh`, #315). A branch that is
+behind main merges into a new tree and runs in full.
+
 ### Still on GitHub Actions (intentionally)
 
 `deploy-site.yml` (GitHub **Pages**) is bound to a GitHub-platform feature and
