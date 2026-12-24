@@ -183,14 +183,18 @@ Security logs and host metrics live in their own SQLite files next to the main d
 ## CLI Commands
 
 ```
-bugbarn [flags]                                          # Start the server
+bugbarn [serve]                                          # Start the server
 bugbarn version                                          # Print version and build time
 bugbarn worker-once                                      # Process the spool once and exit (useful for debugging)
 bugbarn user create --username=X --password=Y            # Create or update an admin user in the database
 bugbarn apikey create --project=SLUG --name=NAME \
         --scope=ingest|full                              # Create a new API key
 bugbarn project create --slug=SLUG --name=NAME           # Create a new project
+bugbarn project approve --slug=SLUG                      # Approve a pending project and replay its held events
+bugbarn key-request approve ID                           # Approve a pending API key request
 ```
+
+Run the approve commands where the writer's database is (`BUGBARN_DB_PATH`). They print no key value: the requester collects the key by polling. An unknown command prints the usage and exits with an error.
 
 `bugbarn worker-once` reads the pending spool records (from the worker's cursor on, across any rotated segment the cursor names, then the active segment), processes them into the database through the same pipeline as the running worker, advances the cursor after each record and exits. A second run finds nothing to do. It is useful for draining a spool backup restore or for debugging ingestion issues without running the full server. Stop the server first: both write the same cursor. To replay records the worker already handled, delete `cursor.json` in the spool directory first.
 

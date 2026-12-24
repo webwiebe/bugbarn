@@ -96,7 +96,7 @@ func RunUser(cfg config.Config, args []string) error {
 // RunProject handles: bugbarn project create --name=X [--slug=Y]
 func RunProject(cfg config.Config, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: bugbarn project <create|renumber>")
+		return fmt.Errorf("usage: bugbarn project <create|approve|renumber>")
 	}
 	switch args[0] {
 	case "create":

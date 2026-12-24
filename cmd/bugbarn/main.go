@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -69,6 +70,10 @@ func run() error {
 		return err
 	}
 
+	if err := refuseSecondServer(cfg.Addr, os.Stderr); err != nil {
+		return err
+	}
+
 	if cfg.Mode == "reader" {
 		return runReader(cfg, logHandler)
 	}
@@ -112,11 +117,25 @@ func runSubcommand(cfg config.Config, args []string) (handled bool, err error) {
 	case "user":
 		return true, cli.RunUser(cfg, args[1:])
 	case "project":
+		if len(args) > 1 && args[1] == "approve" {
+			return true, runProjectApprove(cfg, args[2:])
+		}
 		return true, cli.RunProject(cfg, args[1:])
+	case "key-request":
+		return true, runKeyRequest(cfg, args[1:])
+	case "help", "--help", "-h":
+		fmt.Print(usageText)
+		return true, nil
 	case "apikey":
 		return true, cli.RunAPIKey(cfg, args[1:])
 	case "db":
 		return true, cli.RunDB(cfg, args[1:])
+	}
+	// A mistyped command must not start a server. Flags fall through: the test
+	// binary passes its own to run().
+	if args[0] != "serve" && !strings.HasPrefix(args[0], "-") {
+		fmt.Fprint(os.Stderr, usageText)
+		return true, fmt.Errorf("unknown command %q", args[0])
 	}
 	return false, nil
 }
