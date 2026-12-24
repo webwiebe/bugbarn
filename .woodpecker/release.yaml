@@ -76,7 +76,7 @@ steps:
         # would not match the commit-sha the images were built under.
         SHA="$(git rev-parse "$CI_COMMIT_TAG^{commit}")"
         DOCKER_CONFIG_DIR="$(mktemp -d)"
-        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
+        printf '{"cliPluginsExtraDirs":["/Applications/Docker.app/Contents/Resources/cli-plugins"],"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
         export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
         # Wait (<=15m: 60 x 15s) for BOTH images of the tagged commit; never fall
         # back to another commit. Plain counter — Woodpecker's parser rejects

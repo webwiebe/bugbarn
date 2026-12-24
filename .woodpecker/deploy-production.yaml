@@ -78,7 +78,7 @@ steps:
         VERSION="$CI_COMMIT_TAG"
         test -n "$VERSION" || { echo "ERROR: no tag on this pipeline"; exit 1; }
         DOCKER_CONFIG_DIR="$(mktemp -d)"
-        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
+        printf '{"cliPluginsExtraDirs":["/Applications/Docker.app/Contents/Resources/cli-plugins"],"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
         export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
         docker manifest inspect "$SERVICE_IMAGE:$VERSION" >/dev/null || { echo "ERROR: service $VERSION not in GHCR"; exit 1; }
         docker manifest inspect "$WEB_IMAGE:$VERSION" >/dev/null || { echo "ERROR: web $VERSION not in GHCR"; exit 1; }
