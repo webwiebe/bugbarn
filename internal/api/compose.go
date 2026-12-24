@@ -72,6 +72,13 @@ func (r projectRepo) SampleAfter() int64 {
 	return r.ProjectStore.SampleAfter()
 }
 
+// NewProjectRepo is the projects service's repository over a store, for the
+// admin CLI, which runs that service without a server.
+func NewProjectRepo(d storage.Stores) projectsvc.Repository {
+	_, _, projects := newServiceRepos(d)
+	return projects
+}
+
 // newServiceRepos builds the per-service repositories from a store's domain set.
 func newServiceRepos(d storage.Stores) (issueRepo, releaseRepo, projectRepo) {
 	return issueRepo{d.Issues, d.Events, d.Facets},
