@@ -115,6 +115,12 @@ before the next poll, doubling up to 15 minutes.
    revision that `apply -k` left behind before #262, which is why the rollback sets
    images explicitly.
 
+Two release runs can overlap. Each deploy uses its own directory on the host and
+applies under a per-namespace `flock`, and `deploy/scripts/assert-not-older.sh`
+fails a staging or production deploy of a tag older than the running one (the
+rollback skips too when a newer release is running). To go back to an earlier
+version on purpose, revert on main and release.
+
 `vector` deploys the Vector agents (`deploy/vector/`, namespace `vector`) to k3s1 and
 layer7 when `deploy/vector/**` changes on main, outside the release chain; see
 `deploy/vector/README.md`.

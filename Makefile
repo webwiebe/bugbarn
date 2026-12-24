@@ -179,6 +179,7 @@ test-gates:
 	@bash scripts/ghcr-prune_test.sh
 	@bash scripts/version-and-tag_test.sh
 	@bash scripts/pin-images_test.sh
+	@bash scripts/deploy-order_test.sh
 	@sh scripts/diff-coverage_test.sh
 	@bash scripts/tests/secret-scan.test.sh
 
