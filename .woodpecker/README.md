@@ -29,6 +29,10 @@ with a successful `ci/woodpecker/pr/ci` status on that head, runs only
 `secret-scan` in `ci.yaml` (`scripts/ci-tested-tree.sh`, #315). A branch that is
 behind main merges into a new tree and runs in full.
 
+The steps of `ci.yaml` run side by side along their `depends_on` edges (#315). A new
+step names one, or it starts before the checkout exists. A step that writes git state
+goes before `history`; a step that runs pnpm goes in the Node chain.
+
 Go tests run once, in the `quality` step (`scripts/go-tests.sh`): on a pull
 request only the packages the change can reach (`scripts/go-affected.sh`), with
 the changed-line coverage gate; the `go` step vets and builds. The full suite
@@ -71,7 +75,7 @@ pipelines can't read them.
 | `r2_bucket` | R2 bucket name, `webwiebe-apt-repository-production` | binary-release (brew CDN) |
 | `ghcr_prune_token` | GitHub PAT with **read:packages + delete:packages**, `cron` event only | ghcr-prune |
 | `e2e_testing_password` | Password of the `e2e-bugbarn-smoke@e2e.wiebe.xyz` login on testing, `cron` event only | e2e-nightly |
-| `gitea_read_token` | Gitea token with read access to this repo, `manual`, `pull_request`, `push`, `tag` and `cron` events | quality step and `clone-fallback` in every workflow |
+| `gitea_read_token` | Gitea token with read access to this repo, `manual`, `pull_request`, `push`, `tag` and `cron` events | `history` step of `ci.yaml` and `clone-fallback` in every workflow |
 
 SSH keys are **not** secrets — they're already on the build agent host (`~/.ssh`),
 reused by the local backend. `BUGBARN_ENDPOINT` is hardcoded (`https://bugbarn.wiebe.xyz`).

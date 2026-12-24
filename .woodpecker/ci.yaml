@@ -38,6 +38,11 @@ clone:
       GIT_TRACE_CURL: "1"
       GIT_TRACE_CURL_NO_DATA: "1"
 
+# Steps run side by side along the depends_on edges; every step after
+# clone-fallback names one, or it would start before the checkout exists. The
+# steps share one checkout: only tested-tree and history change git state, and
+# the Node steps form a chain because they share the corepack shims and the pnpm
+# store.
 steps:
   - name: clone-fallback
     image: bash
@@ -68,14 +73,41 @@ steps:
   # steps below exit when it exists. secret-scan always runs.
   - name: tested-tree
     image: bash
+    depends_on: [clone-fallback]
     environment:
       GITEA_READ_TOKEN:
         from_secret: gitea_read_token
     commands:
       - sh scripts/ci-tested-tree.sh
 
+  # The diff base and the history the lint ratchet and the secret scan read,
+  # fetched once: two steps fetching into one checkout at once fail on git's
+  # lock files.
+  - name: history
+    image: bash
+    depends_on: [tested-tree]
+    environment:
+      GITEA_READ_TOKEN:
+        from_secret: gitea_read_token
+    commands:
+      - |
+        set -euo pipefail
+        # Create the origin/* remote-tracking refs (a plain `git fetch origin
+        # main` only updates FETCH_HEAD). Without them golangci-lint's diff mode
+        # treats the whole tree as new. (A colon refspec breaks Woodpecker's
+        # variable parser, so set the fetch refspec in config.) Fetch over an
+        # authenticated URL: the token is a masked Woodpecker secret.
+        git remote set-url origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --no-tags --unshallow origin || git fetch --no-tags --depth=2000 origin
+        else
+          git fetch --no-tags origin
+        fi
+
   - name: spec
     image: bash
+    depends_on: [tested-tree]
     commands:
       - |
         if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
@@ -90,6 +122,7 @@ steps:
   # files too. The tests run once, in the quality step. Native amd64 on ssd2.
   - name: go
     image: bash
+    depends_on: [tested-tree]
     environment:
       GHCR_USER: webwiebe
       GHCR_TOKEN:
@@ -118,6 +151,7 @@ steps:
   # below now has both, and a package that loses one fails the build.
   - name: node-web
     image: bash
+    depends_on: [tested-tree]
     commands:
       - |
         if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
@@ -147,6 +181,7 @@ steps:
 
   - name: node-site
     image: bash
+    depends_on: [node-web]
     commands:
       - |
         if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
@@ -167,6 +202,7 @@ steps:
 
   - name: node-sdk-ts
     image: bash
+    depends_on: [node-site]
     commands:
       - |
         if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
@@ -184,6 +220,7 @@ steps:
 
   - name: python
     image: bash
+    depends_on: [tested-tree]
     commands:
       - |
         if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
@@ -217,6 +254,7 @@ steps:
   # installs into the build's own filesystem, never into a bind mount.
   - name: php
     image: bash
+    depends_on: [tested-tree]
     commands:
       - |
         if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
@@ -243,9 +281,8 @@ steps:
   # golangci-lint versions and therefore enforcing different linters.
   - name: quality
     image: bash
+    depends_on: [history]
     environment:
-      GITEA_READ_TOKEN:
-        from_secret: gitea_read_token
       # The build agents share $HOME across machines; Go caches on that share
       # have served truncated module files (typecheck "EOF" failures) even
       # after re-download + go mod verify passed. Keep every Go/lint cache on
@@ -297,16 +334,6 @@ steps:
         # scripts/infra-baseline.txt. Needs kustomize or kubectl on the runner;
         # a missing tool fails the step.
         go run ./scripts/infracheck
-        # Create the origin/* remote-tracking refs (a plain `git fetch origin main`
-        # only updates FETCH_HEAD), with enough depth for the diff base. Without
-        # this golangci-lint's diff mode treats the whole tree as new. (A colon
-        # refspec breaks Woodpecker's variable parser, so set the fetch refspec
-        # in config.) Fetch over an authenticated URL — Apple git here won't use
-        # ~/.netrc and the osxkeychain helper is unreachable headless. Token is a
-        # masked Woodpecker secret.
-        git remote set-url origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
-        git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-        git fetch --no-tags --unshallow origin || git fetch --no-tags --depth=2000 origin
         # Full-tree ratchet on every event plus a diff-scoped run on PRs. The
         # old step ran only the diff-scoped half, unconditionally, so on a push
         # to main it compared main to itself and passed without reading a line.
@@ -322,6 +349,16 @@ steps:
         else
           sh scripts/go-tests.sh all
         fi
+
+  # Duplicate code over the whole tree. It waits for the Node chain, which
+  # writes the pnpm shims it uses.
+  - name: duplicates
+    image: bash
+    depends_on: [quality, node-sdk-ts]
+    commands:
+      - |
+        if [ -f .ci-tested-tree ]; then echo "tree passed on the pull request"; exit 0; fi
+        set -euo pipefail
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
         pnpm dlx jscpd@5.4.2 .
 
@@ -335,9 +372,8 @@ steps:
   # shrink. The wrapper tests itself against a planted fake secret first.
   - name: secret-scan
     image: bash
+    depends_on: [history]
     environment:
-      GITEA_READ_TOKEN:
-        from_secret: gitea_read_token
       SECRET_SCAN_MODE: enforce
       SECRET_SCAN_MIN_COMMITS: "400"
     commands:
@@ -357,15 +393,6 @@ steps:
         tar -xzf "$GL_DIR/gitleaks.tgz" -C "$GL_DIR" gitleaks
         export GITLEAKS_BIN="$GL_DIR/gitleaks"
         bash scripts/tests/secret-scan.test.sh
-        # The default clone is complete, so nothing is fetched unless it came out
-        # shallow. A pull request needs its target branch to diff against.
-        git remote set-url origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
-        git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-          git fetch --no-tags --unshallow origin || git fetch --no-tags --depth=2000 origin
-        elif [ "${CI_PIPELINE_EVENT:-}" = pull_request ]; then
-          git fetch --no-tags origin "+refs/heads/$CI_COMMIT_TARGET_BRANCH:refs/remotes/origin/$CI_COMMIT_TARGET_BRANCH"
-        fi
         case "${CI_PIPELINE_EVENT:-}" in
           pull_request) bash scripts/secret-scan.sh diff "origin/$CI_COMMIT_TARGET_BRANCH" ;;
           push) bash scripts/secret-scan.sh push "${CI_PREV_COMMIT_SHA:-}" ;;
