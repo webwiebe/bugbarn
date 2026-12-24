@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -41,6 +43,16 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 	conditions, args := issueWhereConditions(domain.IssueFilter{}, shape, scope)
 
 	query := issueStatusCountsSQL(conditions)
+	// The version is read before the counts: a change that lands in between
+	// leaves the entry on the old version, and the next call counts again.
+	key := fmt.Sprintf("%s %v", query, args)
+	version, versioned := s.issueCountsVersion(ctx)
+	if versioned {
+		if cached, ok := s.statusCounts.get(key, version); ok {
+			span.SetAttributes(attribute.Bool("db.cached", true))
+			return cached, nil
+		}
+	}
 	rows, err := s.queryTimed(ctx, query, args...)
 	if err != nil {
 		return domain.IssueCounts{}, wrapErr(err, "count issues by status")
@@ -71,5 +83,8 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 	rows.Close() // before the plan query: see ListIssuesFiltered
 	span.SetAttributes(attribute.String("db.plan", s.queryPlanText(ctx, query, args...)))
 	rows.annotate(span, s.readDB())
+	if scanErr == nil && versioned {
+		s.statusCounts.put(key, issueCountsEntry{counts: counts, version: version, at: time.Now()})
+	}
 	return counts, wrapErr(scanErr, "count issues by status")
 }
