@@ -41,8 +41,10 @@ test("the project filter hides rows and shows an empty state", async ({ page }) 
 // loadSettings' fetches land. A query typed in between must survive the second
 // render. The ?usage=true response is held until the query is typed, so the
 // order is fixed, and the test waits on the real responses and on the list the
-// second render puts in place. It first waits for the app's own project load,
-// because Settings opened before that answer has no cached list to render.
+// second render puts in place. It first waits for the app to hold its projects,
+// because Settings opened before that has no cached list to render. The app
+// stores them only when the groups answer is in too, so a response for the
+// projects alone says nothing; the project picker lists them once they are stored.
 test("a filter typed before Settings finishes loading survives the re-render", async ({ page }) => {
   let releaseUsage!: () => void;
   const usageHeld = new Promise<void>((resolve) => { releaseUsage = resolve; });
@@ -52,15 +54,11 @@ test("a filter typed before Settings finishes loading survives the re-render", a
     await route.fulfill({ json: { projects: PROJECTS } });
   });
 
-  // Settings renders its first list from the projects the app loaded at start.
-  // Wait for that answer (the plain list, not ?usage=true) so the first render
-  // has rows, whatever order the issue list and the project load finish in.
-  const projectsLoaded = page.waitForResponse(
-    (res) => res.ok() && res.url().includes("/api/v1/projects") && !isUsage(res.url()) && !res.url().includes("pending-count"),
-  );
   await page.goto("./");
   await loginIfRequired(page);
-  await projectsLoaded;
+  await page.locator("#project-picker-btn").click();
+  await expect(page.locator('#project-picker-list [data-pick-project="videoslop"]')).toHaveCount(1, { timeout: 8_000 });
+  await page.keyboard.press("Escape");
   const usageRequested = page.waitForRequest((req) => req.url().includes("/api/v1/projects") && isUsage(req.url()));
   await page.goto("./#/settings/projects");
   await usageRequested;
