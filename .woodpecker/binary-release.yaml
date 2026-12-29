@@ -251,7 +251,11 @@ steps:
         set -euo pipefail
         . ./.relver
         rm -rf tap-repo
-        git clone "https://x-access-token:$GITHUB_TOKEN@github.com/webwiebe/homebrew-bugbarn.git" tap-repo
+        # The token travels in an env-set http header, so it is in no argv that ps can list.
+        export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1=
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+        export GIT_CONFIG_VALUE_0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
+        git clone https://github.com/webwiebe/homebrew-bugbarn.git tap-repo
         mkdir -p tap-repo/Formula
         cp brew-repo/Formula/bugbarn.rb brew-repo/Formula/bb.rb tap-repo/Formula/
         cd tap-repo

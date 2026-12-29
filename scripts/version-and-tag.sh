@@ -10,13 +10,23 @@
 #
 # Environment:
 #   GITHUB_REMOTE  where the mirror tag goes; defaults to the GitHub repo URL
-#                  with GITHUB_TOKEN. Tests point it at a local bare repo.
+#                  and authenticates with GITHUB_TOKEN. Tests point it at a
+#                  local bare repo.
 #   ORIGIN_REMOTE  the Gitea remote, default "origin". Its tags must already be
 #                  fetched; the pipeline fetches them before running this.
 set -euo pipefail
 
 ORIGIN_REMOTE="${ORIGIN_REMOTE:-origin}"
-GITHUB_REMOTE="${GITHUB_REMOTE:-https://x-access-token:${GITHUB_TOKEN:?GITHUB_TOKEN or GITHUB_REMOTE must be set}@github.com/webwiebe/bugbarn.git}"
+if [ -z "${GITHUB_REMOTE:-}" ]; then
+  : "${GITHUB_TOKEN:?GITHUB_TOKEN or GITHUB_REMOTE must be set}"
+  GITHUB_REMOTE=https://github.com/webwiebe/bugbarn.git
+  # The token travels in an env-set http header, so it is in no argv that ps can
+  # list. The entry is added after any the caller already set.
+  n=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$n=http.https://github.com/.extraHeader"
+  export "GIT_CONFIG_VALUE_$n=Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+  export GIT_CONFIG_COUNT=$((n + 1))
+fi
 
 EXISTING=$(git tag --points-at HEAD --list 'v*.*.*' --sort=-v:refname | head -n 1)
 if [ -n "$EXISTING" ]; then
