@@ -104,7 +104,7 @@ steps:
         gfetch() { perl -e 'alarm 180; exec @ARGV' git fetch "$@" || perl -e 'alarm 180; exec @ARGV' git fetch "$@"; }
         git remote set-url origin https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git
         git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-        gfetch --tags --unshallow origin 2>/dev/null || gfetch --tags --depth=2000 origin || true
+        gfetch --tags --unshallow origin 2>/dev/null || gfetch --tags --depth=2000 origin
         git config user.name woodpecker
         git config user.email ci@wiebe.xyz
         # Reuses a tag already on HEAD, so a restart after a failed GitHub push
