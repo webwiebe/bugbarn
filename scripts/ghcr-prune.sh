@@ -47,7 +47,10 @@ deleted=0
 failed=0
 RETRY_WAIT="${RETRY_WAIT:-5}"
 
-api() { curl -fsS -H "Authorization: Bearer $GHCR_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+# Credentials go to curl on stdin (-K -), which keeps them out of argv.
+bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
+
+api() { bearer "$GHCR_TOKEN" | curl -fsS -K - -H "Accept: application/vnd.github+json" "$@"; }
 
 # Deletes one package version. Sets $status to the last HTTP status, 000 when no
 # answer came. A 404 after a retry counts as done: an earlier attempt that
@@ -55,8 +58,8 @@ api() { curl -fsS -H "Authorization: Bearer $GHCR_TOKEN" -H "Accept: application
 delete_version() {
   local attempt
   for attempt in 1 2 3; do
-    status="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
-      -H "Authorization: Bearer $GHCR_TOKEN" -H "Accept: application/vnd.github+json" "$1")" || status=000
+    status="$(bearer "$GHCR_TOKEN" | curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+      -K - -H "Accept: application/vnd.github+json" "$1")" || status=000
     case "$status" in
       2??) return 0 ;;
       404) [ "$attempt" -gt 1 ] && return 0; return 1 ;;
@@ -105,9 +108,9 @@ for pkg in $PACKAGES; do
   done < "$WORK/versions.tsv"
 
   # Second pass: keep the child manifests of every kept index.
-  token="$(curl -fsS -u "$GHCR_OWNER:$GHCR_TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$GHCR_OWNER/$pkg:pull" | jq -r .token)"
+  token="$(printf 'user = "%s:%s"\n' "$GHCR_OWNER" "$GHCR_TOKEN" | curl -fsS -K - "https://ghcr.io/token?service=ghcr.io&scope=repository:$GHCR_OWNER/$pkg:pull" | jq -r .token)"
   sort -u "$WORK/keep.txt" | while read -r digest; do
-    curl -fsS -H "Authorization: Bearer $token" \
+    bearer "$token" | curl -fsS -K - \
       -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
       "https://ghcr.io/v2/$GHCR_OWNER/$pkg/manifests/$digest" | jq -r '.manifests[]?.digest'
   done > "$WORK/children.txt"
