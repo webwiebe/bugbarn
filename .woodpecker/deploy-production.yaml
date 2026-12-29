@@ -33,6 +33,9 @@ labels:
 clone:
   git:
     image: woodpeckerci/plugin-git
+    # A full clone: a partial one fetches trees and blobs later, in steps that hold no credentials.
+    settings:
+      partial: false
     failure: ignore
     environment:
       GIT_TRACE: "1"
@@ -54,11 +57,17 @@ steps:
         echo "default clone left no checkout; cloning with the read token"
         URL=https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git
         git remote remove origin 2>/dev/null || true
-        git remote add origin "https://wiebe:$GITEA_READ_TOKEN@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"
+        # The token travels in an env-set http header, so it is in no argv that ps can list.
+        export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.https://git.nijmegen.wiebe.xyz/.extraHeader GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1=
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'wiebe:%s' "$GITEA_READ_TOKEN" | base64 | tr -d '\n')"
+        export GIT_CONFIG_VALUE_0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
+        # A stalled fetch ends after 180 s and runs once more.
+        gfetch() { perl -e 'alarm 180; exec @ARGV' git fetch "$@" || perl -e 'alarm 180; exec @ARGV' git fetch "$@"; }
+        git remote add origin https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git
         if [ "$CI_PIPELINE_EVENT" = pull_request ]; then
-          git fetch --no-tags origin "+$CI_COMMIT_REF"
+          gfetch --no-tags origin "+$CI_COMMIT_REF"
         else
-          git fetch --tags origin "+$CI_COMMIT_SHA"
+          gfetch --tags origin "+$CI_COMMIT_SHA"
         fi
         git checkout -qf "$CI_COMMIT_SHA"
         git remote set-url origin "$URL"
