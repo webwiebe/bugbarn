@@ -48,7 +48,7 @@ func TestQueueWithRetryConnectsAndStopsOnCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := NewRedisQueueWithRetry(ctx, "redis://127.0.0.1:1"); err == nil {
+	if _, err := NewRedisQueueWithRetry(ctx, "redis://"+deadAddr(t)); err == nil {
 		t.Error("a canceled context must stop the retry loop")
 	}
 }

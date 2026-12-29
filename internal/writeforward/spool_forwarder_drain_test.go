@@ -78,6 +78,7 @@ func TestAlertmanagerPublishFailureKeepsTheRecordForRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer mr.Close()
 	q := newTestQueue(t, mr.Addr())
 	defer q.Close()
 	sf, err := NewRedisSpool(t.TempDir(), q, 1<<20, slog.Default())
@@ -87,7 +88,7 @@ func TestAlertmanagerPublishFailureKeepsTheRecordForRetry(t *testing.T) {
 	defer sf.Close()
 	body := `{"alerts":[{"labels":{"alertname":"A"},"annotations":{"summary":"s"}}]}`
 	spoolAt(t, sf, spooledRequest{Method: "POST", Path: "/api/v1/alertmanager", BodyBase64: base64.StdEncoding.EncodeToString([]byte(body))})
-	mr.Close()
+	mr.SetError("LOADING Redis is loading the dataset in memory")
 
 	if err := sf.DrainOnce(context.Background()); err == nil {
 		t.Fatal("DrainOnce succeeded with Redis down")
