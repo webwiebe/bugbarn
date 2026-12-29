@@ -14,6 +14,9 @@ labels:
 clone:
   git:
     image: woodpeckerci/plugin-git
+    # A full clone: a partial one fetches trees and blobs later, in steps that hold no credentials.
+    settings:
+      partial: false
     failure: ignore
 
 steps:
