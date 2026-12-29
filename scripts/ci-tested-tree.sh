@@ -26,14 +26,21 @@ full() {
 head=$(git cat-file -p HEAD | awk '/^$/ { exit } $1 == "parent" { n++; if (n == 2) print $2 }')
 [ -n "$head" ] || full "HEAD is not a merge commit"
 if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
-  remote=${TESTED_TREE_REMOTE:-"https://wiebe:${GITEA_READ_TOKEN:-}@git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git"}
-  git fetch -q --no-tags --depth=1 "$remote" "$head" 2>/dev/null || full "cannot fetch $head"
+  remote=${TESTED_TREE_REMOTE:-https://git.nijmegen.wiebe.xyz/webwiebe/bugbarn.git}
+  # The token travels in an env-set http header, so it is in no argv that ps can list.
+  GIT_CONFIG_COUNT=2 \
+  GIT_CONFIG_KEY_0=http.https://git.nijmegen.wiebe.xyz/.extraHeader \
+  GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'wiebe:%s' "${GITEA_READ_TOKEN:-}" | base64 | tr -d '\n')" \
+  GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1= \
+  GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 \
+    perl -e 'alarm 180; exec @ARGV' git fetch -q --no-tags --depth=1 "$remote" "$head" 2>/dev/null || full "cannot fetch $head"
 fi
 tree=$(git rev-parse 'HEAD^{tree}') || full "cannot read the tree"
 tested=$(git rev-parse "$head^{tree}") || full "cannot read the pull request tree"
 [ "$tree" = "$tested" ] || full "the merge changed the tree of the pull request head"
 [ -n "${GITEA_READ_TOKEN:-}" ] || full "no Gitea token"
-body=$("${CURL:-curl}" -fsS --max-time 30 -H "Authorization: token $GITEA_READ_TOKEN" \
+# The header goes in on stdin (-K -), which keeps the token out of argv.
+body=$(printf 'header = "Authorization: token %s"\n' "$GITEA_READ_TOKEN" | "${CURL:-curl}" -fsS --max-time 30 -K - \
   "$API/commits/$head/status") || full "cannot read the status of $head"
 # The combined status lists the latest status of each context.
 printf '%s' "$body" | python3 -c '
