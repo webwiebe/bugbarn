@@ -22,7 +22,7 @@ func TestPublishFailureReturnsErrorWithoutErrorLog(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	failFast(q)
-	mr.Close()
+	mr.SetError(outage)
 	err := q.Publish(context.Background(), []Item{{Kind: KindEvent}})
 	if err == nil {
 		t.Fatal("Publish with Redis down returned nil")

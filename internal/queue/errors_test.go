@@ -2,14 +2,42 @@ package queue
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 )
 
-// downQueue returns a queue whose Redis server has stopped, so every command
-// fails at once with a connection error.
+// outage is the reply a test Redis gives to every command while it is down. The
+// queue treats LOADING as transient, as it does a dropped connection. The server
+// stays up and keeps its port: a closed server's port can be taken by another
+// test's Redis, which then answers in its place.
+const outage = "LOADING Redis is loading the dataset in memory"
+
+// deadAddr is an address that accepts a connection and drops it at once. The
+// test holds the port until it ends.
+func deadAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// downQueue returns a queue whose Redis server is down, so every command fails
+// at once.
 func downQueue(t *testing.T) *RedisQueue {
 	t.Helper()
 	mr, err := miniredis.Run()
@@ -20,9 +48,10 @@ func downQueue(t *testing.T) *RedisQueue {
 	if err != nil {
 		t.Fatalf("NewRedisQueue: %v", err)
 	}
+	t.Cleanup(mr.Close)
 	t.Cleanup(func() { _ = q.Close() })
 	failFast(q)
-	mr.Close()
+	mr.SetError(outage)
 	return q
 }
 
@@ -103,13 +132,7 @@ func TestReserveFailureWhenTheQueueKeyHoldsTheWrongType(t *testing.T) {
 
 func TestConnectingToAnUnreachableRedisFails(t *testing.T) {
 	t.Parallel()
-	mr, err := miniredis.Run()
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := mr.Addr()
-	mr.Close()
-	if _, err := NewRedisQueue("redis://" + addr); err == nil {
+	if _, err := NewRedisQueue("redis://" + deadAddr(t)); err == nil {
 		t.Fatal("NewRedisQueue must fail when ping fails")
 	}
 }

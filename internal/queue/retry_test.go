@@ -41,13 +41,11 @@ func TestPublishSurvivesARedisThatComesBackWithinTheBackoff(t *testing.T) {
 	q.retry.sleep = func(_ context.Context, d time.Duration) error {
 		waits = append(waits, d)
 		if len(waits) == 2 {
-			if err := mr.Restart(); err != nil {
-				t.Fatal(err)
-			}
+			mr.SetError("")
 		}
 		return nil
 	}
-	mr.Close()
+	mr.SetError(outage)
 
 	if err := q.Publish(opCtx(t), []Item{{Kind: KindEvent, BodyBase64: "YQ=="}}); err != nil {
 		t.Fatalf("Publish after a stall: %v", err)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-
 )
 
 // levelRecorder keeps the log records at WARN and above that carry a
@@ -57,7 +56,7 @@ func (h *levelRecorder) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 
-// runAgainstDeadRedis runs a consumer whose Redis is gone, so every read fails,
+// runAgainstDeadRedis runs a consumer whose Redis is down, so every read fails,
 // and returns it with a stop function that ends it and waits. The queue's own
 // logs go to the default logger, so the test records both that and the
 // consumer's logger. Not parallel: it replaces the default logger.
@@ -71,9 +70,12 @@ func runAgainstDeadRedis(t *testing.T, rec *levelRecorder) (stop func()) {
 	if err != nil {
 		t.Fatalf("miniredis: %v", err)
 	}
+	t.Cleanup(mr.Close)
 	q := newTestQueue(t, mr.Addr())
 	t.Cleanup(func() { q.Close() })
-	mr.Close()
+	// An error reply keeps the port: a closed server's port can be taken by
+	// another test's Redis.
+	mr.SetError("LOADING Redis is loading the dataset in memory")
 
 	c := NewConsumer(q, nil, nil, nil, slog.New(rec))
 	t.Cleanup(c.Close)
