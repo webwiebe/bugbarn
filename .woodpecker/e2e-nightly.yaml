@@ -57,16 +57,18 @@ steps:
       BUGBARN_TEST_USER: e2e-bugbarn-smoke@e2e.wiebe.xyz
       BUGBARN_TEST_PASS:
         from_secret: e2e_testing_password
-      # The local backend gives each run its own HOME: without this path every
-      # night downloads Chromium again.
-      PLAYWRIGHT_BROWSERS_PATH: /tmp/bugbarn-ci/playwright
     commands:
       - |
         set -euo pipefail
         cd web
         . "$CI_WORKSPACE/scripts/use-pnpm.sh"
         pnpm install --frozen-lockfile
-        pnpm exec playwright install chromium
+        # The local backend gives each run its own HOME, so the browser lives in
+        # the agent user's real home. Not /tmp: macOS deletes files there that
+        # have not been read for three days, which leaves half a browser behind.
+        export PLAYWRIGHT_BROWSERS_PATH="$(eval echo "~$(id -un)")/Library/Caches/bugbarn-ci/playwright"
+        # A hung install fails here and does not hold the agent until the pipeline limit.
+        "$CI_WORKSPACE/scripts/run-bounded.sh" 300 pnpm exec playwright install chromium
         SPECS="$(ls e2e/*.spec.ts | grep -v -e screenshots -e deploy-smoke)"
         # desktop and tablet run on Chromium. The mobile project is an iPhone
         # device, which needs WebKit, and this run installs Chromium only.
