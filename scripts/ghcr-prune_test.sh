@@ -39,6 +39,9 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url="${*: -1}"
+# Read the config the script pipes in, as curl does with -K -. A fake that exits
+# first leaves the writer with a broken pipe, and pipefail turns that into 141.
+case " $* " in *" -K - "*) cat > /dev/null ;; esac
 # A DELETE prints its HTTP status, as `curl -w '%{http_code}'` does. Lines
 # "<id> <mode>" in $FAKE_DIR/faults make a version fail: once = 500 on the first
 # try, always = 500 on every try, lost = deleted but answered 502, then 404.
