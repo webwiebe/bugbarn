@@ -138,7 +138,9 @@ rollback. It runs no JavaScript and signs in nowhere.
 
 `e2e-nightly` is a cron (`0 1 * * *`, Woodpecker reads it as UTC) that runs the `web/e2e`
 specs against testing, and never on a PR. A red run shows as a failed `cron/e2e-nightly`
-status on main's head commit; fix a failure, no skips and no quarantine. It signs in as the e2e login (`BUGBARN_SMOKE_*` in the testing secret, password in the
+status on main's head commit; fix a failure, no skips and no quarantine. Its Chromium is kept in the agent
+user's `~/Library/Caches/bugbarn-ci/playwright` (not `/tmp`, which macOS cleans), and the
+install is cut off after five minutes by `scripts/run-bounded.sh`. It signs in as the e2e login (`BUGBARN_SMOKE_*` in the testing secret, password in the
 cron-only `e2e_testing_password`). A cron entry named `revocation-check` may remain from a
 one-off run: it matches no workflow and starts no pipeline.
 
