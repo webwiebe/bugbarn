@@ -49,6 +49,19 @@ ingest-only key as `BUGBARN_SELF_API_KEY` in
 key means writing both files. The `api_key` there is bound to `infra` and would
 get 403 for the `bugbarn` project.
 
+## Failed and slow requests (layer7)
+
+`k8s/layer7/traefik-failed.yaml` keeps proxy requests with status 499 or 5xx, or
+longer than 5 s, for 7 days (at most 200 MB) in one file per UTC hour. No
+visitor address, header or query string is kept; path segments that hold an
+address or look like a token are `:masked` (a token under 20 characters is not
+recognised). Search on layer7:
+
+```
+sudo grep -h '"host":"example.org"' /var/lib/vector/traefik-failed/2026-12-31-*.jsonl
+sudo grep -h '"status":502' /var/lib/vector/traefik-failed/*.jsonl
+```
+
 ## Overlays and keys
 
 Each overlay names its BugBarn in `sinks.yaml` and carries a SOPS-encrypted

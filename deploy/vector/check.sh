@@ -22,6 +22,7 @@ run() {
 
 run test /v/k8s/base/vector.yaml /v/tests/transforms.yaml
 run test /v/k8s/base/vector.yaml /v/k8s/layer7/bugbarn-logs.yaml /v/tests/bugbarn-logs.yaml
+run test /v/k8s/base/vector.yaml /v/k8s/layer7/traefik-failed.yaml /v/tests/traefik-failed.yaml
 # Each overlay adds every config file in its directory (its configMapGenerator
 # lists the same set); kustomization.yaml and the SOPS secret are no config.
 for sinks in "$here"/k8s/*/sinks.yaml; do

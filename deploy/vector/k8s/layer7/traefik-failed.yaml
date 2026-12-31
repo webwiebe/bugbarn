@@ -1,0 +1,52 @@
+# Failed and slow requests of the production proxy, kept on the node for 7 days
+# (k3s-infra#283): status 499 or 5xx, or longer than 5 s. Each record is built
+# from the fields listed below, so visitor addresses, user names, headers and
+# query strings never reach the file. One file per UTC hour; the traefik-failed-prune
+# sidecar (kustomization.yaml) removes old files.
+transforms:
+  traefik_failed:
+    type: remap
+    inputs: [traefik]
+    # Without this a line that fails to parse (a truncated one) goes on unchanged
+    # to the file, with its addresses and headers.
+    drop_on_error: true
+    source: |
+      line = strip_whitespace(string!(.message))
+      if !starts_with(line, "{") { abort }
+      r = object!(parse_json!(line))
+      status = to_int(r.DownstreamStatus) ?? 0
+      nanos = to_int(r.Duration) ?? 0
+      if status != 499 && status < 500 && nanos <= 5000000000 { abort }
+      # A path segment can carry a token or an address (reset and invite links).
+      segments = split(replace(string(r.RequestPath) ?? "", r'\?.*', ""), "/")
+      segments = map_values(segments) -> |s| {
+        v = s
+        # IPv4, or anything with two colons (IPv6, also percent-encoded).
+        address = match(v, r'\d{1,3}(\.\d{1,3}){3}') || match(v, r'(?i)(:|%3a)[0-9a-f]*(:|%3a)')
+        if address || contains(v, "@") || contains(v, "%40") || length(v) >= 40 || (length(v) >= 20 && match(v, r'[0-9]')) {
+          ":masked"
+        } else {
+          v
+        }
+      }
+      . = {
+        "timestamp": parse_timestamp(string(r.StartUTC) ?? "", format: "%+") ?? now(),
+        "method": r.RequestMethod,
+        "host": r.RequestHost,
+        "path": join!(segments, "/"),
+        "router": r.RouterName,
+        "service": r.ServiceName,
+        "upstream": r.ServiceAddr,
+        "status": status,
+        "upstream_status": r.OriginStatus,
+        "duration_ms": to_int(nanos / 1000000),
+      }
+
+sinks:
+  traefik_failed_file:
+    type: file
+    inputs: [traefik_failed]
+    path: /var/lib/vector/traefik-failed/%Y-%m-%d-%H.jsonl
+    encoding: {codec: json}
+    # Never hold up the security shipping that reads the same source.
+    buffer: {type: memory, max_events: 500, when_full: drop_newest}

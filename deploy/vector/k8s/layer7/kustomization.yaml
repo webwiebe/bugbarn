@@ -11,3 +11,49 @@ configMapGenerator:
     files:
       - sinks.yaml
       - bugbarn-logs.yaml
+      - traefik-failed.yaml
+patches:
+  # Vector does not delete the files traefik-failed.yaml writes. Every minute
+  # this removes files last written almost 7 days ago (an hourly file holds up to
+  # an hour of older lines), then the oldest ones while the directory is over
+  # 180 MB, which leaves room up to the 200 MB cap. The newest file is emptied
+  # in place: Vector holds it open, and a removed open file keeps growing unseen.
+  - patch: |
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: vector
+        namespace: vector
+      spec:
+        template:
+          spec:
+            containers:
+              - name: traefik-failed-prune
+                image: busybox:1.37
+                command: [sh, -c]
+                args:
+                  - |
+                    trap 'exit 0' TERM
+                    d=/var/lib/vector/traefik-failed
+                    while true; do
+                      if [ -d "$d" ]; then
+                        find "$d" -name '*.jsonl' -mmin +10020 -delete
+                        # The names sort by hour, so the first is the oldest.
+                        while [ "$(du -sk "$d" | cut -f1)" -gt 184320 ]; do
+                          old=$(ls "$d" | head -n 1)
+                          [ -n "$old" ] || break
+                          if [ "$old" = "$(ls "$d" | tail -n 1)" ]; then
+                            : > "$d/$old"
+                            break
+                          fi
+                          rm -f "$d/$old"
+                        done
+                      fi
+                      sleep 60 & wait $!
+                    done
+                resources:
+                  requests: {cpu: 1m, memory: 4Mi}
+                  limits: {memory: 16Mi}
+                volumeMounts:
+                  - name: data
+                    mountPath: /var/lib/vector
