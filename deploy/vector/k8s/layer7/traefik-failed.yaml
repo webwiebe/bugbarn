@@ -7,6 +7,9 @@ transforms:
   traefik_failed:
     type: remap
     inputs: [traefik]
+    # Without this a line that fails to parse (a truncated one) goes on unchanged
+    # to the file, with its addresses and headers.
+    drop_on_error: true
     source: |
       line = strip_whitespace(string!(.message))
       if !starts_with(line, "{") { abort }
@@ -17,8 +20,10 @@ transforms:
       # A path segment can carry a token or an address (reset and invite links).
       segments = split(replace(string(r.RequestPath) ?? "", r'\?.*', ""), "/")
       segments = map_values(segments) -> |s| {
-        v = string!(s)
-        if contains(v, "@") || contains(v, "%40") || length(v) >= 40 || (length(v) >= 20 && match(v, r'[0-9]')) {
+        v = s
+        # IPv4, or anything with two colons (IPv6, also percent-encoded).
+        address = match(v, r'\d{1,3}(\.\d{1,3}){3}') || match(v, r'(?i)(:|%3a)[0-9a-f]*(:|%3a)')
+        if address || contains(v, "@") || contains(v, "%40") || length(v) >= 40 || (length(v) >= 20 && match(v, r'[0-9]')) {
           ":masked"
         } else {
           v

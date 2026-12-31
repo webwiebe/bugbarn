@@ -50,3 +50,25 @@ tests:
         log_fields:
           message: '{"DownstreamStatus":404,"Duration":5000000000,"RequestPath":"/"}'
     no_outputs_from: [traefik_failed]
+
+  - name: headers, cookies and addresses in the path are not kept
+    inputs:
+      - insert_at: traefik_failed
+        type: log
+        log_fields:
+          message: '{"DownstreamStatus":503,"Duration":1,"RequestPath":"/ip/203.0.113.9/v6/2001:db8::7/x/2001%3Adb8%3A%3A7/p?sig=QSECRET","ClientUsername":"USERSECRET","request_Cookie":"COOKIESECRET","request_Authorization":"Bearer AUTHSECRET","request_Referer":"https://example.org/?REFSECRET","request_X-Forwarded-For":"203.0.113.9"}'
+    outputs:
+      - extract_from: traefik_failed
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.path, "/ip/:masked/v6/:masked/x/:masked/p")
+              assert!(!match(encode_json(.), r'SECRET|203\.0\.113\.9|db8'))
+
+  - name: a truncated line is dropped
+    inputs:
+      - insert_at: traefik_failed
+        type: log
+        log_fields:
+          message: '{"DownstreamStatus":502,"ClientHost":"203.0.113.9","request_Cookie":"COOKIESECRET'
+    no_outputs_from: [traefik_failed]
