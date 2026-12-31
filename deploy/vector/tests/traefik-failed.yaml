@@ -1,0 +1,52 @@
+# `vector test` cases for k8s/layer7/traefik-failed.yaml.
+tests:
+  - name: a 502 is kept without address, user agent or query string
+    inputs:
+      - insert_at: traefik_failed
+        type: log
+        log_fields:
+          message: '{"DownstreamStatus":502,"OriginStatus":0,"Duration":12000000,"RequestMethod":"GET","RequestHost":"example.org","RequestPath":"/a/page?token=abc","ClientHost":"203.0.113.9","ClientAddr":"203.0.113.9:4022","request_Cf-Connecting-Ip":"203.0.113.9","request_User-Agent":"curl","RouterName":"web@kubernetes","ServiceName":"web@kubernetes","ServiceAddr":"10.42.0.9:80","StartUTC":"2026-12-31T03:31:16.5Z"}'
+    outputs:
+      - extract_from: traefik_failed
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "example.org")
+              assert_eq!(.path, "/a/page")
+              assert_eq!(.status, 502)
+              assert_eq!(.duration_ms, 12)
+              assert!(!contains(encode_json(.), "203.0.113.9"))
+              assert!(!contains(encode_json(.), "curl"))
+              assert!(!contains(encode_json(.), "abc"))
+
+  - name: a slow 200 is kept
+    inputs:
+      - insert_at: traefik_failed
+        type: log
+        log_fields:
+          message: '{"DownstreamStatus":200,"Duration":5000000001,"RequestPath":"/slow"}'
+    outputs:
+      - extract_from: traefik_failed
+        conditions:
+          - type: vrl
+            source: assert_eq!(.duration_ms, 5000)
+
+  - name: a 499 is kept and tokens and addresses in the path are masked
+    inputs:
+      - insert_at: traefik_failed
+        type: log
+        log_fields:
+          message: '{"DownstreamStatus":499,"Duration":1,"RequestPath":"/reset/3f9c2a7b1e5d4c6f8a9b0c1d/jan%40example.org/how-to-improve-your-brand"}'
+    outputs:
+      - extract_from: traefik_failed
+        conditions:
+          - type: vrl
+            source: assert_eq!(.path, "/reset/:masked/:masked/how-to-improve-your-brand")
+
+  - name: a fast 200 or 404 is dropped
+    inputs:
+      - insert_at: traefik_failed
+        type: log
+        log_fields:
+          message: '{"DownstreamStatus":404,"Duration":5000000000,"RequestPath":"/"}'
+    no_outputs_from: [traefik_failed]
