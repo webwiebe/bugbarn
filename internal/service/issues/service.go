@@ -24,7 +24,10 @@ type Repository interface {
 	HourlyEventCounts(context.Context, []int64) (map[int64][24]int, error)
 	IssueStatusCounts(context.Context) (domain.IssueCounts, error)
 	IssueRowIDByDisplayID(context.Context, string) (int64, error)
-	ListIssueEvents(ctx context.Context, issueID string, limit int, beforeID int64) ([]domain.Event, bool, error)
+	ListIssueEvents(
+		ctx context.Context, issueID string, limit int, beforeID int64, attrs ...domain.LogAttrFilter,
+	) ([]domain.Event, bool, error)
+	IssueAttributes(ctx context.Context, issueID string, keys []string) (domain.IssueAttributeSummary, error)
 	IssueReleases(ctx context.Context, issueID string, sample int) ([]domain.IssueRelease, int, error)
 	GetEvent(context.Context, string) (domain.Event, error)
 	ListRecentEvents(ctx context.Context, limit int, since time.Time) ([]domain.Event, error)
@@ -160,11 +163,13 @@ func (s *Service) RowIDByDisplayID(ctx context.Context, displayID string) (int64
 	return rowID, err
 }
 
-func (s *Service) ListEvents(ctx context.Context, issueID string, limit int, beforeID int64) ([]domain.Event, bool, error) {
+func (s *Service) ListEvents(
+	ctx context.Context, issueID string, limit int, beforeID int64, attrs ...domain.LogAttrFilter,
+) ([]domain.Event, bool, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "service.issues.ListEvents",
 		trace.WithAttributes(attribute.String("issue_id", issueID), attribute.Int("limit", limit)))
 	defer span.End()
-	events, hasMore, err := s.repo.ListIssueEvents(ctx, issueID, limit, beforeID)
+	events, hasMore, err := s.repo.ListIssueEvents(ctx, issueID, limit, beforeID, attrs...)
 	if err != nil {
 		tracing.SetError(span, err)
 		apperr.LogFailure(ctx, s.logger, "list events", err, "issue_id", issueID)
@@ -191,6 +196,20 @@ func (s *Service) IssueReleases(ctx context.Context, issueID string) ([]domain.I
 		return nil, 0, err
 	}
 	return releases, sampled, nil
+}
+
+// IssueAttributes counts the issue's stored events per value of the attribute keys.
+func (s *Service) IssueAttributes(ctx context.Context, issueID string, keys []string) (domain.IssueAttributeSummary, error) {
+	ctx, span := tracing.Tracer().Start(ctx, "service.issues.IssueAttributes",
+		trace.WithAttributes(attribute.String("issue_id", issueID)))
+	defer span.End()
+	summary, err := s.repo.IssueAttributes(ctx, issueID, keys)
+	if err != nil {
+		tracing.SetError(span, err)
+		apperr.LogFailure(ctx, s.logger, "issue attributes", err, "issue_id", issueID)
+		return domain.IssueAttributeSummary{}, err
+	}
+	return summary, nil
 }
 
 func (s *Service) GetEvent(ctx context.Context, id string) (domain.Event, error) {

@@ -104,6 +104,7 @@ func (s *Server) registerIssueRoutes(g group) {
 	g.handle("PATCH /api/v1/issues/{id}/unmute", s.inIssueScope(s.unmuteIssue))
 	g.handle("GET /api/v1/issues/{id}/events", s.inIssueScope(s.listIssueEvents))
 	g.handle("GET /api/v1/issues/{id}/releases", s.inIssueScope(s.listIssueReleases))
+	g.handle("GET /api/v1/issues/{id}/attributes", s.inIssueScope(s.listIssueAttributes))
 }
 
 // registerProjectRoutes wraps every route whose {slug} is a project in

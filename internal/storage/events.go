@@ -23,9 +23,9 @@ JOIN issues i ON i.id = e.issue_id
 JOIN projects p ON p.id = i.project_id`
 
 // issueEventsWhere builds the WHERE clause and arguments of ListIssueEvents:
-// the issue, the project when one is set, and events older than beforeID when
-// it is positive.
-func issueEventsWhere(projectID, issueRowID, beforeID int64) (string, []any) {
+// the issue, the project when one is set, events older than beforeID when it is
+// positive, and the attribute values asked for.
+func issueEventsWhere(projectID, issueRowID, beforeID int64, attrs ...domain.LogAttrFilter) (string, []any) {
 	var conds []string
 	var args []any
 	if projectID != 0 {
@@ -38,13 +38,28 @@ func issueEventsWhere(projectID, issueRowID, beforeID int64) (string, []any) {
 		conds = append(conds, "e.id < ?")
 		args = append(args, beforeID)
 	}
+	if len(attrs) > 0 {
+		// A filter reads event JSON, so it looks at the newest rows of the issue only.
+		conds = append(conds, `e.id >= COALESCE((SELECT id FROM events WHERE issue_id = ?
+			ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
+		args = append(args, issueRowID, issueAttrScan-1)
+	}
+	for _, a := range attrs {
+		conds = append(conds, "CAST(json_extract(e.event_json, ?) AS TEXT) = ?")
+		args = append(args, eventAttrPath(a.Key), a.Value)
+	}
 	return "\nWHERE " + strings.Join(conds, " AND "), args
 }
 
-func (s *EventStore) ListIssueEvents(ctx context.Context, issueID string, limit int, beforeID int64) ([]domain.Event, bool, error) {
+func (s *EventStore) ListIssueEvents(ctx context.Context, issueID string, limit int, beforeID int64,
+	attrs ...domain.LogAttrFilter,
+) ([]domain.Event, bool, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.ListIssueEvents")
 	defer span.End()
 	span.SetAttributes(attribute.String("issue_id", issueID), attribute.Int("limit", limit))
+	if err := validLogAttrs(attrs); err != nil {
+		return nil, false, wrapErr(err, "ListIssueEvents")
+	}
 	rowID, err := s.IssueRowIDByDisplayID(ctx, issueID)
 	if err != nil {
 		return nil, false, wrapErr(err, "ListIssueEvents")
@@ -62,7 +77,7 @@ func (s *EventStore) ListIssueEvents(ctx context.Context, issueID string, limit 
 	// Fetch one extra row to know whether there are more pages.
 	fetch := limit + 1
 
-	where, args := issueEventsWhere(projectID, rowID, beforeID)
+	where, args := issueEventsWhere(projectID, rowID, beforeID, attrs...)
 	rows, err := s.readDB().QueryContext(ctx, `SELECT `+issueEventCols+issueEventJoin+where+`
 ORDER BY e.id DESC LIMIT ?`, append(args, fetch)...)
 	if err != nil {

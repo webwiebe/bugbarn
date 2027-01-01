@@ -7,6 +7,8 @@ import { errorMessage } from "./format.js";
 import type { ApiEvent, ApiIssue } from "./types.js";
 import { renderIssueReleasesMarkup } from "./components/issue-releases.js";
 import type { IssueRelease } from "./release-rows.js";
+import { issueHash, renderIssueAttributesMarkup } from "./components/issue-attributes.js";
+import type { IssueAttributeSummary } from "./components/issue-attributes.js";
 import { elements, setActiveView, setStatus, showFlash, state } from "./core.js";
 import { apiFetch, fetchJson, postJson } from "./http.js";
 import { loadIssues } from "./views-issues.js";
@@ -14,6 +16,24 @@ import { loadIssues } from "./views-issues.js";
 // Markup of the open issue's releases block; re-renders after loading older
 // events reuse it.
 let issueReleasesHtml = "";
+
+// The attribute filter of the open issue page (#/issues/ID?attr=key=value).
+function attrFilters(): string[] {
+  return new URLSearchParams(location.hash.split("?")[1] ?? "").getAll("attr");
+}
+
+function attrQuery(): string {
+  return attrFilters().map((a) => `&attr=${encodeURIComponent(a)}`).join("");
+}
+
+async function loadIssueAttributes(issueId: string): Promise<IssueAttributeSummary | null> {
+  try {
+    return (await fetchJson(`/api/v1/issues/${encodeURIComponent(issueId)}/attributes`)) as IssueAttributeSummary;
+  } catch {
+    // The block is an extra; the issue page works without it.
+    return null;
+  }
+}
 
 interface IssueReleasesData {
   releases: IssueRelease[];
@@ -37,15 +57,18 @@ export async function loadIssueDetail(issueId: string): Promise<void> {
   setDetailLoading(`Issue ${issueId}`);
   issueReleasesHtml = "";
   try {
-    const [issuePayload, eventsPayload, releasesData] = await Promise.all([
+    const [issuePayload, eventsPayload, releasesData, attributes] = await Promise.all([
       fetchJson(`/api/v1/issues/${encodeURIComponent(issueId)}`),
-      fetchJson(`/api/v1/issues/${encodeURIComponent(issueId)}/events?limit=25`),
+      fetchJson(`/api/v1/issues/${encodeURIComponent(issueId)}/events?limit=25${attrQuery()}`),
       loadIssueReleases(issueId),
+      loadIssueAttributes(issueId),
     ]);
     const issue = normalizeObject<ApiIssue>(issuePayload, "issue");
     issueReleasesHtml = releasesData
       ? renderIssueReleasesMarkup(releasesData.releases, releasesData.sampled, String(issue["first_release"] ?? ""))
       : "";
+    // Both blocks sit between the releases panel and the event list.
+    issueReleasesHtml += renderIssueAttributesMarkup(issueId, attributes, attrFilters());
     const raw = eventsPayload as Record<string, unknown>;
     const events = normalizeList<ApiEvent>(raw, "events");
     const hasMore = Boolean(raw?.["hasMore"]);
@@ -122,7 +145,7 @@ async function loadOlderPage(
   if (btn) btn.disabled = true;
   try {
     const payload = await fetchJson(
-      `/api/v1/issues/${encodeURIComponent(issueId)}/events?limit=25&before=${beforeRowId}`
+      `/api/v1/issues/${encodeURIComponent(issueId)}/events?limit=25&before=${beforeRowId}${attrQuery()}`
     );
     const raw = payload as Record<string, unknown>;
     const older = normalizeList<ApiEvent>(raw, "events");
@@ -180,6 +203,12 @@ function renderErrorDetail(title: string, error: unknown): void {
 
 function wireIssueDetailActions(issueId: string): void {
   wireCopyButtons();
+
+  elements.detailBody.querySelector<HTMLFormElement>("[data-attr-filter]")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const value = (e.target as HTMLFormElement).querySelector("input")?.value.trim();
+    if (value) location.hash = issueHash(issueId, [value]);
+  });
 
   elements.detailBody.querySelectorAll("[data-event-id]").forEach((button) => {
     button.addEventListener("click", () => {

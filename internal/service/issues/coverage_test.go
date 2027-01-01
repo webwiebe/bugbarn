@@ -45,7 +45,11 @@ func (d *dataRepo) IssueRowIDByDisplayID(context.Context, string) (int64, error)
 	return 77, d.err
 }
 
-func (d *dataRepo) ListIssueEvents(context.Context, string, int, int64) ([]domain.Event, bool, error) {
+func (d *dataRepo) IssueAttributes(context.Context, string, []string) (domain.IssueAttributeSummary, error) {
+	return domain.IssueAttributeSummary{Examined: 1}, d.err
+}
+
+func (d *dataRepo) ListIssueEvents(context.Context, string, int, int64, ...domain.LogAttrFilter) ([]domain.Event, bool, error) {
 	if d.err != nil {
 		return nil, false, d.err
 	}
@@ -135,6 +139,7 @@ func TestReadFailuresKeepKindAndLogByClass(t *testing.T) {
 		"hourly":        func(s *Service) error { _, err := s.HourlyEventCounts(ctx, nil); return err },
 		"list events":   func(s *Service) error { _, _, err := s.ListEvents(ctx, "a", 1, 0); return err },
 		"releases":      func(s *Service) error { _, _, err := s.IssueReleases(ctx, "a"); return err },
+		"attributes": func(s *Service) error { _, err := s.IssueAttributes(ctx, "a", nil); return err },
 		"get event":     func(s *Service) error { _, err := s.GetEvent(ctx, "e"); return err },
 		"live events":   func(s *Service) error { _, err := s.ListLiveEvents(ctx, 5, time.Time{}); return err },
 		"get":           func(s *Service) error { _, err := s.Get(ctx, "a"); return err },
@@ -159,6 +164,7 @@ func TestContextErrorsAreNotLogged(t *testing.T) {
 		"filtered":    func(s *Service) error { _, err := s.ListFiltered(ctx, domain.IssueFilter{}); return err },
 		"events":      func(s *Service) error { _, _, err := s.ListEvents(ctx, "a", 1, 0); return err },
 		"releases":    func(s *Service) error { _, _, err := s.IssueReleases(ctx, "a"); return err },
+		"attributes": func(s *Service) error { _, err := s.IssueAttributes(ctx, "a", nil); return err },
 		"get event":   func(s *Service) error { _, err := s.GetEvent(ctx, "e"); return err },
 		"live events": func(s *Service) error { _, err := s.ListLiveEvents(ctx, 5, time.Time{}); return err },
 	}

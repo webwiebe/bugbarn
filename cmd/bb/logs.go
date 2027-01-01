@@ -27,6 +27,8 @@ func cmdLogs(args []string) error {
 	env := fs.String("env", "", "only entries from this environment (production, staging, testing, ...)")
 	limit := fs.Int("limit", 50, "max entries (non-follow mode)")
 	noColor := fs.Bool("no-color", false, "disable colored output")
+	var attrs attrFlag
+	fs.Var(&attrs, "attr", "only entries with this attribute, key=value (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -41,20 +43,24 @@ func cmdLogs(args []string) error {
 	}
 
 	if *follow {
-		if *env != "" {
-			return errors.New("--env works without --follow")
+		if *env != "" || len(attrs) > 0 {
+			return errors.New("--env and --attr work without --follow")
 		}
 		return streamLogs(client, *level, client.project, *noColor)
 	}
-	return fetchLogs(client, *level, client.project, logFilter{query: *query, env: *env}, *limit, *noColor)
+	return fetchLogs(client, *level, client.project, logFilter{query: *query, env: *env, attrs: attrs}, *limit, *noColor)
 }
 
 // logFilter is what narrows a log fetch beyond level and project.
-type logFilter struct{ query, env string }
+type logFilter struct {
+	query, env string
+	attrs      attrFlag
+}
 
 func fetchLogs(client *Client, level, project string, filter logFilter, limit int, noColor bool) error {
 	query := filter.query
 	params := url.Values{}
+	filter.attrs.add(params)
 	if filter.env != "" {
 		params.Set("environment", filter.env)
 	}

@@ -226,7 +226,9 @@ func cmdIssue(args []string) error {
 func cmdEvents(args []string) error {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	limit := fs.Int("limit", 25, "max events to return")
-	id, err := issueArg(fs, args, "usage: bb events <issue-id> [--limit N]")
+	var attrs attrFlag
+	fs.Var(&attrs, "attr", "only events with this attribute, key=value (repeatable)")
+	id, err := issueArg(fs, args, "usage: bb events <issue-id> [--limit N] [--attr key=value]")
 	if err != nil {
 		return err
 	}
@@ -238,6 +240,7 @@ func cmdEvents(args []string) error {
 
 	params := url.Values{}
 	params.Set("limit", fmt.Sprintf("%d", *limit))
+	attrs.add(params)
 
 	data, err := client.get("/api/v1/issues/" + id + "/events?" + params.Encode())
 	if err != nil {

@@ -79,6 +79,7 @@ bb issue issue-000042                  # full issue detail with representative e
 ```sh
 bb events issue-000042                 # list events for an issue
 bb events issue-000042 --limit 100     # up to 100 events
+bb events issue-000042 --attr source=acme   # only events with this attribute (repeatable)
 ```
 
 ### Manage issues
@@ -102,6 +103,7 @@ bb logs --level warn                   # only warnings and above
 bb logs --level error --project backend
 bb logs --query "failed"               # search log messages
 bb logs --env staging                  # only entries from one environment (not with --follow)
+bb logs --attr source=acme             # only entries with this attribute (not with --follow)
 bb logs -f                             # live-tail via SSE
 bb logs -f --level error               # stream only errors
 bb logs -f --project backend           # stream one project

@@ -82,7 +82,11 @@ func (f *fakeRepo) IssueRowIDByDisplayID(context.Context, string) (int64, error)
 	return 0, f.err
 }
 
-func (f *fakeRepo) ListIssueEvents(_ context.Context, _ string, _ int, _ int64) ([]domain.Event, bool, error) {
+func (f *fakeRepo) IssueAttributes(context.Context, string, []string) (domain.IssueAttributeSummary, error) {
+	return domain.IssueAttributeSummary{}, f.err
+}
+
+func (f *fakeRepo) ListIssueEvents(_ context.Context, _ string, _ int, _ int64, _ ...domain.LogAttrFilter) ([]domain.Event, bool, error) {
 	return nil, false, f.err
 }
 
