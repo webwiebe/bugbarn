@@ -61,7 +61,9 @@ func (d *Deliverer) fireEmail(ctx context.Context, rule Rule, issue domain.Issue
 	if rule.isAdmin() {
 		path = domain.MailAdminIssue
 	}
-	return d.budget.Send(ctx, mailRecord(path, rule.Condition, issue, publicURL), send)
+	rec := mailRecord(path, rule.Condition, issue, publicURL)
+	rec.Kind = mailKind(rule.Condition, issue)
+	return d.budget.Send(ctx, rec, send)
 }
 
 // mailRecord describes a mail about issue for the budget.
@@ -77,6 +79,15 @@ func mailRecord(path domain.MailPath, condition string, issue domain.Issue, publ
 		rec.Title += " (" + env + ")"
 	}
 	return rec
+}
+
+// mailKind says whether a mail under condition is about a new issue or one that
+// returned.
+func mailKind(condition string, issue domain.Issue) domain.MailKind {
+	if condition == "regression" || (condition != "new_issue" && issue.Status == "regressed") {
+		return domain.MailKindReturned
+	}
+	return domain.MailKindNew
 }
 
 func environmentOf(issue domain.Issue) string {

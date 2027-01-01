@@ -153,7 +153,7 @@ func (r *Reporter) emit(ctx context.Context, m domain.Monitor, kind, title, seve
 }
 
 // environments a monitor slug can end in, as in "appointment-reminders-testing".
-var slugEnvironments = []string{"production", "staging", "testing", "e2e", "development"}
+var slugEnvironments = []string{"production", "staging", "testing", "test", "e2e", "development"}
 
 // resourceFor is the event resource of a monitor incident. A monitor has no
 // environment field, so it is read from the slug suffix; a slug without one

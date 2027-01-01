@@ -1,5 +1,5 @@
 // Package mailbudget caps how many mails BugBarn sends per Amsterdam day across
-// every path. A mail over the budget is recorded and not sent. It is a safety
+// every path, and per project for issue mails. A mail over the budget is recorded and not sent. It is a safety
 // net: only mails the owner must act on reach it.
 package mailbudget
 
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata" // the budget's day is the Amsterdam day on any image
 
@@ -20,6 +21,15 @@ import (
 
 // DefaultDailyLimit is the number of mails per day when none is configured.
 const DefaultDailyLimit = 10
+
+const (
+	// projectIssueMailMax is how many mails about new issues, and separately
+	// about returned ones, one project gets per day.
+	projectIssueMailMax = 2
+	// returnedReserve is how many of the day's mails new issues leave for
+	// returned ones, so a regression goes before a new issue.
+	returnedReserve = 2
+)
 
 // keepRecords is how long mail records are kept.
 const keepRecords = 30 * 24 * time.Hour
@@ -46,6 +56,9 @@ type Store interface {
 	RecordMail(ctx context.Context, m domain.MailRecord) error
 	SentMailSince(ctx context.Context, since time.Time) (map[domain.MailPath]int, error)
 	PruneMailLog(ctx context.Context, before time.Time) error
+	SentIssueMailSince(ctx context.Context, since time.Time) (map[domain.ProjectMail]int, error)
+	UnreportedHeldMail(ctx context.Context, from, to time.Time) (map[string]int, error)
+	MarkHeldMailReported(ctx context.Context, from, to, at time.Time) error
 }
 
 // Options configure a Budget.
@@ -70,6 +83,10 @@ type Budget struct {
 	day    time.Time // start of the day sent counts
 	loaded bool
 	sent   map[domain.MailPath]int // includes sends in flight
+	issues map[domain.ProjectMail]int
+
+	// reported is the morning whose held-mail summary has gone out.
+	reported atomic.Int64
 }
 
 // New builds a Budget.
@@ -81,18 +98,19 @@ func New(store Store, opts Options, log *slog.Logger) *Budget {
 	if err != nil {
 		loc = time.UTC
 	}
-	return &Budget{store: store, opts: opts, loc: loc, log: log, now: time.Now, sent: map[domain.MailPath]int{}}
+	return &Budget{store: store, opts: opts, loc: loc, log: log, now: time.Now, sent: map[domain.MailPath]int{},
+		issues: map[domain.ProjectMail]int{}}
 }
 
 // Send runs send when the day's budget allows a mail on rec.Path. Otherwise it
 // records rec and returns ErrOverBudget.
 func (b *Budget) Send(ctx context.Context, rec domain.MailRecord, send func(context.Context) error) error {
-	if !b.reserve(ctx, rec.Path) {
+	if !b.reserve(ctx, rec) {
 		b.record(ctx, rec, domain.MailOverBudget)
 		return ErrOverBudget
 	}
 	if err := send(ctx); err != nil {
-		b.release(rec.Path)
+		b.release(rec)
 		return err
 	}
 	b.record(ctx, rec, domain.MailSent)
@@ -109,7 +127,7 @@ func (b *Budget) reservedPaths() []domain.MailPath {
 	return paths
 }
 
-func (b *Budget) reserve(ctx context.Context, path domain.MailPath) bool {
+func (b *Budget) reserve(ctx context.Context, rec domain.MailRecord) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadLocked(ctx)
@@ -119,23 +137,46 @@ func (b *Budget) reserve(ctx context.Context, path domain.MailPath) bool {
 		used += n
 	}
 	for _, p := range b.reservedPaths() {
-		if p != path && b.sent[p] == 0 {
+		if p != rec.Path && b.sent[p] == 0 {
 			used++
 		}
 	}
-	if used >= b.opts.Limit {
+	limit := b.opts.Limit
+	if rec.Kind == domain.MailKindNew {
+		limit -= min(returnedReserve, b.opts.Limit/4)
+	}
+	if used >= limit {
 		return false
 	}
-	b.sent[path]++
+	if rec.Kind != "" {
+		key := domain.ProjectMail{Project: rec.Project, Kind: rec.Kind}
+		if b.issues[key] >= projectIssueMailMax {
+			return false
+		}
+		b.issues[key]++
+	}
+	b.sent[rec.Path]++
 	return true
 }
 
-func (b *Budget) release(path domain.MailPath) {
+func (b *Budget) release(rec domain.MailRecord) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.sent[path] > 0 {
-		b.sent[path]--
+	if b.sent[rec.Path] > 0 {
+		b.sent[rec.Path]--
 	}
+	key := domain.ProjectMail{Project: rec.Project, Kind: rec.Kind}
+	if b.issues[key] > 0 {
+		b.issues[key]--
+	}
+}
+
+// count adds a mail that went out without a reservation.
+func (b *Budget) count(ctx context.Context, path domain.MailPath) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loadLocked(ctx)
+	b.sent[path]++
 }
 
 // loadLocked starts a new count when the Amsterdam day changes and reads what
@@ -145,6 +186,7 @@ func (b *Budget) loadLocked(ctx context.Context) {
 	day := time.Date(y, m, d, 0, 0, 0, 0, b.loc)
 	if !day.Equal(b.day) {
 		b.day, b.loaded, b.sent = day, false, map[domain.MailPath]int{}
+		b.issues = map[domain.ProjectMail]int{}
 		b.prune(ctx)
 	}
 	if b.loaded {
@@ -157,8 +199,16 @@ func (b *Budget) loadLocked(ctx context.Context) {
 		b.log.Warn("mail budget: could not read today's count", "error", err)
 		return
 	}
+	issues, err := b.store.SentIssueMailSince(ctx, day)
+	if err != nil {
+		b.log.Warn("mail budget: could not read today's count per project", "error", err)
+		return
+	}
 	for p, n := range stored {
 		b.sent[p] = max(b.sent[p], n)
+	}
+	for k, n := range issues {
+		b.issues[k] = max(b.issues[k], n)
 	}
 	b.loaded = true
 }

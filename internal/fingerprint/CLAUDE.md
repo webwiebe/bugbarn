@@ -57,9 +57,8 @@ title and the stored event keep the full URL; only the material shows the placeh
 
 A change like this rewrites issues in place on the next start. The migration emits no
 domain event, so it sends no mail. An event that arrives for a not-yet-rewritten page
-before the migration reaches it opens a new issue; the per-project new-issue mail cap
-(`internal/alert/new_issue_limit.go`: 5 per 10 minutes, then one summary) bounds that
-window to a handful of mails.
+before the migration reaches it opens a new issue; the per-project daily cap on
+new-issue mails (`internal/mailbudget`: 2 a day) bounds that window.
 
 `internal/normalize` only maps fields (`body`/`message`/`exception.message`, frame key
 aliases, severity canonicalisation, breadcrumb cap of 100). It does not rewrite values.

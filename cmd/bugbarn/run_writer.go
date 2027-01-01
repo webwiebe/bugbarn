@@ -165,6 +165,7 @@ func startBackgroundJobs(ctx context.Context, cfg config.Config, ws *writerStora
 	logService := logsvc.New(store.LogStore, logger, logsvc.WithTransient(storage.IsTransient))
 	jobs.heldReplayer = ingestproc.NewReplayer(store, eventProc, logService, logger)
 	startDerivedJobs(ctx, cfg, ws, eventProc, mails, jobs, logger)
+	startHeldMailReport(ctx, cfg, mails, &jobs.wg, logger)
 	startWriteQueueConsumer(ctx, cfg, eventProc, logService, jobs, logger)
 	return jobs
 }

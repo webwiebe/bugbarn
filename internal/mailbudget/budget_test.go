@@ -117,6 +117,10 @@ func (brokenStore) RecordMail(context.Context, domain.MailRecord) error { return
 
 func (brokenStore) PruneMailLog(context.Context, time.Time) error { return errors.New("locked") }
 
+func (brokenStore) SentIssueMailSince(context.Context, time.Time) (map[domain.ProjectMail]int, error) {
+	return nil, errors.New("locked")
+}
+
 func (brokenStore) SentMailSince(context.Context, time.Time) (map[domain.MailPath]int, error) {
 	return nil, errors.New("locked")
 }

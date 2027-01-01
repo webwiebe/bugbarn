@@ -187,11 +187,8 @@ func TestEvaluator_AdminEmailFiresOverSMTP(t *testing.T) {
 	// sender's own name nor the internal rule label.
 	for _, m := range mails {
 		subject := subjectHeader(m.data)
-		if !strings.HasPrefix(subject, "qr: ") {
-			t.Errorf("subject must lead with the project slug, got %q", subject)
-		}
-		if !strings.HasSuffix(subject, " [production]") {
-			t.Errorf("subject must carry the environment, got %q", subject)
+		if !strings.HasPrefix(subject, "qr production new: ") && !strings.HasPrefix(subject, "qr production returned: ") {
+			t.Errorf("subject must say project, production and new or returned, got %q", subject)
 		}
 		for _, unwanted := range []string{"BugBarn", "Admin notifications"} {
 			if strings.Contains(subject, unwanted) {

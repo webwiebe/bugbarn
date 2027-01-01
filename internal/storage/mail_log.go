@@ -10,9 +10,9 @@ import (
 // RecordMail stores one sent or dropped mail.
 func (s *SettingsStore) RecordMail(ctx context.Context, m domain.MailRecord) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO mail_log (at, path, outcome, severity, project, title, url)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		formatTime(m.At), string(m.Path), string(m.Outcome), m.Severity, m.Project, m.Title, m.URL)
+		INSERT INTO mail_log (at, path, outcome, severity, project, title, url, kind)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		formatTime(m.At), string(m.Path), string(m.Outcome), m.Severity, m.Project, m.Title, m.URL, string(m.Kind))
 	return wrapErr(err, "record mail")
 }
 

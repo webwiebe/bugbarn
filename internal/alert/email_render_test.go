@@ -94,7 +94,7 @@ func TestHTMLTmpl_EscapesUntrustedFields(t *testing.T) {
 	}
 }
 
-// The subject leads with the project so it is obvious which project broke.
+// The subject leads with the project, then "production" and new or returned.
 // Admin notifications used to lead with "[BugBarn · <env>] Admin notifications:"
 // — the sender and an internal rule label — before anything informative.
 func TestAlertSubject(t *testing.T) {
@@ -113,30 +113,30 @@ func TestAlertSubject(t *testing.T) {
 	}{
 		{
 			name: "admin rule drops its internal name", env: "production", rule: adminRule, issue: issue,
-			want: "qr: Error: qrcodes-uptime-check: BackoffLimitExceeded [production]",
+			want: "qr production new: Error: qrcodes-uptime-check: BackoffLimitExceeded",
 		},
 		{
 			name: "user rule keeps the name the user chose", env: "production", rule: userRule, issue: issue,
-			want: "qr: Checkout 5xx: Error: qrcodes-uptime-check: BackoffLimitExceeded [production]",
+			want: "qr production new: Checkout 5xx: Error: qrcodes-uptime-check: BackoffLimitExceeded",
 		},
 		{
 			name: "missing project slug is omitted, not blank-prefixed", env: "production", rule: adminRule,
 			issue: domain.Issue{Title: "boom"},
-			want:  "boom [production]",
+			want:  "production new: boom",
 		},
 		{
 			name: "no env means no trailing bracket", env: "", rule: adminRule, issue: issue,
-			want: "qr: Error: qrcodes-uptime-check: BackoffLimitExceeded",
+			want: "qr production new: Error: qrcodes-uptime-check: BackoffLimitExceeded",
 		},
 		{
 			name: "blank env is treated as unset", env: "   ", rule: adminRule,
 			issue: domain.Issue{ProjectSlug: "qr", Title: "boom"},
-			want:  "qr: boom",
+			want:  "qr production new: boom",
 		},
 		{
 			name: "user rule with an empty name does not emit a stray separator", env: "staging",
 			rule: Rule{ID: "rule-9"}, issue: domain.Issue{ProjectSlug: "qr", Title: "boom"},
-			want: "qr: boom [staging]",
+			want: "qr production new: boom [staging]",
 		},
 	}
 
