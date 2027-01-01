@@ -49,6 +49,7 @@ var routesCoveredElsewhere = map[string]string{
 	"/api/v1/issues/{id}":                    "TestBoundKeyIsConfinedToItsProject (inIssueScope)",
 	"/api/v1/issues/{id}/events":             "TestBoundKeyIsConfinedToItsProject (inIssueScope)",
 	"/api/v1/issues/{id}/releases":           "inIssueScope; releases of an issue of the request's project",
+	"/api/v1/issues/{id}/attributes":         "inIssueScope; attribute counts of an issue of the request's project",
 	"/api/v1/events/{id}":                    "TestBoundReadKeySeesOnlyItsProject",
 	"/api/v1/projects":                       "TestBoundReadKeySeesOnlyItsProject",
 	"/api/v1/projects/pending-count":         "TestBoundReadKeySeesOnlyItsProject",

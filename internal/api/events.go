@@ -27,7 +27,13 @@ func (s *Server) listIssueEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	events, hasMore, err := s.issues.ListEvents(r.Context(), issueID, limit, beforeID)
+	attrs, err := attrFilters(r.URL.Query()["attr"])
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+
+	events, hasMore, err := s.issues.ListEvents(r.Context(), issueID, limit, beforeID, attrs...)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -48,6 +54,24 @@ func (s *Server) listIssueReleases(w http.ResponseWriter, r *http.Request) {
 		releases = []domain.IssueRelease{}
 	}
 	writeJSON(w, map[string]any{"releases": releases, "sampled_events": sampled})
+}
+
+// defaultIssueAttributes are the keys counted when the request names none.
+var defaultIssueAttributes = []string{"source", "kind"}
+
+// listIssueAttributes answers how often each value of the attribute keys (key=,
+// repeatable) occurs among the issue's stored events.
+func (s *Server) listIssueAttributes(w http.ResponseWriter, r *http.Request) {
+	keys := r.URL.Query()["key"]
+	if len(keys) == 0 {
+		keys = defaultIssueAttributes
+	}
+	summary, err := s.issues.IssueAttributes(r.Context(), r.PathValue("id"), keys)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, summary)
 }
 
 func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {

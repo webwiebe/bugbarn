@@ -654,6 +654,17 @@ paths:
             type: integer
             format: int64
           description: Cursor for pagination (event row ID)
+        - name: attr
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+          description: |
+            key=value; only events whose attribute has this value (repeatable, ANDed, at most 8).
+            A filtered read looks at the issue's newest 20000 stored events.
       responses:
         "200":
           description: Events for the issue
@@ -702,6 +713,59 @@ paths:
                           format: date-time
                   sampled_events:
                     type: integer
+
+  /api/v1/issues/{issueId}/attributes:
+    get:
+      operationId: listIssueAttributes
+      tags: [Issues]
+      summary: Events of an issue per attribute value
+      description: |
+        Counted over the issue's newest 20000 stored events, sample weights added up.
+        `sampled` is true when stored events stand for more than one, so a value can be missing.
+      parameters:
+        - $ref: "#/components/parameters/issueId"
+        - name: key
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+          description: Attribute key, at most 5. Default source and kind.
+      responses:
+        "200":
+          description: The 25 most frequent values per key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attributes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        distinct:
+                          type: integer
+                        values:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              events:
+                                type: integer
+                              last_seen:
+                                type: string
+                                format: date-time
+                  examined_events:
+                    type: integer
+                  sampled:
+                    type: boolean
 
   /api/v1/issues/{issueId}/resolve:
     post:

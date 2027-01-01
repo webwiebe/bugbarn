@@ -38,17 +38,28 @@ func logQueryFromRequest(r *http.Request) (logsvc.Query, error) {
 			*dst = t
 		}
 	}
-	for _, raw := range query["attr"] {
-		key, value, ok := strings.Cut(raw, "=")
-		if !ok || key == "" {
-			return q, apperr.InvalidInput("attr must be key=value", nil)
-		}
-		q.Attrs = append(q.Attrs, logsvc.AttrFilter{Key: key, Value: value})
+	attrs, err := attrFilters(query["attr"])
+	if err != nil {
+		return q, err
 	}
+	q.Attrs = attrs
 	if env := query.Get("environment"); env != "" {
 		q.Attrs = append(q.Attrs, logsvc.AttrFilter{Key: "environment", Value: env})
 	}
 	return q, nil
+}
+
+// attrFilters reads repeated attr=key=value parameters.
+func attrFilters(raws []string) ([]logsvc.AttrFilter, error) {
+	var out []logsvc.AttrFilter
+	for _, raw := range raws {
+		key, value, ok := strings.Cut(raw, "=")
+		if !ok || key == "" {
+			return nil, apperr.InvalidInput("attr must be key=value", nil)
+		}
+		out = append(out, logsvc.AttrFilter{Key: key, Value: value})
+	}
+	return out, nil
 }
 
 func (s *Server) serveLogs(w http.ResponseWriter, r *http.Request) {

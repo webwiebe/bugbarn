@@ -409,11 +409,28 @@ List events grouped under an issue.
 | Parameter | Default | Description |
 |---|---|---|
 | `limit` | 25 | Maximum number of events to return. |
-| `beforeId` | — | Return events with ID less than this value (pagination cursor). |
+| `before` | — | Return events with ID less than this value (pagination cursor). |
+| `attr` | — | `key=value`: only events whose attribute has this value. Repeatable, ANDed. Looks at the issue's newest 20000 stored events. |
 
 **Response:**
 ```json
 {"events": [ ...event objects... ]}
+```
+
+---
+
+#### GET /api/v1/issues/{id}/attributes
+
+How often each value of an attribute occurs in an issue, over its newest 20000 stored events. `key` is repeatable (at most 5, default `source` and `kind`); each key lists its 25 most frequent values and the number of distinct ones. `sampled` is true when the issue stores a sample (above 1000 events), so a value that occurred can be missing.
+
+```json
+{
+  "attributes": [
+    {"key": "source", "distinct": 2, "values": [{"value": "acme", "events": 3, "last_seen": "2026-10-01T09:03:00Z"}]}
+  ],
+  "examined_events": 4,
+  "sampled": false
+}
 ```
 
 ---
