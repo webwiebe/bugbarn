@@ -31,34 +31,23 @@ func issueURL(publicURL, issueID string) string {
 	return base + "/app/#/issues/" + issueID
 }
 
-// alertSubject builds the alert email subject. The project comes first so it is
-// obvious at a glance which project broke — these mails fan in from every
-// project, and the issue title alone rarely says. The old subject led with
-// "[BugBarn · <env>] Admin notifications:", which is two pieces of information
-// the reader already has (it arrived from BugBarn, and "Admin notifications" is
-// an internal rule label) before the part they actually need.
-//
-// A user-defined rule keeps its name — the user chose it, so it carries intent.
-// The environment trails in brackets so production and staging stay tellable
-// apart without pushing the subject line off the left edge.
-//
-// Every component is optional: the project slug is populated best-effort by the
-// write path and can be empty, and env is unset outside deployed environments.
+// alertSubject builds the alert email subject: project, "production" (only
+// production issues are mailed) and "new" or "returned", then the title. A
+// user-defined rule keeps its name, which the user chose. A BugBarn instance
+// other than production adds its own environment in brackets.
 func alertSubject(env string, rule Rule, issue domain.Issue) string {
 	var b strings.Builder
 	if slug := strings.TrimSpace(issue.ProjectSlug); slug != "" {
 		b.WriteString(slug)
-		b.WriteString(": ")
+		b.WriteString(" ")
 	}
+	fmt.Fprintf(&b, "production %s: ", mailKind(rule.Condition, issue))
 	if name := strings.TrimSpace(rule.Name); name != "" && !rule.isAdmin() {
 		b.WriteString(name)
 		b.WriteString(": ")
 	}
 	b.WriteString(issue.Title)
-	if rule.Condition == "event_spike" {
-		fmt.Fprintf(&b, " (%d events)", issue.EventCount)
-	}
-	if env = strings.TrimSpace(env); env != "" {
+	if env = strings.TrimSpace(env); env != "" && !strings.EqualFold(env, "production") {
 		b.WriteString(" [")
 		b.WriteString(env)
 		b.WriteString("]")

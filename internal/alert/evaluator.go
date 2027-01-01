@@ -7,26 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
 	"github.com/wiebe-xyz/bugbarn/internal/mailbudget"
-	"github.com/wiebe-xyz/bugbarn/internal/tracing"
 )
-
-// newIssueSuppressedCounter counts new issues whose mail was held back by the
-// per-project cap, by project.
-var newIssueSuppressedCounter metric.Int64Counter
-
-func init() {
-	newIssueSuppressedCounter, _ = tracing.Meter().Int64Counter(
-		"bugbarn.alert.new_issue_suppressed",
-		metric.WithDescription("New-issue mails held back by the per-project cap."),
-		metric.WithUnit("{issue}"),
-	)
-}
 
 // notifier delivers alert notifications. *Deliverer is the production
 // implementation; tests substitute a fake.
@@ -43,7 +27,6 @@ type Evaluator struct {
 	publicURL  string
 	adminEmail string
 	log        *slog.Logger
-	newIssues  *newIssueLimiter
 }
 
 // urgent reports whether an issue is mailed: a production issue at level error
@@ -68,7 +51,6 @@ func urgent(issue domain.Issue) bool {
 func NewEvaluator(repo Repository, deliverer notifier, publicURL, adminEmail string, log *slog.Logger) *Evaluator {
 	return &Evaluator{
 		repo: repo, deliverer: deliverer, publicURL: publicURL, adminEmail: adminEmail, log: log,
-		newIssues: newNewIssueLimiter(),
 	}
 }
 
@@ -78,13 +60,9 @@ func (e *Evaluator) HandleEvent(evt any) {
 	ctx := context.Background()
 	switch v := evt.(type) {
 	case domainevents.IssueCreated:
-		// Only urgent issues are mailed, so only they count against the cap.
-		capped := urgent(v.Issue) && !e.admitNewIssue(v.Issue)
-		e.evaluateRules(ctx, v.ProjectID, v.Issue, "new_issue", capped)
+		e.evaluate(ctx, v.ProjectID, v.Issue, "new_issue")
 		e.evaluate(ctx, v.ProjectID, v.Issue, "message_contains")
-		if !capped {
-			e.notifyAdmin(v.Issue, "new_issue")
-		}
+		e.notifyAdmin(v.Issue, "new_issue")
 	case domainevents.IssueRegressed:
 		e.evaluate(ctx, v.ProjectID, v.Issue, "regression")
 		e.evaluate(ctx, v.ProjectID, v.Issue, "message_contains")
@@ -92,23 +70,6 @@ func (e *Evaluator) HandleEvent(evt any) {
 	case domainevents.IssueEventRecorded:
 		e.evaluate(ctx, v.ProjectID, v.Issue, "event_count_exceeds")
 	}
-}
-
-// admitNewIssue counts a new issue against its project's mail cap and reports
-// whether its own mail may go out. Past newIssueMailMax in the current window
-// the issue gets no mail, so a grouping gap that opens an issue per event costs
-// a handful of mails, not one per event. The cap covers the admin mail and every
-// project rule that sends email; webhook-only rules are not capped.
-func (e *Evaluator) admitNewIssue(issue domain.Issue) bool {
-	slug := issue.ProjectSlug
-	send, first := e.newIssues.admit(slug)
-	if first {
-		e.log.Info("new issue mails capped", "project", slug)
-	}
-	if !send {
-		newIssueSuppressedCounter.Add(context.Background(), 1, metric.WithAttributes(attribute.String("project", slug)))
-	}
-	return send
 }
 
 // notifyAdmin emails the configured admin address for every urgent new issue
@@ -151,18 +112,14 @@ func (e *Evaluator) notifyAdmin(issue domain.Issue, conditionType string) {
 	}()
 }
 
-func (e *Evaluator) evaluate(ctx context.Context, projectID int64, issue domain.Issue, conditionType string) {
-	e.evaluateRules(ctx, projectID, issue, conditionType, false)
-}
-
 // ruleMatches reports whether rule applies to issue for conditionType, before
 // the cooldown check. A rule that sends email matches only a new or regressed
-// urgent issue, and never with mailCapped set.
-func ruleMatches(rule Rule, issue domain.Issue, conditionType string, mailCapped bool) bool {
+// urgent issue.
+func ruleMatches(rule Rule, issue domain.Issue, conditionType string) bool {
 	if !rule.Enabled || rule.Condition != conditionType {
 		return false
 	}
-	if rule.EmailTo != "" && (mailCapped || conditionType == "event_count_exceeds" || !urgent(issue)) {
+	if rule.EmailTo != "" && (conditionType == "event_count_exceeds" || !urgent(issue)) {
 		return false
 	}
 	switch conditionType {
@@ -174,9 +131,8 @@ func ruleMatches(rule Rule, issue domain.Issue, conditionType string, mailCapped
 	return true
 }
 
-// evaluateRules fires the matching project rules. With mailCapped set, rules
-// that send email are skipped (the project is over its new-issue mail cap).
-func (e *Evaluator) evaluateRules(ctx context.Context, projectID int64, issue domain.Issue, conditionType string, mailCapped bool) {
+// evaluate fires the matching project rules.
+func (e *Evaluator) evaluate(ctx context.Context, projectID int64, issue domain.Issue, conditionType string) {
 	rules, err := e.repo.ListForProject(ctx, projectID)
 	if err != nil {
 		e.log.Error("failed to list rules for project", "project_id", projectID, "error", err)
@@ -184,7 +140,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, projectID int64, issue do
 	}
 
 	for _, rule := range rules {
-		if !ruleMatches(rule, issue, conditionType, mailCapped) {
+		if !ruleMatches(rule, issue, conditionType) {
 			continue
 		}
 		if !e.cooldownPassed(ctx, rule, issue.ID) {
