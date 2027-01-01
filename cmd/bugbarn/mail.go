@@ -38,23 +38,36 @@ func stoppedSenderNotifier(cfg config.Config, budget *mailbudget.Budget) *alert.
 // heldReportInterval is how often the writer looks for held-back mails to report.
 const heldReportInterval = 5 * time.Minute
 
-// startHeldMailReport mails the owner each morning how many mails per project
-// the budget held back. Like the other owner mails of this instance it runs in
-// production only.
+// heldSummarySender mails the owner the morning line with the held-back mails,
+// or is nil. Like the other owner mails of this instance it is production only.
+func heldSummarySender(cfg config.Config) func(ctx context.Context, subject, text string) error {
+	mc := cfg.Digest.Mail
+	if !cfg.IsProduction() || cfg.AdminAlertEmail == "" || !mc.Enabled || mc.Host == "" {
+		return nil
+	}
+	return func(ctx context.Context, subject, text string) error {
+		text += "\n\n" + cfg.PublicURL
+		return mail.Send(ctx, mc, cfg.AdminAlertEmail, subject, text, "<p>"+html.EscapeString(text)+"</p>")
+	}
+}
+
+// startHeldMailReport looks every heldReportInterval whether the morning's
+// summary of held-back mails is due.
 func startHeldMailReport(
 	ctx context.Context, cfg config.Config, budget *mailbudget.Budget, wg *sync.WaitGroup, log *slog.Logger,
 ) {
-	mc := cfg.Digest.Mail
-	if !cfg.IsProduction() || cfg.AdminAlertEmail == "" || !mc.Enabled || mc.Host == "" {
+	send := heldSummarySender(cfg)
+	if send == nil {
 		return
 	}
-	tick.Start(ctx, wg, heldReportInterval, func(time.Time) {
-		err := budget.ReportHeld(ctx, func(ctx context.Context, subject, text string) error {
-			text += "\n\n" + cfg.PublicURL
-			return mail.Send(ctx, mc, cfg.AdminAlertEmail, subject, text, "<p>"+html.EscapeString(text)+"</p>")
-		})
-		if err != nil && ctx.Err() == nil {
-			log.Warn("held-mail summary not sent; trying again", "error", err)
-		}
-	})
+	tick.Start(ctx, wg, heldReportInterval, func(time.Time) { reportHeldMail(ctx, budget, send, log) })
+}
+
+func reportHeldMail(
+	ctx context.Context, budget *mailbudget.Budget,
+	send func(ctx context.Context, subject, text string) error, log *slog.Logger,
+) {
+	if err := budget.ReportHeld(ctx, send); err != nil && ctx.Err() == nil {
+		log.Warn("held-mail summary not sent; trying again", "error", err)
+	}
 }
