@@ -1,6 +1,6 @@
 import { escapeAttr, escapeHtml, formatTime } from "../format.js";
 
-export interface IssueAttribute {
+interface IssueAttribute {
   key: string;
   distinct: number;
   values: { value: string; events: number; last_seen: string }[];
