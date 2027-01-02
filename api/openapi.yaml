@@ -892,6 +892,11 @@ paths:
             type: string
             format: date-time
           description: Only emit events after this timestamp (RFC 3339)
+        - name: environment
+          in: query
+          schema:
+            type: string
+          description: Only events whose environment attribute has this value
       responses:
         "200":
           description: SSE stream
@@ -922,6 +927,11 @@ paths:
           schema:
             type: string
           description: Duration window (e.g. "15m", "1h")
+        - name: environment
+          in: query
+          schema:
+            type: string
+          description: Only events whose environment attribute has this value
       responses:
         "200":
           description: Recent events

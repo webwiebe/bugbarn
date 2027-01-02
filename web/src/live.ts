@@ -14,7 +14,7 @@ import {
 
 // Counts stops, so a reconnect that was waiting for an answer can tell it was cancelled.
 let stopCount = 0;
-// The project scope the current event list was gathered under; a change empties the list.
+// The project and environment the current event list was gathered under; a change empties the list.
 let streamScope = "";
 
 export async function loadLiveEvents(): Promise<void> {
@@ -27,9 +27,10 @@ function startLiveStream(): void {
   const since = new Date(Date.now() - liveWindowMinutes * 60 * 1000).toISOString();
   // EventSource cannot set headers, so the project scope goes in the query.
   const scoped = state.currentProject && state.currentProject !== "default" && state.currentProject !== "__all";
-  const url = `/api/v1/events/stream?since=${encodeURIComponent(since)}${scoped ? `&project_slug=${encodeURIComponent(state.currentProject)}` : ""}`;
-  if (streamScope !== state.currentProject) {
-    streamScope = state.currentProject;
+  const url = `/api/v1/events/stream?since=${encodeURIComponent(since)}${scoped ? `&project_slug=${encodeURIComponent(state.currentProject)}` : ""}${state.currentEnv ? `&environment=${encodeURIComponent(state.currentEnv)}` : ""}`;
+  const scope = `${state.currentProject}\n${state.currentEnv}`;
+  if (streamScope !== scope) {
+    streamScope = scope;
     state.liveEvents = [];
   }
 
