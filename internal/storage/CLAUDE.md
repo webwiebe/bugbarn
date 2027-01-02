@@ -119,6 +119,12 @@ ready. Production's database is over 10 GB: an index build or table rewrite take
 and the startupProbe budget (600s) is the ceiling. Measure a new migration against a
 realistic copy and state its cost in the PR.
 
+A migration runs before the writer listens, so writes wait for it (#319). A migration after
+00040 may not build an index on `events`, `log_entries`, `event_facets`, `issues` or
+`analytics_pageviews`, or rewrite their rows (`TestNewMigrationsDoNoSlowWorkOnLargeTables`).
+Put the index in `deferredIndexes` (`deferred_indexes.go`), which builds it after start, and
+backfill in batches as `backfillIssueSeverity` does.
+
 ## Timestamps are text
 
 Timestamp columns are TEXT, and SQLite compares them as strings. Write every time

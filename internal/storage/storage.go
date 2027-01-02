@@ -163,6 +163,12 @@ func (s *core) startFingerprintMigration() {
 		default:
 			slog.Error("issue severity backfill failed", "err", err)
 		}
+		switch err := s.buildIndexes(ctx, deferredIndexes); {
+		case err == nil:
+		case ctx.Err() != nil:
+		default:
+			slog.Error("deferred index build failed", "err", err)
+		}
 	}()
 }
 
