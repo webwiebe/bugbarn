@@ -13,6 +13,10 @@ import (
 // stored text exactly.
 var ErrorSeverities = []string{"ERROR", "CRITICAL", "FATAL", "ALERT", "EMERGENCY"}
 
+// timelineEnvIndexName is the covering index (00040) of the chart narrowed to
+// one environment.
+const timelineEnvIndexName = "idx_events_timeline_environment"
+
 // ErrorTimelineRows returns, per project and UTC hour, the sample-weighted
 // number of error events received at or after since. The request scope applies:
 // a project in the context (API key or X-BugBarn-Project) narrows the result to
@@ -22,6 +26,10 @@ var ErrorSeverities = []string{"ERROR", "CRITICAL", "FATAL", "ALERT", "EMERGENCY
 // INDEXED BY pins it: without table statistics the planner prefers
 // idx_events_project_sample_weight to avoid the GROUP BY sort, which cannot
 // serve the range or the severity filter and reads the table row by row.
+//
+// An environment in the context narrows the rows to it, through the index of
+// migration 00040. Rows stored before that migration have no environment and
+// count in every one.
 // Hours are the finest grain; the service folds them into wider buckets, which
 // keeps the SQL grouping on a cheap substr instead of a date parse per row.
 func (s *EventStore) ErrorTimelineRows(ctx context.Context, since time.Time) ([]domain.TimelineRow, error) {
@@ -34,11 +42,19 @@ func (s *EventStore) ErrorTimelineRows(ctx context.Context, since time.Time) ([]
 	}
 	args = append(args, scopeArgs...)
 
+	index := "idx_events_error_timeline"
+	if environment := domain.EnvironmentFromContext(ctx); environment != "" &&
+		s.indexInUse(ctx, timelineEnvIndexName, &s.timelineEnvIndex) {
+		index = timelineEnvIndexName
+		scope += " AND (environment = ? OR environment IS NULL)"
+		args = append(args, environment)
+	}
+
 	rows, err := s.readDB().QueryContext(ctx, `
 SELECT p.id, p.slug, p.name, t.hour, t.cnt
 FROM (
 	SELECT project_id, substr(received_at, 1, 13) AS hour, SUM(sample_weight) AS cnt
-	FROM events INDEXED BY idx_events_error_timeline
+	FROM events INDEXED BY `+index+`
 	WHERE received_at >= ? AND severity IN (`+strings.Join(marks, ",")+`)`+scope+`
 	GROUP BY project_id, hour
 ) t

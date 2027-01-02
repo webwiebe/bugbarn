@@ -92,7 +92,8 @@ func New(repo Repository, logger *slog.Logger) *Service {
 }
 
 // ErrorTimeline returns the error events per project for the range ("24h",
-// "7d" or "30d"; empty means 24h). The request's project scope applies.
+// "7d" or "30d"; empty means 24h). The request's project scope and environment
+// apply.
 func (s *Service) ErrorTimeline(ctx context.Context, rangeName string) (Timeline, error) {
 	if rangeName == "" {
 		rangeName = DefaultRange
@@ -138,7 +139,7 @@ func (s *Service) ErrorTimeline(ctx context.Context, rangeName string) (Timeline
 func cacheKey(ctx context.Context, rangeName string) string {
 	id, _ := domain.ProjectIDFromContext(ctx)
 	ids, _ := domain.ProjectIDsFromContext(ctx)
-	return fmt.Sprintf("%s|%d|%v", rangeName, id, ids)
+	return fmt.Sprintf("%s|%d|%v|%s", rangeName, id, ids, domain.EnvironmentFromContext(ctx))
 }
 
 // alignedStart returns the start of the bucket that contains t, with buckets

@@ -215,6 +215,12 @@ LIMIT ?`, append(args, limit)...)
 	return events, nil
 }
 
+// eventEnvironment is the environment attribute the event named, or the empty string.
+func eventEnvironment(e event.Event) string {
+	environment, _ := e.Attributes["environment"].(string)
+	return environment
+}
+
 // insertEventSQL stores one event row; the arguments follow the column order.
 const insertEventSQL = `
 INSERT INTO events (
@@ -229,8 +235,9 @@ INSERT INTO events (
 	message,
 	regressed,
 	event_json,
-	sample_weight
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	sample_weight,
+	environment
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 func (s *core) insertEvent(
 	ctx context.Context, tx *sql.Tx, projectID int64, issueID int64, issueDisplayID string,
@@ -256,6 +263,7 @@ func (s *core) insertEvent(
 		boolToInt(regressed),
 		payload,
 		sampleWeight,
+		eventEnvironment(processed.Event),
 	)
 	if err != nil {
 		return domain.Event{}, wrapErr(err, "insertEvent")
