@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 )
@@ -13,7 +14,8 @@ func (s *Server) serveSurfaces(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		projectID = s.projects.DefaultProjectID()
 	}
-	rows, err := s.issues.SurfaceActivity(r.Context(), projectID)
+	ctx := domain.WithEnvironment(r.Context(), strings.TrimSpace(r.URL.Query().Get("environment")))
+	rows, err := s.issues.SurfaceActivity(ctx, projectID)
 	if err != nil {
 		writeServiceError(w, err)
 		return

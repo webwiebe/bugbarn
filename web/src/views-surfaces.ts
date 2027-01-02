@@ -34,7 +34,7 @@ export function renderSurfacesSlot(): void {
   </section>`;
 }
 
-/** Fetches the surfaces of the current project; clears the panel outside a single project. */
+/** Fetches the surfaces of the current project and environment; clears the panel outside a single project. */
 export async function loadSurfaces(): Promise<void> {
   const mine = ++generation;
   if (!surfacesApply(state.currentProject, state.currentGroup)) {
@@ -43,7 +43,8 @@ export async function loadSurfaces(): Promise<void> {
     return;
   }
   try {
-    const payload = await fetchJson("/api/v1/surfaces");
+    const env = state.currentEnv;
+    const payload = await fetchJson(env ? `/api/v1/surfaces?environment=${encodeURIComponent(env)}` : "/api/v1/surfaces");
     if (mine !== generation) return;
     rows = surfaceRows(payload);
   } catch {

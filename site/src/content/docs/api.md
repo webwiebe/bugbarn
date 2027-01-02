@@ -914,6 +914,8 @@ Issues seen per value of the `surface` event attribute (for example `wordpress`,
 {"surfaces": [{"surface": "wordpress", "issues_24h": 2, "issues_7d": 4, "open": 3}]}
 ```
 
+`environment=<name>` counts only the issues seen in that environment.
+
 ---
 
 #### GET /api/v1/environments
