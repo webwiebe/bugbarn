@@ -47,6 +47,8 @@ type core struct {
 
 	// projectOpenIndex is set once idx_issues_project_open_cover (00033) is seen.
 	projectOpenIndex atomic.Bool
+	// timelineEnvIndex is set once idx_events_timeline_environment (00040) is seen.
+	timelineEnvIndex atomic.Bool
 
 	// logInsertCount counts log-entry insert batches so the retention trim can
 	// be amortized (run roughly once per logTrimInterval batches) instead of on

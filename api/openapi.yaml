@@ -3000,6 +3000,11 @@ paths:
             type: string
             enum: ["24h", "7d", "30d"]
             default: "24h"
+        - name: environment
+          in: query
+          schema:
+            type: string
+          description: Count this environment only; events stored before the environment was recorded count in every one
       responses:
         "200":
           description: Zero-filled buckets

@@ -531,6 +531,8 @@ and `X-BugBarn-Group` narrows it to the group's members. Results are cached for 
 Buckets are aligned to UTC and end at the current bucket, so the last bucket is
 partial. Every bucket is present; a bucket without errors has an empty `counts` object.
 
+`environment=<name>` counts that environment only. Events stored before BugBarn recorded the environment of each event count in every environment until retention removes them.
+
 **Response:**
 ```json
 {
