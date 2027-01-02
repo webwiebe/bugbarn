@@ -43,6 +43,12 @@ func (s *IssueStore) IssueStatusCounts(ctx context.Context) (_ domain.IssueCount
 	conditions, args := issueWhereConditions(domain.IssueFilter{}, shape, scope)
 
 	query := issueStatusCountsSQL(conditions)
+	if environment := domain.EnvironmentFromContext(ctx); environment != "" {
+		// The same join as the list's environment filter, so both agree.
+		from, fromArgs := buildIssueFromClause([]facetFilter{{AttributeEnvironmentFacetKey, environment}}, scope)
+		query = strings.Replace(query, "FROM issues i", "FROM "+from, 1)
+		args = append(fromArgs, args...)
+	}
 	// The version is read before the counts: a change that lands in between
 	// leaves the entry on the old version, and the next call counts again.
 	key := fmt.Sprintf("%s %v", query, args)

@@ -111,19 +111,24 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body.Bytes())
 }
 
-// addIssueTotals adds the cached per-status counts for the request's scope, and
-// the total that matches the filter. A text query or a facet filter narrows the
-// list in ways the counters cannot follow, so then the total is the number of
+// addIssueTotals adds the cached per-status counts for the request's scope and
+// environment, and the total that matches the filter. A text query, a range or
+// any other facet filter narrows the list in ways the counters cannot follow, so then the total is the number of
 // issues in this page and totalIsApproximate is set. A failed count never fails
 // the list: the page then carries no totals.
 func (s *Server) addIssueTotals(ctx context.Context, resp map[string]any, filter domain.IssueFilter, loaded int) {
-	counts, err := s.issues.Counts(ctx)
+	environment := filter.Facets[domain.AttributeEnvironmentFacetKey]
+	counts, err := s.issues.Counts(domain.WithEnvironment(ctx, environment))
 	if err != nil {
 		return
 	}
 	resp["counts"] = counts
 	rangeFiltered := !filter.FirstSeenFrom.IsZero() || !filter.FirstSeenBefore.IsZero()
-	if strings.TrimSpace(filter.Query) != "" || len(filter.Facets) > 0 || rangeFiltered {
+	otherFacets := len(filter.Facets)
+	if environment != "" {
+		otherFacets--
+	}
+	if strings.TrimSpace(filter.Query) != "" || otherFacets > 0 || rangeFiltered {
 		resp["total"] = loaded
 		resp["totalIsApproximate"] = true
 		return

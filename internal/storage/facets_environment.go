@@ -12,7 +12,7 @@ import (
 // deployment.environment is stored as environment.
 const (
 	EnvironmentFacetKey          = "environment"
-	AttributeEnvironmentFacetKey = "attributes.environment"
+	AttributeEnvironmentFacetKey = domain.AttributeEnvironmentFacetKey
 )
 
 // maxEnvironments bounds the list; a project has a handful of environments.
