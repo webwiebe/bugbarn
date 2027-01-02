@@ -3023,6 +3023,11 @@ paths:
       description: Issues seen per value of the `surface` attribute over the last 24 hours and 7 days.
       parameters:
         - $ref: "#/components/parameters/XBugBarnProject"
+        - name: environment
+          in: query
+          schema:
+            type: string
+          description: Count only issues seen in this environment
       responses:
         "200":
           description: Surfaces
