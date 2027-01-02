@@ -79,6 +79,11 @@ func applyMonitorCheckIn(ctx context.Context, tx *sql.Tx, in domain.MonitorCheck
 	}
 
 	res := domain.MonitorCheckInResult{PreviousState: m.State}
+	// A check-in that waited in the write queue can arrive after a newer one.
+	if in.At.Before(m.LastCheckInAt) {
+		res.Monitor, res.Stale = m, true
+		return res, nil
+	}
 	if err := applyTimings(&m, in); err != nil {
 		return domain.MonitorCheckInResult{}, err
 	}

@@ -27,4 +27,7 @@ type MonitorCheckInResult struct {
 	Monitor       Monitor
 	Created       bool
 	PreviousState string
+	// Stale is set when the monitor already holds a later check-in, so this one
+	// changed nothing.
+	Stale bool
 }

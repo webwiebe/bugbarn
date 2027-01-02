@@ -212,6 +212,8 @@ func (c *Consumer) processBatch(ctx context.Context, items []queue.Item) bool {
 			outcome = c.persistLog(ctx, item)
 		case queue.KindSecurity, queue.KindMetrics:
 			outcome = c.persistTelemetry(ctx, item)
+		case queue.KindCheckIn:
+			outcome = c.persistCheckIn(ctx, item)
 		default:
 			c.logger.Warn("dropping unknown queue item kind", "kind", item.Kind)
 			outcome = outcomeUnknownKind

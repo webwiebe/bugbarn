@@ -255,6 +255,8 @@ A scheduled job or worker reports that it ran. A monitor that stays silent past 
 
 **Responses:** `201` monitor created, `200` monitor updated, `400` invalid input, `401` bad key, `503` the key could not be checked because the key store failed (retry), `404` unknown monitor and no `interval` or `schedule` sent, `409` monitor limit reached.
 
+While BugBarn restarts for a release, a check-in is answered `202` with `{"accepted":true,"queued":true,"monitor":"<slug>"}`. It is stored once the writer is back, with the time it was sent, and it never moves a monitor back behind a newer check-in. A queued check-in that BugBarn would have answered `404` or `409` is dropped and logged. Treat any `2xx` as delivered.
+
 **Issues:** a miss opens `Monitor missed: <slug>`, an error check-in opens `Monitor failed: <slug>`. Both are issues in the monitor's project and go through the normal alert path. An `ok` check-in records a recovery event with the check-in time and resolves the open issue; a later miss regresses the same issue. A muted or resolved issue is left alone. An incident that stays unresolved is reported again after 24 hours. For 5 minutes after a BugBarn restart no monitor is marked missed.
 
 ---

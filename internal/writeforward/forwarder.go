@@ -113,32 +113,11 @@ func (f *Proxy) forward(w http.ResponseWriter, r *http.Request, parent context.C
 	defer span.End()
 	r = r.WithContext(ctx)
 
-	upstreamReq, err := http.NewRequestWithContext(ctx, r.Method, upstreamURL, replayableBody(r.Body))
+	upstreamReq, err := f.upstreamRequest(ctx, r)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		http.Error(w, "upstream writer unavailable", http.StatusBadGateway)
 		return
-	}
-
-	// Copy all request headers.
-	for key, vals := range r.Header {
-		for _, v := range vals {
-			upstreamReq.Header.Add(key, v)
-		}
-	}
-
-	// The transport replays a POST only when the request carries an
-	// Idempotency-Key entry. An empty entry is never sent, and it limits the
-	// replay to the case that matters: a reused connection that failed before
-	// the writer returned any byte, i.e. one the writer closed while idle.
-	if _, ok := upstreamReq.Header["Idempotency-Key"]; !ok && upstreamReq.GetBody != nil {
-		upstreamReq.Header["Idempotency-Key"] = nil
-	}
-
-	// Set Host to the writer's host, not the original.
-	parsed, err := url.Parse(f.writerURL)
-	if err == nil {
-		upstreamReq.Host = parsed.Host
 	}
 
 	resp, cancel, err := f.send(upstreamReq, perAttempt)
@@ -166,6 +145,70 @@ func (f *Proxy) forward(w http.ResponseWriter, r *http.Request, parent context.C
 		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
 	}
 	relayResponse(w, resp)
+}
+
+// upstreamRequest is r as the writer receives it.
+func (f *Proxy) upstreamRequest(ctx context.Context, r *http.Request) (*http.Request, error) {
+	upstreamReq, err := http.NewRequestWithContext(ctx, r.Method, f.writerURL+r.URL.RequestURI(), replayableBody(r.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	// Copy all request headers.
+	for key, vals := range r.Header {
+		for _, v := range vals {
+			upstreamReq.Header.Add(key, v)
+		}
+	}
+
+	// The transport replays a POST only when the request carries an
+	// Idempotency-Key entry. An empty entry is never sent, and it limits the
+	// replay to the case that matters: a reused connection that failed before
+	// the writer returned any byte, i.e. one the writer closed while idle.
+	if _, ok := upstreamReq.Header["Idempotency-Key"]; !ok && upstreamReq.GetBody != nil {
+		upstreamReq.Header["Idempotency-Key"] = nil
+	}
+
+	// Set Host to the writer's host, not the original.
+	parsed, err := url.Parse(f.writerURL)
+	if err == nil {
+		upstreamReq.Host = parsed.Host
+	}
+
+	return upstreamReq, nil
+}
+
+// TryForward forwards r once, ignoring the client's cancellation, and relays
+// the writer's answer. It returns false and writes nothing when the writer gave
+// no answer within timeout or answered 502, 503 or 504, so the caller can keep
+// the write somewhere else. The writer may still have received the request.
+func (f *Proxy) TryForward(w http.ResponseWriter, r *http.Request, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
+	defer cancel()
+	ctx, span := tracing.Tracer().Start(ctx, "forwarder.TryForward",
+		trace.WithAttributes(attribute.String("http.target", f.writerURL+r.URL.RequestURI())))
+	defer span.End()
+
+	req, err := f.upstreamRequest(ctx, r)
+	if err != nil {
+		span.RecordError(err)
+		return false
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		class, _ := classifyForwardError(err)
+		span.SetAttributes(attribute.String("forward.error_class", class))
+		span.RecordError(err)
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
+	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return false
+	}
+	relayResponse(w, resp)
+	return true
 }
 
 // relayResponse copies the writer's answer to the client.

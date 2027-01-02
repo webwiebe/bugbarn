@@ -74,6 +74,11 @@ func runReader(cfg config.Config, logHandler slog.Handler) error {
 		forwarder: forwarder, spool: ingestSpool, logger: logger,
 	})
 	defer closeViews()
+	closeCheckInQueue, err := wireCheckInQueue(cfg, apiServer)
+	if err != nil {
+		return err
+	}
+	defer closeCheckInQueue()
 	startIngestHealthMonitor(ctx, cfg, store, apiServer, nil, logger, nil)
 	apiServer.Start(ctx)
 
@@ -160,6 +165,20 @@ func openReaderSpool(cfg config.Config, logger *slog.Logger) (*writeforward.Spoo
 		spool.Close()
 		closeQueue()
 	}, nil
+}
+
+// wireCheckInQueue lets the reader queue a check-in the writer does not
+// answer, when a write queue is configured. The returned func closes it.
+func wireCheckInQueue(cfg config.Config, apiServer *api.Server) (func(), error) {
+	if cfg.RedisQueueURL == "" {
+		return func() {}, nil
+	}
+	q, err := queue.NewRedisQueueLazy(cfg.RedisQueueURL)
+	if err != nil {
+		return nil, fmt.Errorf("open check-in queue: %w", err)
+	}
+	apiServer.SetCheckInQueue(q)
+	return func() { q.Close() }, nil
 }
 
 // resolveProjectFn resolves a project-scoped ingest key to its project slug,

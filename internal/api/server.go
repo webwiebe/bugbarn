@@ -75,6 +75,8 @@ type services struct {
 	detectionRules *detectionrules.Service
 	keyRequests    *keyrequestsvc.Service
 	monitors       *monitorsvc.Service
+	// checkInQueue keeps check-ins a reader cannot hand to the writer.
+	checkInQueue CheckInQueue
 }
 
 // authState is who may call the API and how a caller proves it: local login,

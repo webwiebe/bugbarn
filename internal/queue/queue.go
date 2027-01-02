@@ -69,7 +69,23 @@ const (
 	// telemetry files (internal/telemetry). They are not project-scoped.
 	KindSecurity = "security"
 	KindMetrics  = "metrics"
+	// KindCheckIn is a monitor check-in the reader could not hand to the
+	// writer. Its body is a CheckIn and ReceivedAt is when the job sent it.
+	KindCheckIn = "checkin"
 )
+
+// CheckIn is the body of a KindCheckIn item. The reader has resolved the
+// project and validated the fields.
+type CheckIn struct {
+	ProjectID int64  `json:"projectId"`
+	Slug      string `json:"slug"`
+	Status    string `json:"status"`
+	Message   string `json:"message,omitempty"`
+	Interval  string `json:"interval,omitempty"`
+	Grace     string `json:"grace,omitempty"`
+	Schedule  string `json:"schedule,omitempty"`
+	Timezone  string `json:"timezone,omitempty"`
+}
 
 // Item is a single decoupled write. It mirrors the relevant fields of
 // spool.Record plus a Kind discriminator so the consumer can dispatch the raw
