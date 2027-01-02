@@ -385,6 +385,8 @@ List issues with optional filtering.
 
 `hourly_counts` is an array of 24 integers representing event counts for each of the last 24 hours (oldest first), used to render a sparkline.
 
+`counts` holds the number of issues per status, and `total` the number that match the request. With `attributes.environment=<name>` both cover that environment only. A text query, a range or any other facet filter makes `total` the size of the page and sets `totalIsApproximate`.
+
 `first_release` is the release carried by the first event of the issue, set once when the issue is created. It is absent when that event had no release and for issues created before the field existed. Generic webhook alert payloads carry it as `issue.first_release` under the same rule.
 
 ---

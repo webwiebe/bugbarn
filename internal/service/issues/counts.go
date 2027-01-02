@@ -63,8 +63,15 @@ type countsCache struct {
 	flight     singleflight.Group
 }
 
-// scopeKey names the project or group scope carried by ctx.
+// scopeKey names the project or group scope carried by ctx, and its environment.
 func scopeKey(ctx context.Context) string {
+	if environment := domain.EnvironmentFromContext(ctx); environment != "" {
+		return projectScopeKey(ctx) + " env:" + environment
+	}
+	return projectScopeKey(ctx)
+}
+
+func projectScopeKey(ctx context.Context) string {
 	if ids, ok := domain.ProjectIDsFromContext(ctx); ok {
 		sorted := slices.Clone(ids)
 		slices.Sort(sorted)
