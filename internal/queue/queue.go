@@ -72,6 +72,8 @@ const (
 	// KindCheckIn is a monitor check-in the reader could not hand to the
 	// writer. Its body is a CheckIn and ReceivedAt is when the job sent it.
 	KindCheckIn = "checkin"
+	// KindPageView is a collect call body; ReceivedAt is the page view time.
+	KindPageView = "pageview"
 )
 
 // CheckIn is the body of a KindCheckIn item. The reader has resolved the

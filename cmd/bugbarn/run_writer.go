@@ -296,6 +296,7 @@ func startWriteQueueConsumer(ctx context.Context, cfg config.Config, store *stor
 			checkIns.SetReporter(jobs.monitorReporter)
 		}
 		consumer.SetCheckIns(checkIns)
+		consumer.SetPageViews(store)
 		logger.Info("redis write-queue consumer started", "url", cfg.RedisQueueURL)
 		consumer.Run(ctx)
 	}()

@@ -27,7 +27,9 @@ type itemPersister struct {
 	logs LogInserter
 	// checkIns stores queued monitor check-ins; nil drops them.
 	checkIns CheckInRecorder
-	logger   *slog.Logger
+	// pageViews stores queued page views; nil drops them.
+	pageViews PageViewStore
+	logger    *slog.Logger
 }
 
 // resolveProject resolves the item's project, retrying transient failures the

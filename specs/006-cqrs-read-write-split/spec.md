@@ -98,7 +98,7 @@ All non-GET requests:
 
 - `POST /api/v1/events` — event ingest (idempotent via `ingestId`)
 - `POST /api/v1/logs` — log ingest
-- `POST /api/v1/analytics/collect` — pageview collection
+- `POST /api/v1/analytics/collect` — pageview collection. A reader with a spool accepts it like an event and puts it on the write queue as a `pageview` item with the time it was received; the writer stores it for the project in the header or the `project` query parameter ([#320](https://github.com/webwiebe/bugbarn/issues/320)). Tests: `cmd/bugbarn/restart_writes_test.go`, `internal/ingestproc/persist_pageview_test.go`.
 - `POST /api/v1/issues/{id}/resolve`, `POST /api/v1/issues/{id}/reopen`
 - `PATCH /api/v1/issues/{id}/mute`, `PATCH /api/v1/issues/{id}/unmute`
 - `POST /api/v1/login`, `POST /api/v1/logout`

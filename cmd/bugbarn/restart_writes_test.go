@@ -15,6 +15,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 
+	"github.com/wiebe-xyz/bugbarn/internal/analytics"
 	"github.com/wiebe-xyz/bugbarn/internal/config"
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
 	"github.com/wiebe-xyz/bugbarn/internal/domainevents"
@@ -24,8 +25,8 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/writeforward"
 )
 
-// An event and a check-in sent while the writer is down, as it is for the
-// length of a migration, both arrive with the time they were sent (#319).
+// An event, a check-in and a page view sent while the writer is down, as it is for the
+// length of a migration, all arrive (#319).
 func TestEventAndCheckInSentDuringAWriterRestartArrive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var jobs *backgroundJobs
@@ -101,6 +102,7 @@ func TestEventAndCheckInSentDuringAWriterRestartArrive(t *testing.T) {
 	before := time.Now().UTC()
 	send("/api/v1/events", string(event))
 	send("/api/v1/monitors/nightly/check-ins", `{"status":"ok","interval":"1h"}`)
+	send("/api/v1/analytics/collect?project=geo", `{"pathname":"/pricing","hostname":"geo.test"}`)
 	after := time.Now().UTC()
 
 	// The writer is ready.
@@ -120,7 +122,11 @@ func TestEventAndCheckInSentDuringAWriterRestartArrive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(monitors) == 1 && len(issues) == 1 {
+		views, err := store.QueryOverview(ctx, analytics.Query{ProjectID: project.ID, Start: before.Add(-time.Hour), End: before.Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(monitors) == 1 && len(issues) == 1 && views.Pageviews == 1 {
 			events, _, err := store.ListIssueEvents(scoped, issues[0].ID, 10, 0)
 			if err != nil {
 				t.Fatal(err)
@@ -134,7 +140,7 @@ func TestEventAndCheckInSentDuringAWriterRestartArrive(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("stored %d monitors and %d issues, want 1 and 1", len(monitors), len(issues))
+			t.Fatalf("stored %d monitors, %d issues and %d page views, want 1 each", len(monitors), len(issues), views.Pageviews)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
