@@ -30,7 +30,7 @@ type Repository interface {
 	IssueAttributes(ctx context.Context, issueID string, keys []string) (domain.IssueAttributeSummary, error)
 	IssueReleases(ctx context.Context, issueID string, sample int) ([]domain.IssueRelease, int, error)
 	GetEvent(context.Context, string) (domain.Event, error)
-	ListRecentEvents(ctx context.Context, limit int, since time.Time) ([]domain.Event, error)
+	ListRecentEvents(ctx context.Context, limit int, since time.Time, attrs ...domain.LogAttrFilter) ([]domain.Event, error)
 	ListFacetKeys(ctx context.Context, projectID int64) ([]string, error)
 	ListFacetValues(ctx context.Context, projectID int64, key string) ([]string, error)
 	SurfaceActivity(ctx context.Context, projectID int64, now time.Time) ([]domain.SurfaceActivity, error)
@@ -225,7 +225,9 @@ func (s *Service) GetEvent(ctx context.Context, id string) (domain.Event, error)
 	return evt, nil
 }
 
-func (s *Service) ListLiveEvents(ctx context.Context, limit int, since time.Time) ([]domain.Event, error) {
+func (s *Service) ListLiveEvents(ctx context.Context, limit int, since time.Time,
+	attrs ...domain.LogAttrFilter,
+) ([]domain.Event, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "service.issues.ListLiveEvents")
 	defer span.End()
 	if limit <= 0 || limit > 100 {
@@ -234,7 +236,7 @@ func (s *Service) ListLiveEvents(ctx context.Context, limit int, since time.Time
 	if since.IsZero() {
 		since = time.Now().UTC().Add(-15 * time.Minute)
 	}
-	events, err := s.repo.ListRecentEvents(ctx, limit, since)
+	events, err := s.repo.ListRecentEvents(ctx, limit, since, attrs...)
 	if err != nil {
 		tracing.SetError(span, err)
 		apperr.LogFailure(ctx, s.logger, "list live events", err)

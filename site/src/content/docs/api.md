@@ -564,6 +564,8 @@ Fetch a single event by ID.
 
 Server-Sent Events (SSE) stream of live events as they are processed from the spool.
 
+`environment` keeps only events whose `environment` attribute has that value.
+
 See [SSE Endpoints](#sse-endpoints) for the stream format.
 
 ---
@@ -578,6 +580,7 @@ List recent events (polling alternative to SSE).
 |---|---|---|
 | `limit` | 50 | Maximum number of events to return. |
 | `since` | — | RFC 3339 timestamp. Return only events received after this time. |
+| `environment` | — | Only events whose `environment` attribute has this value. |
 
 **Response:**
 ```json

@@ -166,7 +166,9 @@ func (s *EventStore) LastEventReceivedAt(ctx context.Context) (time.Time, error)
 	return parseTime(raw.String)
 }
 
-func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time.Time) ([]domain.Event, error) {
+func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time.Time,
+	attrs ...domain.LogAttrFilter,
+) ([]domain.Event, error) {
 	ctx, span := tracing.Tracer().Start(ctx, "storage.ListRecentEvents")
 	defer span.End()
 	if limit <= 0 || limit > 100 {
@@ -181,7 +183,16 @@ func (s *EventStore) ListRecentEvents(ctx context.Context, limit int, since time
 		projectID = s.defaultProjectID
 	}
 
-	where, args := eventsWhere(projectID, "e.received_at >= ?", formatTime(since.UTC()))
+	if err := validLogAttrs(attrs); err != nil {
+		return nil, wrapErr(err, "ListRecentEvents")
+	}
+	// since bounds the rows whose JSON a filter reads.
+	cond, condArgs := "e.received_at >= ?", []any{formatTime(since.UTC())}
+	for _, a := range attrs {
+		cond += " AND CAST(json_extract(e.event_json, ?) AS TEXT) = ?"
+		condArgs = append(condArgs, eventAttrPath(a.Key), a.Value)
+	}
+	where, args := eventsWhere(projectID, cond, condArgs...)
 	rows, err := s.readDB().QueryContext(ctx, eventSelect+where+`
 ORDER BY e.received_at DESC, e.id DESC
 LIMIT ?`, append(args, limit)...)

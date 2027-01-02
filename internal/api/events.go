@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wiebe-xyz/bugbarn/internal/domain"
@@ -102,7 +103,7 @@ func (s *Server) listRecentEvents(w http.ResponseWriter, r *http.Request) {
 			since = time.Now().UTC().Add(-parsed)
 		}
 	}
-	events, err := s.issues.ListLiveEvents(r.Context(), limit, since)
+	events, err := s.issues.ListLiveEvents(r.Context(), limit, since, environmentAttrs(r)...)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -130,6 +131,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	defer keepaliveTicker.Stop()
 
 	cursor := streamSince(r)
+	attrs := environmentAttrs(r)
 
 	for {
 		select {
@@ -141,7 +143,12 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			flusher.Flush()
 		case <-pollTicker.C:
-			events, err := s.issues.ListLiveEvents(ctx, 100, cursor)
+			// A filtered query reads event JSON. With nothing matching, the
+			// cursor stays put, so keep the window it scans to the default one.
+			if floor := time.Now().UTC().Add(-15 * time.Minute); len(attrs) > 0 && cursor.Before(floor) {
+				cursor = floor
+			}
+			events, err := s.issues.ListLiveEvents(ctx, 100, cursor, attrs...)
 			if err != nil {
 				return
 			}
@@ -153,6 +160,15 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// environmentAttrs turns ?environment= into the attribute filter it stands for.
+func environmentAttrs(r *http.Request) []domain.LogAttrFilter {
+	environment := strings.TrimSpace(r.URL.Query().Get("environment"))
+	if environment == "" {
+		return nil
+	}
+	return []domain.LogAttrFilter{{Key: "environment", Value: environment}}
 }
 
 // streamSince parses the ?since query param (RFC3339 or RFC3339Nano), defaulting

@@ -98,7 +98,7 @@ func (f *fakeRepo) GetEvent(context.Context, string) (domain.Event, error) {
 	return domain.Event{}, f.err
 }
 
-func (f *fakeRepo) ListRecentEvents(_ context.Context, limit int, since time.Time) ([]domain.Event, error) {
+func (f *fakeRepo) ListRecentEvents(_ context.Context, limit int, since time.Time, _ ...domain.LogAttrFilter) ([]domain.Event, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -224,7 +224,7 @@ type limitCapture struct {
 	capturedLimit *int
 }
 
-func (lc *limitCapture) ListRecentEvents(_ context.Context, limit int, _ time.Time) ([]domain.Event, error) {
+func (lc *limitCapture) ListRecentEvents(_ context.Context, limit int, _ time.Time, _ ...domain.LogAttrFilter) ([]domain.Event, error) {
 	*lc.capturedLimit = limit
 	return nil, nil
 }
@@ -251,7 +251,7 @@ type sinceCapture struct {
 	capturedSince *time.Time
 }
 
-func (sc *sinceCapture) ListRecentEvents(_ context.Context, _ int, since time.Time) ([]domain.Event, error) {
+func (sc *sinceCapture) ListRecentEvents(_ context.Context, _ int, since time.Time, _ ...domain.LogAttrFilter) ([]domain.Event, error) {
 	*sc.capturedSince = since
 	return nil, nil
 }
