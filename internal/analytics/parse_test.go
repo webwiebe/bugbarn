@@ -1,8 +1,9 @@
-package api
+package analytics
 
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSplitReferrer(t *testing.T) {
@@ -38,5 +39,19 @@ func TestCapPageViewProps(t *testing.T) {
 	}
 	if got := capPageViewProps(nil); got == nil || len(got) != 0 {
 		t.Fatalf("capPageViewProps(nil) = %v, want an empty map", got)
+	}
+}
+
+func TestParsePageView(t *testing.T) {
+	at := time.Date(2027, 1, 2, 6, 23, 0, 0, time.UTC)
+	pv, err := ParsePageView([]byte(`{"pathname":"/p","referrer":"https://a.test/x","environment":"staging"}`), at)
+	if err != nil || pv.Pathname != "/p" || pv.ReferrerHost != "a.test" || !pv.Ts.Equal(at) || pv.Props["environment"] != "staging" {
+		t.Fatalf("parsed %+v, %v", pv, err)
+	}
+	if _, err := ParsePageView([]byte(`{`), at); err != ErrInvalidPageViewJSON {
+		t.Errorf("bad JSON: %v", err)
+	}
+	if _, err := ParsePageView([]byte(`{"pathname":" "}`), at); err != ErrNoPathname {
+		t.Errorf("no pathname: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package writeforward
 import (
 	"context"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -56,9 +57,22 @@ func (q *queueSink) send(ctx context.Context, rec spooledRequest) error {
 		Kind:        kind,
 		ReceivedAt:  rec.ReceivedAt,
 		ContentType: rec.Headers["Content-Type"],
-		ProjectSlug: rec.Headers[projectHeader],
+		ProjectSlug: projectSlug(rec, kind),
 		BodyBase64:  bodyBase64,
 	}})
+}
+
+// projectSlug is the project the item goes to. The page view snippet cannot
+// set a header and names its project in the query.
+func projectSlug(rec spooledRequest, kind string) string {
+	if slug := rec.Headers[projectHeader]; slug != "" || kind != queue.KindPageView {
+		return slug
+	}
+	u, err := url.ParseRequestURI(rec.Path)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("project")
 }
 
 // publish pushes the items and counts the attempt by outcome.

@@ -28,6 +28,7 @@ import (
 	"github.com/wiebe-xyz/bugbarn/internal/selflog"
 	"github.com/wiebe-xyz/bugbarn/internal/service/detectionrules"
 	logsvc "github.com/wiebe-xyz/bugbarn/internal/service/logs"
+	monitorsvc "github.com/wiebe-xyz/bugbarn/internal/service/monitors"
 	"github.com/wiebe-xyz/bugbarn/internal/sessionstore"
 	"github.com/wiebe-xyz/bugbarn/internal/spool"
 	"github.com/wiebe-xyz/bugbarn/internal/storage"
@@ -166,7 +167,7 @@ func startBackgroundJobs(ctx context.Context, cfg config.Config, ws *writerStora
 	jobs.heldReplayer = ingestproc.NewReplayer(store, eventProc, logService, logger)
 	startDerivedJobs(ctx, cfg, ws, eventProc, mails, jobs, logger)
 	startHeldMailReport(ctx, cfg, mails, &jobs.wg, logger)
-	startWriteQueueConsumer(ctx, cfg, eventProc, logService, jobs, logger)
+	startWriteQueueConsumer(ctx, cfg, ws.store, eventProc, logService, jobs, logger)
 	return jobs
 }
 
@@ -274,7 +275,7 @@ func startDerivedJobs(ctx context.Context, cfg config.Config, ws *writerStorage,
 // worker stays as the fallback path until producers are switched to Redis
 // (phase 3) and it is retired (phase 5). The shared write mutex (nil for now)
 // is wired when retention and the WAL checkpoint move under it in a later phase.
-func startWriteQueueConsumer(ctx context.Context, cfg config.Config, eventProc *ingestproc.Processor, logService *logsvc.Service, jobs *backgroundJobs, logger *slog.Logger) {
+func startWriteQueueConsumer(ctx context.Context, cfg config.Config, store *storage.Store, eventProc *ingestproc.Processor, logService *logsvc.Service, jobs *backgroundJobs, logger *slog.Logger) {
 	if cfg.RedisQueueURL == "" {
 		return
 	}
@@ -289,6 +290,13 @@ func startWriteQueueConsumer(ctx context.Context, cfg config.Config, eventProc *
 		defer writeQueue.Close()
 		consumer := ingestproc.NewConsumer(writeQueue, eventProc, logService, nil, logger)
 		consumer.SetTelemetry(jobs.telemetry)
+		checkIns := monitorsvc.New(store.MonitorStore, logger)
+		// A nil *Reporter in the interface would not read as "no reporter".
+		if jobs.monitorReporter != nil {
+			checkIns.SetReporter(jobs.monitorReporter)
+		}
+		consumer.SetCheckIns(checkIns)
+		consumer.SetPageViews(store)
 		logger.Info("redis write-queue consumer started", "url", cfg.RedisQueueURL)
 		consumer.Run(ctx)
 	}()

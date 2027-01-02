@@ -110,6 +110,12 @@ duplicates an event. Each failure is logged at warn and tagged on the span with
 `forward.error_class` (dial, eof, reset, timeout, canceled, other).
 Use `ingestresp` for any new ingest response.
 
+## Check-ins while the writer is down (#319)
+
+A reader tries the writer for 2 s (`forwardOrQueueCheckIn`, `internal/api/checkin_queue.go`), then puts
+the check-in on the write queue as `queue.KindCheckIn`; `Item.ReceivedAt` is the check-in time. Storage
+ignores a check-in older than the monitor's last one, so a late one never moves a monitor back.
+
 ## Foreign project header (#235)
 
 `CheckAPIKey` counts requests where a bound, non-full-scope key names another project in

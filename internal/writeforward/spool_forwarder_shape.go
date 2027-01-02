@@ -2,7 +2,9 @@ package writeforward
 
 import (
 	"strings"
+	"time"
 
+	"github.com/wiebe-xyz/bugbarn/internal/analytics"
 	"github.com/wiebe-xyz/bugbarn/internal/ingest"
 	"github.com/wiebe-xyz/bugbarn/internal/logparse"
 	"github.com/wiebe-xyz/bugbarn/internal/normalize"
@@ -14,6 +16,9 @@ import (
 // be dropped by the writer, so the reader answers 400 instead.
 func bodyHasIngestShape(path, contentType string, body []byte) bool {
 	switch {
+	case kindForPath(path) == queue.KindPageView:
+		_, err := analytics.ParsePageView(body, time.Time{})
+		return err == nil
 	case kindForPath(path) == queue.KindEvent:
 		return normalize.Validate(body) == nil
 	case kindForPath(path) == queue.KindLog:
@@ -41,9 +46,15 @@ func kindForPath(path string) string {
 	default:
 		// Telemetry paths match exactly; RequestURI may carry a query string.
 		p, _, _ := strings.Cut(path, "?")
+		if p == PageViewPath {
+			return queue.KindPageView
+		}
 		return TelemetryKind(p)
 	}
 }
+
+// PageViewPath is the page view collect route.
+const PageViewPath = "/api/v1/analytics/collect"
 
 // Telemetry ingest paths. internal/api registers its routes on these.
 const (

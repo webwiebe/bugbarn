@@ -23,9 +23,13 @@ const consumerMaxRetries = 5
 // what became of it. The Consumer owns the queue, acks and shutdown requeue;
 // this owns persistence, project resolution and the transient-failure retries.
 type itemPersister struct {
-	proc   *Processor
-	logs   LogInserter
-	logger *slog.Logger
+	proc *Processor
+	logs LogInserter
+	// checkIns stores queued monitor check-ins; nil drops them.
+	checkIns CheckInRecorder
+	// pageViews stores queued page views; nil drops them.
+	pageViews PageViewStore
+	logger    *slog.Logger
 }
 
 // resolveProject resolves the item's project, retrying transient failures the

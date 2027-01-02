@@ -44,6 +44,10 @@ func (s *Server) handleMonitorCheckIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.writeForwarder != nil {
+		if s.checkInQueue != nil {
+			s.forwardOrQueueCheckIn(w, r)
+			return
+		}
 		// A worker hangs up after a few seconds; the beat still lands.
 		s.writeForwarder.ForwardDetached(w, r, checkInForwardTimeout)
 		return

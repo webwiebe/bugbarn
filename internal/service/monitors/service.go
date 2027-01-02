@@ -80,6 +80,8 @@ type CheckInInput struct {
 	Grace    *time.Duration
 	Schedule string
 	Timezone string
+	// At is when the job sent the check-in. Zero means now.
+	At time.Time
 }
 
 // CheckInResult is the monitor after the check-in. Message is the cleaned
@@ -91,20 +93,30 @@ type CheckInResult struct {
 	Message       string
 }
 
-// CheckIn validates the input and records it for a project.
-func (s *Service) CheckIn(ctx context.Context, projectID int64, in CheckInInput) (CheckInResult, error) {
+// Validate reports what is wrong with a check-in that needs no stored monitor
+// to judge. A reader applies it before it queues one.
+func Validate(in CheckInInput) error {
 	if !slugPattern.MatchString(in.Slug) {
-		return CheckInResult{}, apperr.InvalidInput("monitor slug must be 1-64 characters of a-z, 0-9, '.', '_' or '-'", nil)
+		return apperr.InvalidInput("monitor slug must be 1-64 characters of a-z, 0-9, '.', '_' or '-'", nil)
 	}
 	if in.Status != domain.CheckInOK && in.Status != domain.CheckInError {
-		return CheckInResult{}, apperr.InvalidInput(`status must be "ok" or "error"`, nil)
+		return apperr.InvalidInput(`status must be "ok" or "error"`, nil)
 	}
-	if err := validateTimings(in); err != nil {
+	return validateTimings(in)
+}
+
+// CheckIn validates the input and records it for a project.
+func (s *Service) CheckIn(ctx context.Context, projectID int64, in CheckInInput) (CheckInResult, error) {
+	if err := Validate(in); err != nil {
 		return CheckInResult{}, err
+	}
+	at := in.At
+	if at.IsZero() {
+		at = s.now()
 	}
 	rec := domain.MonitorCheckIn{
 		ProjectID: projectID, Slug: in.Slug, Status: in.Status,
-		Interval: in.Interval, Grace: in.Grace, At: s.now().UTC(),
+		Interval: in.Interval, Grace: in.Grace, At: at.UTC(),
 	}
 	if schedule := strings.Join(strings.Fields(in.Schedule), " "); schedule != "" {
 		rec.Schedule = &schedule
@@ -132,7 +144,9 @@ func (s *Service) CheckIn(ctx context.Context, projectID int64, in CheckInInput)
 	// request.
 	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportTimeout)
 	defer cancel()
-	s.report(reportCtx, out)
+	if !res.Stale {
+		s.report(reportCtx, out)
+	}
 	return out, nil
 }
 
